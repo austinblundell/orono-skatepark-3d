@@ -68,10 +68,8 @@ main { position: relative; display: flex; min-height: 0; }
 #stage { position: relative; flex: 1; min-width: 0; overflow: hidden; background: #8fb3dc; }
 #c { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; cursor: grab; }
 #c:active { cursor: grabbing; }
-#stage.measuring #c, #stage.aligning #c { cursor: crosshair; }
+#stage.measuring #c { cursor: crosshair; }
 
-#map { position: absolute; left: 0; top: 0; width: 924px; height: 1160px; overflow: hidden; transform-origin: 0 0; pointer-events: none; z-index: 1; }
-#map img { position: absolute; left: 0; top: -350px; width: 924px; height: 2000px; user-select: none; }
 #labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
 .mlabel { position: absolute; left: 0; top: 0; background: rgba(15, 17, 21, 0.9); border: 1px solid var(--mark); color: var(--text); border-radius: 6px; padding: 3px 7px; font-size: 12px; white-space: nowrap; line-height: 1.3; }
 .mlabel span { color: var(--muted); margin-left: 4px; }
@@ -135,13 +133,9 @@ label.tog input { accent-color: var(--accent); margin: 0; }
 
 #hud { position: absolute; left: 10px; bottom: 10px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; z-index: 4; pointer-events: none; max-width: calc(100% - 20px); }
 #help { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; color: var(--muted); font-size: 12px; }
-#scalebar { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; display: flex; align-items: center; gap: 8px; font-size: 12px; }
-#scalebar .bar { height: 8px; border: 2px solid var(--text); border-top: 0; }
 #ctl { position: absolute; right: 10px; bottom: 10px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; z-index: 4; max-width: calc(100% - 20px); }
 .hudbox { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; min-width: 230px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
 .hudbox .row { display: flex; align-items: center; gap: 8px; }
-.hudbox .row > span:first-child { color: var(--muted); min-width: 78px; }
-.hudbox input[type=range] { flex: 1; accent-color: var(--accent); min-width: 90px; }
 
 #loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; background: var(--bg); color: var(--muted); font-size: 14px; z-index: 20; }
 #loading.err { color: var(--err); }
@@ -183,11 +177,7 @@ label.tog input { accent-color: var(--accent); margin: 0; }
     <div id="tabs" class="seg" hidden></div>
     <button id="gridBtn" class="btn" hidden title="Every model side by side, one camera (G)">2×2</button>
     <div class="spacer"></div>
-    <div class="seg" id="views">
-      <button data-view="overview" title="Overview (O)">Overview</button>
-      <button data-view="top" title="Straight down (T)">Top</button>
-      <button data-view="walk" title="Walk around at eye level (F)">Walk</button>
-    </div>
+    <button id="overviewBtn" class="btn on" data-view="overview" title="Frame the whole park (O)">Overview</button>
     <button id="measureBtn" class="btn" title="Measure between two points (M)">Measure</button>
     <button id="photosBtn" hidden class="btn" title="The reference photos (P)">Photos</button>
     <button id="pngBtn" class="btn" title="Save this view as a PNG">Save PNG</button>
@@ -216,25 +206,14 @@ label.tog input { accent-color: var(--accent); margin: 0; }
     </aside>
     <div id="stage">
       <canvas id="c" tabindex="0"></canvas>
-      <div id="map" hidden><img alt="" draggable="false"></div>
       <div id="labels"></div>
       <div id="tip" hidden></div>
       <div id="hud">
-        <div id="scalebar" hidden><div class="bar"></div><span></span></div>
         <div id="help"></div>
       </div>
       <div id="ctl">
         <div id="measCtl" class="hudbox" hidden>
           <div class="row"><b>Measuring</b><span class="spacer"></span><button class="btn small" id="measClear">Clear</button><button class="btn small" id="measDone">Done</button></div>
-        </div>
-        <div id="walkCtl" class="hudbox" hidden>
-          <div class="row"><span>Eye height</span><b id="eyeVal">1.70 m</b><span class="muted">Q / E</span></div>
-          <div class="row"><span>Field of view</span><input type="range" id="fov" min="30" max="110" step="1" value="75"><b id="fovVal">75°</b></div>
-        </div>
-        <div id="mapCtl" class="hudbox" hidden>
-          <label class="tog"><input type="checkbox" id="mapOn"><span>Overlay the map screenshot</span></label>
-          <div class="row"><span>Opacity</span><input type="range" id="mapOp" min="0" max="1" step="0.05" value="0.5"></div>
-          <div class="row"><button class="btn small" id="mapAlign">Line it up</button><button class="btn small" id="mapReset">Reset</button><span id="mapRead" class="muted"></span></div>
         </div>
       </div>
       <div id="loading">Loading…</div>
@@ -273,10 +252,6 @@ const JSM = 'https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/';
 const CFG = window.PARK || { title: 'Viewer', models: [], photos: [] };
 const DATA = window.PARK_DATA || {};
 const qs = new URLSearchParams(location.search);
-// The overhead map screenshot, cropped to the map (no search bar, no bottom sheet). Models are built in its frame:
-// up on that screen is -Z, right is +X.
-const MAP = { photo: 'IMG_6394.png', x: 0, y: 350, w: 924, h: 1160, parkWidthPx: 780 };
-
 const V3 = THREE.Vector3;
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -909,22 +884,8 @@ function buildLand(m) {
 
 // ---------------------------------------------------------------- cameras and controls
 const persp = new THREE.PerspectiveCamera(50, 1, 0.05, 6000);
-const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 6000);
-ortho.up.set(0, 0, -1);   // top view: up on screen is -Z, as on the map screenshot
-let orthoH = 60;
 const controls = new OrbitControls(persp, canvas);
 Object.assign(controls, { enableDamping: true, dampingFactor: 0.09, screenSpacePanning: true, zoomToCursor: true, minDistance: 0.3, maxDistance: 3000 });
-const topControls = new OrbitControls(ortho, canvas);
-Object.assign(topControls, { enableRotate: false, enableDamping: true, dampingFactor: 0.12, screenSpacePanning: true, zoomToCursor: true, minZoom: 0.05, maxZoom: 500 });
-topControls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
-topControls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN };
-topControls.enabled = false;
-let mode = 'orbit', camera = persp;
-const walk = { feet: new V3(), yaw: 0, pitch: 0, eye: 1.7, fov: 75, dirty: true, falling: false };
-const keys = new Set();
-const STEP = 0.9;   // how high a walker steps up without a ramp
-const ORBIT_FOV = 50;
-
 function stageSize() { return { W: stage.clientWidth, H: stage.clientHeight }; }
 function gridDims(n, W = stageSize().W || 1400, H = stageSize().H || 900) {
   if (n <= 1) return { cols: 1, rows: 1 };
@@ -949,29 +910,7 @@ function viewports() {
   return [{ x: 0, y: 0, w: W, h: H, model: active }];
 }
 function aimCamera(aspect) {
-  if (camera === persp) {
-    if (Math.abs(persp.aspect - aspect) > 1e-6) { persp.aspect = aspect; persp.updateProjectionMatrix(); }
-  } else {
-    const hh = orthoH / 2;
-    ortho.left = -hh * aspect; ortho.right = hh * aspect; ortho.top = hh; ortho.bottom = -hh;
-    ortho.updateProjectionMatrix();
-  }
-}
-function setMode(next) {
-  if (mode === 'walk' && next !== 'walk') {
-    const d = new V3(); persp.getWorldDirection(d);
-    controls.target.copy(persp.position).addScaledVector(d, 10);
-  }
-  mode = next;
-  camera = next === 'top' ? ortho : persp;
-  controls.enabled = next === 'orbit';
-  topControls.enabled = next === 'top' && !mapState.align;
-  persp.fov = next === 'walk' ? walk.fov : ORBIT_FOV;
-  persp.updateProjectionMatrix();
-  if (next === 'orbit') persp.up.set(0, 1, 0);
-  tween = null;
-  updateModeUI();
-  needsRender = true;
+  if (Math.abs(persp.aspect - aspect) > 1e-6) { persp.aspect = aspect; persp.updateProjectionMatrix(); }
 }
 
 let tween = null;
@@ -979,7 +918,7 @@ function flyTo(pos, target, ms = 650) {
   tween = { t0: performance.now(), ms, p0: persp.position.clone(), p1: pos.clone(), q0: controls.target.clone(), q1: target.clone() };
 }
 function stepTween(now) {
-  if (!tween || mode !== 'orbit') return false;
+  if (!tween) return false;
   let k = Math.min(1, (now - tween.t0) / tween.ms);
   k = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
   persp.position.lerpVectors(tween.p0, tween.p1, k);
@@ -993,67 +932,27 @@ function frameBox() {
   return b.isEmpty() ? new THREE.Box3(new V3(-20, -2, -20), new V3(20, 3, 20)) : b;
 }
 function viewOverview() {
-  const was = mode;
-  if (mode !== 'orbit') setMode('orbit');
   const b = frameBox(), c = b.getCenter(new V3()), s = b.getSize(new V3());
   const v = viewports()[0], aspect = v.w / v.h;
   const R = 0.5 * Math.hypot(s.x, s.z);
-  const vf = THREE.MathUtils.degToRad(ORBIT_FOV), hf = 2 * Math.atan(Math.tan(vf / 2) * aspect);
+  const vf = THREE.MathUtils.degToRad(persp.fov), hf = 2 * Math.atan(Math.tan(vf / 2) * aspect);
   const dist = Math.max(4, R / Math.sin(Math.min(vf, hf) / 2) * 0.74);
   // looking a little above the ground and from low enough that the trees and some sky are in the picture
   const target = new V3(c.x, clamp(0, b.min.y, b.max.y) + R * 0.1, c.z);
   const pos = target.clone().addScaledVector(new V3(0.38, 0.33, 1).normalize(), dist);
-  if (was === 'orbit') flyTo(pos, target);
+  if (viewer.ready) flyTo(pos, target);
   else { persp.position.copy(pos); controls.target.copy(target); persp.lookAt(target); }
   needsRender = true;
-}
-function viewTop() {
-  const b = frameBox(), c = b.getCenter(new V3()), s = b.getSize(new V3());
-  const v = viewports()[0], aspect = v.w / v.h;
-  orthoH = Math.max(s.z, s.x / aspect, 2) * 1.1;
-  ortho.zoom = 1; ortho.near = 0.1; ortho.far = (b.max.y - b.min.y) + 600;
-  ortho.position.set(c.x, b.max.y + 300, c.z);
-  topControls.target.set(c.x, b.min.y, c.z);
-  ortho.lookAt(topControls.target);
-  setMode('top');
-  aimCamera(aspect);
-}
-function viewWalk() {
-  if (mode === 'walk') return;
-  const b = frameBox();
-  let t = mode === 'top' ? topControls.target.clone() : controls.target.clone();
-  let yaw = 0;
-  if (mode === 'orbit') {
-    const d = new V3(); persp.getWorldDirection(d);
-    if (Math.hypot(d.x, d.z) > 1e-3) yaw = Math.atan2(-d.x, -d.z);
-    // stand back from what you were looking at, so it's in front of you
-    t.x -= -Math.sin(yaw) * 9; t.z -= -Math.cos(yaw) * 9;
-  }
-  const g = groundBelow(active, t.x, b.max.y + 5, t.z, 3000);
-  walk.feet.set(t.x, g ?? 0, t.z);
-  walk.yaw = yaw; walk.pitch = -0.1; walk.falling = true; walk.dirty = true;
-  setMode('walk');
-}
-function setView(name) {
-  if (name === 'top') viewTop();
-  else if (name === 'walk') viewWalk();
-  else viewOverview();
 }
 function frameObject(o) {
   const b = new THREE.Box3().setFromObject(o, true);
   if (b.isEmpty()) return;
   const c = b.getCenter(new V3()), r = Math.max(0.6, b.getSize(new V3()).length() / 2);
-  if (mode === 'top') {
-    topControls.target.x = ortho.position.x = c.x; topControls.target.z = ortho.position.z = c.z;
-    ortho.zoom = clamp(orthoH / (r * 2.6), 0.05, 500); ortho.updateProjectionMatrix();
-    needsRender = true; return;
-  }
-  if (mode === 'walk') setMode('orbit');
   const dir = persp.position.clone().sub(controls.target);
   if (dir.lengthSq() < 1e-6) dir.set(0.4, 0.6, 1);
   dir.normalize();
   if (dir.y < 0.25) { dir.y = 0.25; dir.normalize(); }
-  flyTo(c.clone().addScaledVector(dir, r / Math.sin(THREE.MathUtils.degToRad(ORBIT_FOV) / 2) * 1.05), c);
+  flyTo(c.clone().addScaledVector(dir, r / Math.sin(THREE.MathUtils.degToRad(persp.fov) / 2) * 1.05), c);
 }
 
 // ---------------------------------------------------------------- picking
@@ -1092,8 +991,8 @@ function pickScreen(clientX, clientY) {
   const va = viewAt(clientX, clientY);
   if (!va) return null;
   aimCamera(va.v.w / va.v.h);
-  camera.updateMatrixWorld();
-  raycaster.setFromCamera(va.ndc, camera); raycaster.near = 0; raycaster.far = Infinity;
+  persp.updateMatrixWorld();
+  raycaster.setFromCamera(va.ndc, persp); raycaster.near = 0; raycaster.far = Infinity;
   return { hit: intersect(va.v.model), model: va.v.model, view: va.v, x: va.x, y: va.y };
 }
 
@@ -1180,8 +1079,7 @@ function ensurePerson() {
   scene.add(person);
 }
 function placePerson() {
-  const t = mode === 'top' ? topControls.target : mode === 'walk'
-    ? new V3(walk.feet.x - Math.sin(walk.yaw) * 4, 0, walk.feet.z - Math.cos(walk.yaw) * 4) : controls.target;
+  const t = controls.target;
   const g = groundBelow(active, t.x, frameBox().max.y + 5, t.z, 3000);
   person.position.set(t.x, g ?? 0, t.z);
 }
@@ -1233,39 +1131,6 @@ function setEnvironment(value) {
   aimSun(qs.has('sun') ? +qs.get('sun') : store.get(sunKey(), panorama ? 280 : plainBearing));
   buildToggles();
   needsRender = true;
-}
-
-// ---------------------------------------------------------------- the map screenshot over the top view
-const mapEl = $('#map'), mapImg = mapEl.querySelector('img');
-
-Object.assign(mapEl.style, { width: MAP.w + 'px', height: MAP.h + 'px' });
-Object.assign(mapImg.style, { left: -MAP.x + 'px', top: -MAP.y + 'px' });
-const mapState = { on: false, align: false, opacity: 0.5, p: null };
-const mapKey = () => 'orono-map:' + (active ? active.slug : '');
-function mapDefault() {
-  const b = (active && active.box) || frameBox(), c = b.getCenter(new V3()), s = b.getSize(new V3());
-  return { cx: c.x, cz: c.z, mpp: Math.max(0.005, s.x / MAP.parkWidthPx), rot: 0 };
-}
-function loadMap() { mapState.p = store.get(mapKey(), null) || mapDefault(); showMapRead(); }
-function saveMap() { store.set(mapKey(), mapState.p); showMapRead(); }
-function showMapRead() { if (mapState.p) $('#mapRead').textContent = `${(mapState.p.mpp * 100).toFixed(1)} m per 100 px · ${mapState.p.rot.toFixed(1)}°`; }
-const topPpm = h => h / (orthoH / ortho.zoom);
-function updateMapOverlay(views) {
-  const show = mapState.on && mode === 'top' && views.length === 1 && !!mapState.p;
-  mapEl.hidden = !show;
-  if (!show) return;
-  const { W, H } = stageSize(), ppm = topPpm(H), p = mapState.p;
-  const sx = W / 2 + (p.cx - ortho.position.x) * ppm, sy = H / 2 + (p.cz - ortho.position.z) * ppm;
-  mapEl.style.opacity = mapState.opacity;
-  mapEl.style.transform = `translate(${sx}px, ${sy}px) rotate(${p.rot}deg) scale(${p.mpp * ppm}) translate(${-MAP.w / 2}px, ${-MAP.h / 2}px)`;
-}
-function setMapAlign(on) {
-  mapState.align = on;
-  if (on && !mapState.on) { mapState.on = true; $('#mapOn').checked = true; }
-  $('#mapAlign').classList.toggle('on', on);
-  topControls.enabled = mode === 'top' && !on;
-  stage.classList.toggle('aligning', on && mode === 'top');
-  updateHelp(); needsRender = true;
 }
 
 // ---------------------------------------------------------------- film
@@ -1341,7 +1206,6 @@ function makeFilm() {
         gl_FragColor = vec4( c + ( grain( gl_FragCoord.xy ) - 0.5 ) / 255.0, 1.0 );
       }`,
   }));
-  let creaseCamera = persp;
   return {
     picture, creases, glow,
     setSize(w, h) {
@@ -1352,12 +1216,7 @@ function makeFilm() {
       glow.setSize(w, h);
       creaseShade.uCreaseSize.value.set(w, h);
     },
-    shade(cam) {
-      if (cam !== creaseCamera) {
-        creaseCamera = creases.camera = cam;
-        creases.gtaoMaterial.defines.PERSPECTIVE_CAMERA = cam.isPerspectiveCamera ? 1 : 0;
-        creases.gtaoMaterial.needsUpdate = true;
-      }
+    shade() {
       const sky = dome.visible;
       dome.visible = false;
       creases.render(renderer, null, null);
@@ -1396,7 +1255,7 @@ let needsRender = true;
 const labelPool = [], framePool = [], _p = new V3();
 function placeLabels(v, n) {
   for (const ms of meas.list) {
-    _p.copy(ms.mid).project(camera);
+    _p.copy(ms.mid).project(persp);
     if (_p.z < -1 || _p.z > 1 || Math.abs(_p.x) > 1.02 || Math.abs(_p.y) > 1.02) continue;
     const lab = labelPool[n] || (labelPool[n] = labelsEl.appendChild(el('div', 'mlabel')));
     if (lab._html !== ms.html) { lab.innerHTML = ms.html; lab._html = ms.html; }
@@ -1421,21 +1280,11 @@ function placeFrames(views) {
   });
   for (let k = show ? views.length : 0; k < framePool.length; k++) framePool[k].hidden = true;
 }
-function updateScaleBar(views) {
-  const sb = $('#scalebar'), show = mode === 'top' && views.length === 1;
-  sb.hidden = !show;
-  if (!show) return;
-  const ppm = topPpm(views[0].h);
-  let L = 0.5;
-  for (const n of [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000]) if (n * ppm <= 160) L = n;
-  sb.querySelector('.bar').style.width = Math.round(L * ppm) + 'px';
-  sb.querySelector('span').textContent = L + ' m';
-}
 function render() {
   const { W, H } = stageSize();
   if (!W || !H) return;
   const views = viewports(), single = views.length === 1;
-  dome.visible = panorama && camera === persp;
+  dome.visible = panorama;
   const show = v => { for (const m of ALL) m.group.visible = m === v.model; aimCamera(v.w / v.h); };
   // One model on screen: its shadows are redrawn only when something other than the camera has changed.
   // Several: each has its own shadows, redrawn for its turn.
@@ -1443,7 +1292,7 @@ function render() {
   let n = 0;
   if (film && (panorama || toggles.film)) {
     const creases = toggles.film && single;
-    if (creases) { show(views[0]); shadows(); film.shade(camera); }
+    if (creases) { show(views[0]); shadows(); film.shade(); }
     creaseShade.uCreaseOn.value = creases ? 1 : 0;
     const pr = renderer.getPixelRatio(), t = film.picture;
     for (const v of views) {
@@ -1451,7 +1300,7 @@ function render() {
       const x = Math.round(v.x * pr), y = Math.round((H - v.y - v.h) * pr), w = Math.round(v.w * pr), h = Math.round(v.h * pr);
       t.viewport.set(x, y, w, h); t.scissor.set(x, y, w, h);
       renderer.setRenderTarget(t);
-      renderer.render(scene, camera);
+      renderer.render(scene, persp);
       n = placeLabels(v, n);
     }
     renderer.setViewport(0, 0, W, H);
@@ -1467,45 +1316,18 @@ function render() {
       show(v); shadows();
       renderer.setViewport(v.x, H - v.y - v.h, v.w, v.h);
       renderer.setScissor(v.x, H - v.y - v.h, v.w, v.h);
-      renderer.render(scene, camera);
+      renderer.render(scene, persp);
       n = placeLabels(v, n);
     }
     renderer.setScissorTest(false);
   }
   for (let k = n; k < labelPool.length; k++) labelPool[k].hidden = true;
   placeFrames(views);
-  updateScaleBar(views);
-  updateMapOverlay(views);
 }
-function stepWalk(dt) {
-  let moved = walk.dirty; walk.dirty = false;
-  const k = c => keys.has(c);
-  const f = (k('w') || k('arrowup') ? 1 : 0) - (k('s') || k('arrowdown') ? 1 : 0);
-  const s = (k('d') || k('arrowright') ? 1 : 0) - (k('a') || k('arrowleft') ? 1 : 0);
-  if (f || s) {
-    const sp = (k('shift') ? 8 : 2.8) * dt, sy = Math.sin(walk.yaw), cy = Math.cos(walk.yaw);
-    const mx = -sy * f + cy * s, mz = -cy * f - sy * s, L = Math.hypot(mx, mz) || 1;
-    walk.feet.x += mx / L * sp; walk.feet.z += mz / L * sp;
-    moved = walk.falling = true;
-  }
-  if (k('q') || k('e')) { walk.eye = clamp(walk.eye + (k('e') ? 1.2 : -1.2) * dt, 0.2, 60); moved = true; showEye(); }
-  if (walk.falling) {
-    const g = groundBelow(active, walk.feet.x, walk.feet.y + STEP, walk.feet.z);
-    if (g !== null && Math.abs(g - walk.feet.y) > 0.002) { walk.feet.y += (g - walk.feet.y) * Math.min(1, dt * 12); moved = true; }
-    else { if (g !== null) walk.feet.y = g; walk.falling = f !== 0 || s !== 0; }
-  }
-  persp.position.set(walk.feet.x, walk.feet.y + walk.eye, walk.feet.z);
-  persp.rotation.set(walk.pitch, walk.yaw, 0, 'YXZ');
-  return moved;
-}
-let last = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;
-  let changed = stepTween(now);
-  if (mode === 'orbit') changed = controls.update() || changed;
-  else if (mode === 'top') changed = topControls.update() || changed;
-  else changed = stepWalk(dt) || changed;
+  const animating = stepTween(now);
+  const changed = controls.update() || animating;
   if (changed || needsRender) { if (needsRender) shadowsDirty = true; needsRender = false; render(); }
 }
 function resize() {
@@ -1522,22 +1344,10 @@ new ResizeObserver(resize).observe(stage);
 let down = null;
 canvas.addEventListener('pointerdown', e => {
   canvas.focus({ preventScroll: true });
-  down = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, t: performance.now(), button: e.button };
-  if ((mode === 'walk' || (mode === 'top' && mapState.align)) && e.button === 0) canvas.setPointerCapture(e.pointerId);
+  down = { x: e.clientX, y: e.clientY, t: performance.now(), button: e.button };
   hideTip();
 });
 canvas.addEventListener('pointermove', e => {
-  if (down && (e.buttons & 1)) {
-    const dx = e.clientX - down.lx, dy = e.clientY - down.ly;
-    if (mode === 'walk') {
-      const k = 0.0042 * (walk.fov / 75);
-      walk.yaw += dx * k; walk.pitch = clamp(walk.pitch + dy * k, -1.5, 1.5); walk.dirty = true;
-    } else if (mode === 'top' && mapState.align && mapState.p) {
-      const ppm = topPpm(stageSize().H);
-      mapState.p.cx += dx / ppm; mapState.p.cz += dy / ppm; saveMap(); needsRender = true;
-    }
-  }
-  if (down) { down.lx = e.clientX; down.ly = e.clientY; }
   if (!e.buttons) queueHover(e.clientX, e.clientY);
 });
 canvas.addEventListener('pointerup', e => {
@@ -1548,19 +1358,6 @@ canvas.addEventListener('pointerup', e => {
 });
 canvas.addEventListener('pointerleave', () => { hoverXY = null; hideTip(); });
 canvas.addEventListener('dblclick', onDblClick);
-canvas.addEventListener('wheel', e => {
-  if (!(mode === 'top' && mapState.align && mapState.p)) return;
-  e.preventDefault();
-  const p = mapState.p, { W, H } = stageSize(), ppm = topPpm(H), r = canvas.getBoundingClientRect();
-  if (e.shiftKey || e.altKey) { p.rot += (e.deltaY || e.deltaX) > 0 ? 0.25 : -0.25; }
-  else {
-    const f = Math.exp(-e.deltaY * 0.0015);
-    const wx = ortho.position.x + (e.clientX - r.left - W / 2) / ppm, wz = ortho.position.z + (e.clientY - r.top - H / 2) / ppm;
-    p.cx = wx + (p.cx - wx) * f; p.cz = wz + (p.cz - wz) * f; p.mpp *= f;
-  }
-  saveMap(); needsRender = true;
-}, { passive: false });
-
 function onClick(e) {
   const p = pickScreen(e.clientX, e.clientY);
   if (!p) return;
@@ -1568,22 +1365,10 @@ function onClick(e) {
   if (meas.on && p.hit) addMeasurePoint(p.hit.point);
 }
 function onDblClick(e) {
-  if (meas.on || (mode === 'top' && mapState.align)) return;
+  if (meas.on) return;
   const p = pickScreen(e.clientX, e.clientY);
   if (!p || !p.hit) return;
   const pt = p.hit.point;
-  if (mode === 'walk') {
-    const n = p.hit.face ? p.hit.face.normal.clone().transformDirection(p.hit.object.matrixWorld) : null;
-    walk.feet.copy(pt);
-    if (n && Math.abs(n.y) < 0.35) { const g = groundBelow(p.model, pt.x, pt.y + 0.3, pt.z); if (g !== null) walk.feet.y = g; }
-    walk.falling = false; walk.dirty = true;
-    return;
-  }
-  if (mode === 'top') {
-    const dx = pt.x - ortho.position.x, dz = pt.z - ortho.position.z;
-    ortho.position.x += dx; ortho.position.z += dz; topControls.target.x += dx; topControls.target.z += dz;
-    needsRender = true; return;
-  }
   const off = persp.position.clone().sub(controls.target), d = off.length();
   flyTo(pt.clone().add(off.setLength(clamp(d * 0.55, 3, Math.max(3, d)))), pt.clone());
 }
@@ -1596,7 +1381,7 @@ function queueHover(x, y) {
   hoverReq = requestAnimationFrame(() => { hoverReq = 0; doHover(); });
 }
 function doHover() {
-  if (!toggles.names || !hoverXY || (mode === 'top' && mapState.align)) return hideTip();
+  if (!toggles.names || !hoverXY) return hideTip();
   const p = pickScreen(hoverXY[0], hoverXY[1]);
   if (!p || !p.hit) return hideTip();
   const names = [];
@@ -1608,16 +1393,11 @@ function doHover() {
   tip.style.transform = `translate(${Math.min(x, sr.width - tip.offsetWidth - 6)}px, ${Math.min(y, sr.height - 30)}px)`;
 }
 
-const WALK_KEYS = ['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'];
 window.addEventListener('keydown', e => {
   const typing = e.target && e.target.closest && e.target.closest('input[type=text], textarea, select');
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
-  if (k === 'shift') { keys.add(k); return; }
-  if (mode === 'walk' && WALK_KEYS.includes(k)) { keys.add(k); e.preventDefault(); return; }
-  if (k === 'o') setView('overview');
-  else if (k === 't') setView('top');
-  else if (k === 'f') setView('walk');
+  if (k === 'o') viewOverview();
   else if (k === 'm') toggleMeasure();
   else if (k === 'p') togglePhotos();
   else if (k === 'g' && compare) toggleLayout();
@@ -1628,34 +1408,15 @@ window.addEventListener('keydown', e => {
   else if (k === 'escape') {
     if (meas.on && (meas.list.length || meas.pending)) clearMeasure();
     else if (meas.on) toggleMeasure(false);
-    else if (mapState.align) setMapAlign(false);
-    else if (mode === 'walk') setView('overview');
     else if (!$('#photos').hidden) togglePhotos(false);
   }
 });
-window.addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
-window.addEventListener('blur', () => keys.clear());
 
 // ---------------------------------------------------------------- panels
-const HELP = {
-  orbit: 'Drag to orbit · right-drag to pan · scroll to zoom · double-click a spot to look at it',
-  top: 'Drag to pan · scroll to zoom',
-  walk: 'Drag to look · W A S D or arrows to walk · Shift runs · Q / E lower or raise your eyes · double-click to go there · Esc stops',
-};
 function updateHelp() {
-  let t = HELP[mode];
+  let t = 'Drag to orbit · right-drag to pan · scroll to zoom · double-click a spot to look at it';
   if (meas.on) t = (meas.pending ? 'Click the second point' : 'Click two points on the model to measure between them') + ' · Esc clears';
-  else if (mode === 'top' && mapState.align) t = 'Drag the map to move it · scroll to scale it · Shift + scroll to turn it · Esc when done';
   $('#help').textContent = t;
-}
-function showEye() { $('#eyeVal').textContent = walk.eye.toFixed(2) + ' m'; }
-function updateModeUI() {
-  $$('#views button').forEach(b => b.classList.toggle('on', (b.dataset.view === 'overview' ? 'orbit' : b.dataset.view) === mode));
-  $('#walkCtl').hidden = mode !== 'walk';
-  $('#mapCtl').hidden = true;
-  stage.classList.toggle('aligning', mode === 'top' && mapState.align);
-  controls.zoomToCursor = topControls.zoomToCursor = layout !== 'grid';
-  showEye(); updateHelp();
 }
 function buildInfo() {
   const box = $('#info'), m = active;
@@ -1884,8 +1645,7 @@ function updateDataUI() {
 }
 function refreshPanels() {
   updateTabs(); updateSub(); updateDataUI();
-  buildInfo(); buildParts(); buildNotes(); loadMap();
-  if (mode === 'walk') walk.falling = true;
+  buildInfo(); buildParts(); buildNotes();
   needsRender = true;
 }
 function setActive(m) {
@@ -1910,8 +1670,8 @@ async function setDataMode(d) {
 function toggleLayout(next = layout === 'grid' ? 'single' : 'grid') {
   layout = next;
   $('#gridBtn').classList.toggle('on', layout === 'grid');
-  if (layout === 'grid' && mapState.align) setMapAlign(false);
-  updateModeUI(); needsRender = true;
+  controls.zoomToCursor = layout !== 'grid';
+  needsRender = true;
 }
 function buildTabs() {
   if (!compare) return;
@@ -1959,7 +1719,7 @@ function savePng() {
     if (!b) return;
     const a = el('a');
     a.href = URL.createObjectURL(b);
-    a.download = `orono-${layout === 'grid' ? 'compare' : active.slug}-${mode}.png`;
+    a.download = `orono-${layout === 'grid' ? 'compare' : active.slug}-orbit.png`;
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }, 'image/png');
@@ -1967,7 +1727,7 @@ function savePng() {
 function wireUI() {
   $('#environment input[value="panorama"]').disabled = !SKY.jpg || !!SKY.picture;
   $('#environment').onchange = e => setEnvironment(e.target.value);
-  $$('#views button').forEach(b => { b.onclick = () => setView(b.dataset.view); });
+  $('#overviewBtn').onclick = viewOverview;
   $('#measureBtn').onclick = () => toggleMeasure();
   $('#measClear').onclick = () => clearMeasure();
   $('#measDone').onclick = () => toggleMeasure(false);
@@ -1988,11 +1748,6 @@ function wireUI() {
   const side = on => { $('#side').hidden = !on; $('#sideToggle').classList.toggle('on', on); resize(); };
   $('#sideToggle').onclick = () => side($('#side').hidden);
   if (window.innerWidth < 760) side(false);
-  $('#fov').oninput = e => { walk.fov = +e.target.value; $('#fovVal').textContent = walk.fov + '°'; if (mode === 'walk') { persp.fov = walk.fov; persp.updateProjectionMatrix(); needsRender = true; } };
-  $('#mapOn').onchange = e => { mapState.on = e.target.checked; if (!mapState.on && mapState.align) setMapAlign(false); needsRender = true; };
-  $('#mapOp').oninput = e => { mapState.opacity = +e.target.value; needsRender = true; };
-  $('#mapAlign').onclick = () => setMapAlign(!mapState.align);
-  $('#mapReset').onclick = () => { mapState.p = mapDefault(); saveMap(); needsRender = true; };
 }
 
 // ---------------------------------------------------------------- start
@@ -2001,15 +1756,9 @@ function status(msg, bad) {
   l.textContent = msg || ''; l.hidden = !msg; l.classList.toggle('err', !!bad);
 }
 Object.assign(viewer, {
-  THREE, scene, renderer, persp, ortho, controls, topControls, walk, entries,
-  setView, setActive: i => setActive(models[i]), setData: d => setDataMode(d), toggleLayout, toggleMeasure, addMeasurePoint, clearMeasure, togglePhotos,
+  THREE, scene, renderer, persp, controls, entries,
+  setView: viewOverview, setActive: i => setActive(models[i]), setData: d => setDataMode(d), toggleLayout, toggleMeasure, addMeasurePoint, clearMeasure, togglePhotos,
   setToggle: (k, v) => { toggles[k] = v; applyToggle(k); buildToggles(); },
-  walkTo(x, z, yawDeg = 0, eye = 1.7, pitchDeg = -6) {
-    if (mode !== 'walk') viewWalk();
-    const g = groundBelow(active, x, frameBox().max.y + 5, z, 3000);
-    walk.feet.set(x, g ?? 0, z); walk.yaw = THREE.MathUtils.degToRad(yawDeg); walk.pitch = THREE.MathUtils.degToRad(pitchDeg);
-    walk.eye = eye; walk.falling = false; walk.dirty = true; showEye();
-  },
   render() { shadowsDirty = true; render(); },
   renderCameraOnly() { render(); },   // as when only the camera has moved: shadows are not redrawn
   setSun(bearing) { aimSun(bearing); needsRender = true; },
@@ -2021,7 +1770,7 @@ Object.assign(viewer, {
   })),
 });
 Object.defineProperties(viewer, {
-  mode: { get: () => mode }, active: { get: () => active && active.slug }, layout: { get: () => layout },
+  mode: { value: 'orbit' }, active: { get: () => active && active.slug }, layout: { get: () => layout },
   data: { get: () => dataMode }, models: { get: () => models },
   sun: { get: () => ({ bearing: sunBearing, dir: sunDir.toArray() }) },
 });
@@ -2033,9 +1782,8 @@ if (hasData && models.every(m => m.missing)) {
     dataMode = other; models = entries.map(e => pick(e)); active = pick(active.entry);
   }
 }
-const startInWalk = !compare && !qs.has('view');
 buildTabs(); buildPhotos(); wireUI(); setEnvironment('plain'); updateDataUI();
-setMode(startInWalk ? 'walk' : 'orbit'); resize();
+updateHelp(); resize();
 requestAnimationFrame(frame);
 status(models.length ? `Loading ${models.length > 1 ? models.length + ' models' : 'the model'}…` : 'No models on this page.');
 for (const m of models) await ensureLoaded(m);
@@ -2049,14 +1797,7 @@ if (!loaded.length) {
   refreshUnion();
   refreshPanels();
   if (compare && qs.get('layout') === 'grid') toggleLayout('grid');
-  if (startInWalk) {
-    // Enter Walk just as if it had been selected from the reference view facing the east bank.
-    setMode('orbit');
-    persp.position.set(-15.54, 3.49, 13.27);
-    controls.target.set(-8.62, 0.30, 11.70);
-    controls.update();
-    viewWalk();
-  } else setView(qs.get('view') || 'overview');
+  viewOverview();
   status('');
   viewer.ready = true;
   // Load the other builds in the background, so the Better data switch flips without a wait.
