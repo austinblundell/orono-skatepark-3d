@@ -2033,7 +2033,9 @@ if (hasData && models.every(m => m.missing)) {
     dataMode = other; models = entries.map(e => pick(e)); active = pick(active.entry);
   }
 }
-buildTabs(); buildPhotos(); wireUI(); setEnvironment('plain'); updateDataUI(); updateModeUI(); resize();
+const startInWalk = !compare && !qs.has('view');
+buildTabs(); buildPhotos(); wireUI(); setEnvironment('plain'); updateDataUI();
+setMode(startInWalk ? 'walk' : 'orbit'); resize();
 requestAnimationFrame(frame);
 status(models.length ? `Loading ${models.length > 1 ? models.length + ' models' : 'the model'}…` : 'No models on this page.');
 for (const m of models) await ensureLoaded(m);
@@ -2047,13 +2049,13 @@ if (!loaded.length) {
   refreshUnion();
   refreshPanels();
   if (compare && qs.get('layout') === 'grid') toggleLayout('grid');
-  if (!qs.has('view') && !compare && !panorama) {
-    // The entrance view in the phone reference, looking across the manual pad to the east bank.
-    // Keep Overview as the way to frame the whole park after exploring.
+  if (startInWalk) {
+    // Enter Walk just as if it had been selected from the reference view facing the east bank.
     setMode('orbit');
     persp.position.set(-15.54, 3.49, 13.27);
     controls.target.set(-8.62, 0.30, 11.70);
     controls.update();
+    viewWalk();
   } else setView(qs.get('view') || 'overview');
   status('');
   viewer.ready = true;
