@@ -10,8 +10,8 @@
   photos) and the <script> tags that bring in each model (viewer/data/<slug>.js holds the .glb as base64 and the
   model's notes) and the sky (viewer/data/sky.js, from viewer/sky.py), so the page opens straight from disk without
   a server. three.js comes from jsDelivr.
-  Every model is drawn the same way: the same sun and photographed sky, the same grass carried on around it, the
-  same camera presets. The one thing a model's entry can ask for is colour corrections to named surfaces (`look`).
+  Models open under the painted sky. The panorama uses a photographed sky, extra grass, film effects and the
+  entry's daylight colour corrections (`look`).
 -->
 <style>
 :root {
@@ -91,6 +91,7 @@ main { position: relative; display: flex; min-height: 0; }
 .side-head .seg button { flex: 1; padding: 4px 6px; }
 .side-body { overflow: auto; padding: 10px 12px 12px; min-height: 0; flex: 1; }
 #sideToggle { font-size: 15px; }
+#environment { margin-bottom: 12px; }
 .model-title { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; font-size: 14px; }
 .pill { font-size: 11px; padding: 1px 7px; border-radius: 99px; background: var(--chip-hover); color: var(--muted); }
 table.kv { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
@@ -201,7 +202,14 @@ label.tog input { accent-color: var(--accent); margin: 0; }
         </div>
       </div>
       <div class="side-body">
-        <section data-pane="model"><div id="info"></div><div id="toggles"></div></section>
+        <section data-pane="model">
+          <div class="sect" id="environmentLabel">Environment</div>
+          <div id="environment" role="radiogroup" aria-labelledby="environmentLabel">
+            <label class="tog"><input type="radio" name="environment" value="plain" checked>Plain horizon</label>
+            <label class="tog"><input type="radio" name="environment" value="panorama">360° tree panorama</label>
+          </div>
+          <div id="info"></div><div id="toggles"></div>
+        </section>
         <section data-pane="parts" hidden><div id="parts"></div></section>
         <section data-pane="notes" hidden><div id="notes" class="md"></div></section>
       </div>
@@ -240,7 +248,7 @@ label.tog input { accent-color: var(--accent); margin: 0; }
 </div>
 <script>window.PARK = {"title": "Orono Park Skate Park \u00b7 Astra 6.2 Max Textured", "models": [{"slug": "astra-6.2-max-textured", "label": "GPT-6.2 Astra Max Textured", "short": "Astra Max Textured", "effort": "max", "look": {"tints": [{"match": "^(concrete_|buff_|honed top|manual_pad_plinth|pale_precast)", "color": [0.645, 0.717, 0.873], "contrast": 1.5, "sheen": 0.33}]}, "variants": {"yes": {"key": "astra-6.2-max-textured", "ready": true}}}], "photos": [], "initial": "astra-6.2-max-textured"};</script>
 <script src="sky.js"></script>
-<script>window.PARK_DATA = {"astra-6.2-max-textured": {"url": "park.glb", "bytes": 53460088, "notes": "Orono Park Skate Park in Elk River, Minnesota. Dimensions are in metres. Sky lighting uses Autumn Park from Poly Haven (CC0)."}}</script>
+<script>window.PARK_DATA = {"astra-6.2-max-textured": {"url": "park.glb", "bytes": 53460088, "notes": "Orono Park Skate Park in Elk River, Minnesota. Dimensions are in metres. The tree panorama uses Autumn Park from Poly Haven (CC0)."}}</script>
 <script>
 // If the viewer's module never starts (no network for the three.js CDN), say so instead of leaving a blank page.
 setTimeout(function () {
@@ -308,21 +316,11 @@ try {
 const stage = $('#stage'), canvas = $('#c'), labelsEl = $('#labels'), tip = $('#tip');
 // Drawing "on film" (see the film section) keeps brightness as real numbers until the last step, which needs a
 // graphics card that can draw into that kind of picture. Nearly all can. ?film=off draws straight to the screen.
-const canFilm = (() => {
-  if (qs.get('film') === 'off') return false;
-  const gl = document.createElement('canvas').getContext('webgl2');
-  if (!gl) return false;
-  const ok = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
-  const lose = gl.getExtension('WEBGL_lose_context');
-  if (lose) lose.loseContext();
-  return ok;
-})();
 const EXPOSURE = 1.1;   // how long the camera's shutter stays open, in effect: sunlit concrete lands near sRGB 190
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: !canFilm, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const canFilm = qs.get('film') !== 'off' && (renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'));
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;   // for drawing straight to the screen; film does its own
-renderer.toneMappingExposure = EXPOSURE;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.shadowMap.autoUpdate = false;   // the park stands still: shadows are redrawn when something changes, not every frame
@@ -330,23 +328,42 @@ renderer.setClearColor(0x0f1115, 1);
 const MAX_ANISO = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 
 const scene = new THREE.Scene();
-// A plain painted sky, for a page built without the photographed one.
+let panorama = false;
 function paintedSky() {
-  const c = document.createElement('canvas'); c.width = 16; c.height = 512;
+  const c = document.createElement('canvas'); c.width = 8; c.height = 512;
   const g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 512);
   gr.addColorStop(0.0, '#3f79c2'); gr.addColorStop(0.3, '#79a9df'); gr.addColorStop(0.47, '#c9dced');
   gr.addColorStop(0.5, '#dfe6ea'); gr.addColorStop(0.505, '#8d917a'); gr.addColorStop(0.6, '#6c7258'); gr.addColorStop(1.0, '#4a4f3c');
-  g.fillStyle = gr; g.fillRect(0, 0, 16, 512);
+  g.fillStyle = gr; g.fillRect(0, 0, c.width, c.height);
   const glow = [];
   for (let i = 0; i < 48; i++) { const a = (i + 0.5) / 48 * 10, v = a < 0.6 ? 40 : 2.5 * Math.exp(-a / 1.4); glow.push([v, v * 0.96, v * 0.8]); }
   return { picture: c, scale: 0.6, ground: [0.2, 0.2, 0.08], credit: '',
     sun: { dir: [0.5, 0.56, 0.66], color: [1, 0.96, 0.8], light: 4.2, glowDegrees: 10, glow } };
 }
-const SKY = window.PARK_SKY || paintedSky();
+const plainSky = paintedSky();
+const plainBackdrop = new THREE.CanvasTexture(plainSky.picture);
+plainBackdrop.colorSpace = THREE.SRGBColorSpace;
+plainBackdrop.mapping = THREE.EquirectangularReflectionMapping;
+// Capture the painted horizon from inside a sphere, as in the original viewer. Its narrow gradient image by
+// itself doesn't have enough horizontal resolution to generate the park's reflected light.
+function plainSkyLight() {
+  const map = plainBackdrop.clone();
+  map.mapping = THREE.UVMapping;
+  const sphere = new THREE.Mesh(new THREE.SphereGeometry(100, 64, 32), new THREE.MeshBasicMaterial({ map, side: THREE.BackSide }));
+  const skyScene = new THREE.Scene();
+  skyScene.add(sphere);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const light = pmrem.fromScene(skyScene, 0, 0.1, 1000).texture;
+  pmrem.dispose(); sphere.geometry.dispose(); sphere.material.dispose(); map.dispose();
+  return light;
+}
+const plainLight = plainSkyLight();
+let panoramaLight = null;
+const SKY = window.PARK_SKY || plainSky;
 let skyPicture = SKY.picture || null;
 if (!skyPicture) {
   try { skyPicture = new Image(); skyPicture.src = SKY.jpg; await skyPicture.decode(); }
-  catch (e) { console.warn('The sky picture did not load; painting a plain sky instead', e); Object.assign(SKY, paintedSky()); skyPicture = SKY.picture; }
+  catch (e) { console.warn('The sky picture did not load; painting a plain sky instead', e); Object.assign(SKY, plainSky); skyPicture = SKY.picture; }
 }
 const sunDirSky = new V3().fromArray(SKY.sun.dir).normalize();   // where the sun is in the sky picture
 const sunDir = sunDirSky.clone();                                 // and over the park, once the sky is turned
@@ -437,8 +454,6 @@ function skyLight() {
   t.dispose(); pmrem.dispose();
   return light;
 }
-scene.environment = skyLight();
-scene.environmentIntensity = SKY.scale;
 // White balance, as a camera sets it: a white card lying in this sun and sky comes out white.
 const WHITE = (() => {
   const sky = SKY.skyLight || [0.8, 0.8, 0.8], l = luma(sky);
@@ -446,19 +461,19 @@ const WHITE = (() => {
   return card.map(c => level / c);
 })();
 
-const sun = new THREE.DirectionalLight(0xffffff, SKY.sun.light);
-sun.color.setRGB(SKY.sun.color[0], SKY.sun.color[1], SKY.sun.color[2]);
+const hemi = new THREE.HemisphereLight(0xdfeaff, 0x6d6553, 0.35);
+const sun = new THREE.DirectionalLight();
 sun.castShadow = true;
 sun.shadow.mapSize.set(4096, 4096);
 sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.03;
-scene.add(sun, sun.target);
+scene.add(hemi, sun, sun.target);
 let litBox = null, shadowsDirty = true;
 function fitSun(box = litBox) {
   if (!box) return;
   litBox = box;
   // a quarter wider than the park, so the lamp posts' shadows land on the grass beyond it
-  const c = box.getCenter(new V3()), r = Math.max(5, box.getSize(new V3()).length() / 2) * 1.25;
+  const c = box.getCenter(new V3()), r = Math.max(5, box.getSize(new V3()).length() / 2) * (panorama || toggles.land ? 1.25 : 1);
   sun.target.position.copy(c);
   sun.position.copy(c).addScaledVector(sunDir, r * 2);
   const sc = sun.shadow.camera;
@@ -470,17 +485,20 @@ function fitSun(box = litBox) {
 // The sun's compass bearing: 180 is due south, 270 due west (up on the map is north). Turning the sun turns the
 // whole sky with it. Its height is the photographed sky's. It starts a little north of west, as on a summer
 // evening: from the overview that throws the shadows towards the camera, which shows the park's shapes best.
-let sunBearing = qs.has('sun') ? +qs.get('sun') : store.get('orono-sun', 280);
+const plainSun = new V3(-0.5, 0.78, 0.45).normalize();
+const plainBearing = THREE.MathUtils.radToDeg(Math.atan2(plainSun.x, -plainSun.z)) + 360;
+const sunKey = () => panorama ? 'orono-sun' : 'orono-plain-sun';
+let sunBearing;
 function aimSun(bearing) {
   sunBearing = ((bearing % 360) + 360) % 360;
-  const b = THREE.MathUtils.degToRad(sunBearing), flat = Math.hypot(sunDirSky.x, sunDirSky.z);
-  sunDir.set(Math.sin(b) * flat, sunDirSky.y, -Math.cos(b) * flat);
-  const turn = Math.atan2(sunDirSky.z, sunDirSky.x) - Math.atan2(sunDir.z, sunDir.x);
+  const source = panorama ? sunDirSky : plainSun;
+  const b = THREE.MathUtils.degToRad(sunBearing), flat = Math.hypot(source.x, source.z);
+  sunDir.set(Math.sin(b) * flat, source.y, -Math.cos(b) * flat);
+  const turn = panorama ? Math.atan2(sunDirSky.z, sunDirSky.x) - Math.atan2(sunDir.z, sunDir.x) : 0;
   dome.rotation.y = turn; dome.updateMatrixWorld();
   scene.environmentRotation.y = turn;
   fitSun();
 }
-aimSun(sunBearing);
 
 // Creases: corners, the foot of a ledge and the underside of the table see less of the sky, so the sky lights them
 // less. The film section works out how much for every spot in view; this makes each surface use it. It dims the
@@ -507,15 +525,16 @@ function averageColour(texture, raw = false) {
 const creaseShade = { uCreaseMap: { value: null }, uCreaseSize: { value: new THREE.Vector2(1, 1) }, uCreaseOn: { value: 0 } };
 // Small changes to how a surface is drawn. A surface can carry several; each is added once.
 const reworked = new WeakMap();
-function rework(mt, key, change) {
+function rework(mt, key, change, panoramaOnly = true) {
   let list = reworked.get(mt);
   if (!list) {
     reworked.set(mt, list = []);
-    mt.onBeforeCompile = shader => { for (const r of list) r.change(shader); };
-    mt.customProgramCacheKey = () => list.map(r => r.key).join(' ');
+    const enabled = () => list.filter(r => panorama || !r.panoramaOnly);
+    mt.onBeforeCompile = shader => { for (const r of enabled()) r.change(shader); };
+    mt.customProgramCacheKey = () => enabled().map(r => r.key).join(' ');
   }
   if (list.some(r => r.key === key)) return;
-  list.push({ key, change });
+  list.push({ key, change, panoramaOnly });
   mt.needsUpdate = true;
 }
 function shadeCreases(mt) {
@@ -533,7 +552,7 @@ function shadeCreases(mt) {
             reflectedLight.indirectSpecular *= computeSpecularOcclusion( saturate( dot( geometryNormal, geometryViewDir ) ), skySeen, material.roughness );
           #endif
         }`);
-  });
+  }, false);   // also used if film is switched on under the plain sky
 }
 // Marks on a surface (skid arcs, stains, joints) made as much darker or lighter than the surface's average as
 // `contrast` says: 1 leaves them alone, 1.5 makes a mark that was 30% darker about 40% darker.
@@ -577,15 +596,26 @@ function patchGrass(mt) {
         #endif`);
   });
 }
-// What every surface of a model gets as it loads: sharp textures at a glancing angle, crease shading, and any
-// colour corrections its entry on the page asks for (viewer/build.py says why this park's concrete has one).
+// Keep both colours so switching the environment never compounds a concrete tint. The GLB's original texture
+// filtering belongs to the plain view. Several materials can share the same texture.
+const surfaceColours = new Map(), originalAnisotropy = new Map();
 function tuneMaterial(mt, look) {
-  for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) if (mt[k]) mt[k].anisotropy = MAX_ANISO;
+  for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
+    const tex = mt[k];
+    if (!tex || originalAnisotropy.has(tex)) continue;
+    originalAnisotropy.set(tex, tex.anisotropy);
+    if (panorama) tex.anisotropy = MAX_ANISO;
+  }
+  const plain = mt.color?.clone();
   for (const t of (look && look.tints) || []) {
     if (!mt.color || !new RegExp(t.match).test(mt.name || '')) continue;
     if (t.color) mt.color.multiply(new THREE.Color().setRGB(t.color[0], t.color[1], t.color[2]));
     if (t.contrast) deepenMarks(mt, t.contrast);
     if (t.sheen !== undefined) evenSheen(mt, t.sheen);
+  }
+  if (plain && !plain.equals(mt.color)) {
+    surfaceColours.set(mt, { plain, daylight: mt.color.clone() });
+    if (!panorama) mt.color.copy(plain);
   }
   shadeCreases(mt);
 }
@@ -672,11 +702,18 @@ async function loadModel(m) {
   m.stats = { tris, meshes, verts, materials: m.materials.length, bytes: m.data.bytes || 0 };
   m.box = new THREE.Box3().setFromObject(root, true);
   if (m.box.isEmpty()) throw new Error('the model has no geometry');
-  try { m.land = buildLand(m); } catch (e) { console.warn(`No land around ${m.slug}:`, e); m.land = null; }
-  if (m.land) { m.land.visible = toggles.land; m.group.add(m.land); }
+  updateLand(m);
   shadowsDirty = true;
 }
 const allMaterials = () => ALL.flatMap(m => m.materials);
+
+function updateLand(m) {
+  if (toggles.land && m.root && m.land === undefined) {
+    try { m.land = buildLand(m); } catch (e) { console.warn(`No land around ${m.slug}:`, e); m.land = null; }
+    if (m.land) m.group.add(m.land);
+  }
+  if (m.land) m.land.visible = toggles.land;
+}
 
 // ---------------------------------------------------------------- the land around the park
 // The model stops a couple of metres past the concrete, like a slice lifted out of the ground. So that it sits in
@@ -861,7 +898,7 @@ function buildLand(m) {
   g.setIndex(tri);
   g.computeVertexNormals();
   const mat = turf.material.clone();
-  Object.assign(mat, { name: 'land', vertexColors: true, transparent: true });
+  Object.assign(mat, { name: 'land', vertexColors: true, transparent: true, side: turf.material.userData.side0, wireframe: turf.material.userData.wire0 });
   shadeCreases(mat);
   patchGrass(mat); patchGrass(turf.material);   // the same patches on both, so they run across the join
   const land = new THREE.Mesh(g, mat);
@@ -1149,20 +1186,52 @@ function placePerson() {
   person.position.set(t.x, g ?? 0, t.z);
 }
 
-const toggles = { film: true, land: true, shadows: true, wire: false, backfaces: false, grid: false, person: false, names: true };
+const toggles = { film: false, land: false, shadows: true, wire: false, backfaces: false, grid: false, person: false, names: true };
 const TOGGLES = [
   ...(canFilm ? [['film', 'Film look (shaded creases, glow)']] : []), ['land', 'Grass around the park'],
   ['shadows', 'Shadows'], ['wire', 'Wireframe'], ['backfaces', 'Show back faces'],
   ['grid', 'Ground grid (1 m squares)'], ['person', 'Person for scale (1.75 m)'], ['names', 'Part names on hover'],
 ];
 function applyToggle(k) {
-  if (k === 'land') for (const m of ALL) if (m.land) m.land.visible = toggles.land;
+  if (k === 'film' && toggles.film) prepareFilm();
+  if (k === 'land') { ALL.forEach(updateLand); fitSun(); }
   if (k === 'shadows') { renderer.shadowMap.enabled = toggles.shadows; sun.castShadow = toggles.shadows; allMaterials().forEach(m => { m.needsUpdate = true; }); for (const m of ALL) if (m.land) m.land.material.needsUpdate = true; }
   if (k === 'wire') allMaterials().forEach(m => { m.wireframe = toggles.wire || m.userData.wire0; });
   if (k === 'backfaces') allMaterials().forEach(m => { m.side = toggles.backfaces ? THREE.DoubleSide : m.userData.side0; m.needsUpdate = true; });
   if (k === 'grid') { ensureGrid(); grid.visible = toggles.grid; }
   if (k === 'person') { ensurePerson(); person.visible = toggles.person; if (toggles.person) placePerson(); }
   if (k === 'names' && !toggles.names) hideTip();
+  needsRender = true;
+}
+
+function setEnvironment(value) {
+  panorama = value === 'panorama';
+  $('#environment input[value="' + value + '"]').checked = true;
+  scene.background = panorama ? null : plainBackdrop;
+  if (panorama && !panoramaLight) panoramaLight = skyLight();
+  scene.environment = panorama ? panoramaLight : plainLight;
+  scene.environmentIntensity = panorama ? SKY.scale : 0.85;
+  hemi.visible = !panorama;
+  if (panorama) sun.color.fromArray(SKY.sun.color);
+  else sun.color.setHex(0xfff2de);
+  sun.intensity = panorama ? SKY.sun.light : 2.4;
+  renderer.toneMapping = panorama ? THREE.ACESFilmicToneMapping : THREE.NeutralToneMapping;
+  renderer.toneMappingExposure = panorama ? EXPOSURE : 1;
+  toggles.land = panorama;
+  toggles.film = panorama && canFilm;
+  if (toggles.film) prepareFilm();
+  for (const [mt, colours] of surfaceColours) mt.color.copy(panorama ? colours.daylight : colours.plain);
+  for (const [texture, original] of originalAnisotropy) {
+    const next = panorama ? MAX_ANISO : original;
+    if (texture.anisotropy !== next) { texture.anisotropy = next; texture.needsUpdate = true; }
+  }
+  for (const m of ALL) {
+    updateLand(m);
+    if (m.land) m.land.material.needsUpdate = true;
+    for (const mt of m.materials) mt.needsUpdate = true;
+  }
+  aimSun(qs.has('sun') ? +qs.get('sun') : store.get(sunKey(), panorama ? 280 : plainBearing));
+  buildToggles();
   needsRender = true;
 }
 
@@ -1312,8 +1381,13 @@ function makeFilm() {
   };
 }
 let film = null;
-if (canFilm) {
-  try { film = makeFilm(); }
+function prepareFilm() {
+  if (film || !canFilm) return;
+  try {
+    film = makeFilm();
+    const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+    film.setSize(size.x, size.y);
+  }
   catch (e) { console.warn('Drawing on film is not available here; drawing straight to the screen', e); }
 }
 
@@ -1361,13 +1435,13 @@ function render() {
   const { W, H } = stageSize();
   if (!W || !H) return;
   const views = viewports(), single = views.length === 1;
-  dome.visible = camera === persp;   // looking straight down from the top view there is no sky to see
+  dome.visible = panorama && camera === persp;
   const show = v => { for (const m of ALL) m.group.visible = m === v.model; aimCamera(v.w / v.h); };
   // One model on screen: its shadows are redrawn only when something other than the camera has changed.
   // Several: each has its own shadows, redrawn for its turn.
   const shadows = () => { if (!single || shadowsDirty) { renderer.shadowMap.needsUpdate = true; shadowsDirty = false; } };
   let n = 0;
-  if (film) {
+  if (film && (panorama || toggles.film)) {
     const creases = toggles.film && single;
     if (creases) { show(views[0]); shadows(); film.shade(camera); }
     creaseShade.uCreaseOn.value = creases ? 1 : 0;
@@ -1384,6 +1458,7 @@ function render() {
     renderer.setScissorTest(false);
     film.develop(toggles.film);
   } else {
+    creaseShade.uCreaseOn.value = 0;
     renderer.setScissorTest(false);
     renderer.setViewport(0, 0, W, H);
     renderer.clear();
@@ -1636,11 +1711,11 @@ function buildToggles() {
   const compass = d => ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'][Math.round(d / 45) % 8];
   Object.assign(slide, { type: 'range', min: 0, max: 359, step: 1, value: Math.round(sunBearing), title: 'Which way the sun is from the park' });
   const say = () => { read.textContent = 'from the ' + compass(sunBearing); };
-  slide.oninput = () => { aimSun(+slide.value); store.set('orono-sun', sunBearing); say(); needsRender = true; };
+  slide.oninput = () => { aimSun(+slide.value); store.set(sunKey(), sunBearing); say(); needsRender = true; };
   say();
   row.append(slide, read);
   box.append(row);
-  if (SKY.credit) box.append(el('div', 'muted credit', SKY.credit));
+  if (panorama && SKY.credit) box.append(el('div', 'muted credit', SKY.credit));
 }
 function buildParts() {
   const box = $('#parts'), m = active;
@@ -1890,6 +1965,8 @@ function savePng() {
   }, 'image/png');
 }
 function wireUI() {
+  $('#environment input[value="panorama"]').disabled = !SKY.jpg || !!SKY.picture;
+  $('#environment').onchange = e => setEnvironment(e.target.value);
   $$('#views button').forEach(b => { b.onclick = () => setView(b.dataset.view); });
   $('#measureBtn').onclick = () => toggleMeasure();
   $('#measClear').onclick = () => clearMeasure();
@@ -1956,7 +2033,7 @@ if (hasData && models.every(m => m.missing)) {
     dataMode = other; models = entries.map(e => pick(e)); active = pick(active.entry);
   }
 }
-buildTabs(); buildToggles(); buildPhotos(); wireUI(); updateDataUI(); updateModeUI(); resize();
+buildTabs(); buildPhotos(); wireUI(); setEnvironment('plain'); updateDataUI(); updateModeUI(); resize();
 requestAnimationFrame(frame);
 status(models.length ? `Loading ${models.length > 1 ? models.length + ' models' : 'the model'}…` : 'No models on this page.');
 for (const m of models) await ensureLoaded(m);
@@ -1970,7 +2047,14 @@ if (!loaded.length) {
   refreshUnion();
   refreshPanels();
   if (compare && qs.get('layout') === 'grid') toggleLayout('grid');
-  setView(qs.get('view') || 'overview');
+  if (!qs.has('view') && !compare && !panorama) {
+    // The entrance view in the phone reference, looking across the manual pad to the east bank.
+    // Keep Overview as the way to frame the whole park after exploring.
+    setMode('orbit');
+    persp.position.set(-15.54, 3.49, 13.27);
+    controls.target.set(-8.62, 0.30, 11.70);
+    controls.update();
+  } else setView(qs.get('view') || 'overview');
   status('');
   viewer.ready = true;
   // Load the other builds in the background, so the Better data switch flips without a wait.
