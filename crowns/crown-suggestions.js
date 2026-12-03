@@ -17,7 +17,7 @@ window.MobCrownSuggestions = (() => {
         const issues = [];
         for (let page = 1; ; page++) {
           const url = 'https://api.github.com/repos/' + repo + '/issues?state=all&per_page=100&page=' + page;
-          const response = await fetch(url, {credentials: 'omit'});
+          const response = await fetch(url, {credentials: 'omit', cache: 'no-store'});
           if (!response.ok) throw Error();
           const batch = await response.json();
           issues.push(...batch);
@@ -31,9 +31,9 @@ window.MobCrownSuggestions = (() => {
     return loading;
   }
 
-  function approvalURL(spot) {
+  function approvalURL(spot, action = 'approve') {
     const url = new URL(issuesURL + '/new');
-    url.search = new URLSearchParams(issueFields(spot, 'approve'));
+    url.search = new URLSearchParams(issueFields(spot, action));
     return url.href;
   }
 
@@ -65,6 +65,7 @@ window.MobCrownSuggestions = (() => {
       }
     } catch (_) { /* Storage is unavailable in some private windows. */ }
     for (const spot of community.values()) {
+      if (!spot.suggested) continue;
       if (spot.closed && !spot.confirmed) continue;
       let onMap = true;
       try { onMap = localStorage.getItem(visibilityKey(spot.id)) !== 'false'; } catch (_) {}
@@ -82,7 +83,7 @@ window.MobCrownSuggestions = (() => {
     localStorage.setItem(prefix + spot.id, JSON.stringify({name, mesh, point, onMap}));
   }
 
-  function mount(layer, launcher, pickSurface, onPlaced) {
+  function mount(layer, launcher, pickSurface, onPlaced, previewLocation, openBoard) {
     const surface = layer.parentElement;
     const button = document.createElement('button');
     button.type = 'button';
@@ -122,14 +123,14 @@ window.MobCrownSuggestions = (() => {
     };
     // OrbitControls captures the pointer on press, including presses on children.
     hint.addEventListener('pointerdown', event => event.stopPropagation());
-    let name = '', editing;
+    let name = '', editing, previewId;
     let online = location.protocol !== 'file:';
     function submissionLink(label, url) {
       const a = link(label, url);
       a.onclick = () => { online = true; lastLoad = 0; };
       return a;
     }
-    const reload = () => { if (online && !document.hidden) sync(); };
+    const reload = () => { if (online && !document.hidden) sync(new URLSearchParams(location.search).has('reviewSpot')); };
     window.addEventListener('focus', reload);
     document.addEventListener('visibilitychange', reload);
     if (online) sync();
@@ -137,15 +138,22 @@ window.MobCrownSuggestions = (() => {
     function reset() {
       hint.querySelector('.crown-submit')?.remove();
       cancel.textContent = 'Cancel';
+      if (previewId) previewLocation(previewId, null);
+      previewId = null;
       editing = null;
       name = '';
       layer.inert = false;
       surface.classList.remove('crown-placing');
       aim.hidden = hint.hidden = true;
     }
-    cancel.onclick = () => { reset(); button.focus({preventScroll: true}); };
+    cancel.onclick = () => {
+      const id = previewId;
+      reset();
+      if (id) openBoard(id);
+      else button.focus({preventScroll: true});
+    };
     document.addEventListener('keydown', event => {
-      if (name && event.key === 'Escape') {
+      if ((name || previewId) && event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
         cancel.click();
@@ -197,8 +205,10 @@ window.MobCrownSuggestions = (() => {
         message.textContent = 'Choose a surface on the park model to place “' + name + '”.';
         return;
       }
-      const current = editing && read().find(s => s.id === editing.id);
-      if (editing && (!current || current.confirmed)) {
+      const current = editing && (read().find(s => s.id === editing.id) ||
+        (!editing.suggested && (community.get(editing.id) || editing)));
+      const relocation = editing && (!editing.suggested || editing.confirmed);
+      if (editing && (!current || (current.confirmed && !relocation))) {
         const id = editing.id;
         reset();
         onPlaced(id);
@@ -209,25 +219,25 @@ window.MobCrownSuggestions = (() => {
       }
       const id = current?.id || 'suggested-' + crypto.getRandomValues(new Uint32Array(4)).join('-');
       const spot = {...current, id, name, mesh: host.name, point: hit.point.toArray(), onMap: current?.onMap ?? true};
-      if (!spot.issue) {
+      if (!relocation && !spot.issue) {
         try { save(spot); }
         catch (_) { message.textContent = 'Could not save this position. Choose a location to retry.'; return; }
       }
       reset();
       onPlaced(id);
-      message.textContent = spot.issue ? 'Submit this position for “' + spot.name + '”.' : 'Draft saved for “' + spot.name + '”.';
-      hint.append(submitButton(spot));
+      message.textContent = relocation || spot.issue ? 'Submit this position for “' + spot.name + '”.' : 'Draft saved for “' + spot.name + '”.';
+      hint.append(submitButton(spot, relocation ? 'relocate' : undefined));
       cancel.textContent = 'Done';
       cancel.hidden = hint.hidden = false;
     }
 
-    function submitButton(spot) {
+    function submitButton(spot, action = spot.issue ? 'move' : 'suggest') {
       const box = document.createElement('span');
       box.className = 'crown-submit';
       const send = document.createElement('button'), status = document.createElement('span');
       send.type = 'button';
       send.className = 'crown-suggest-link';
-      send.textContent = spot.issue ? 'Submit move' : 'Submit for review';
+      send.textContent = action === 'suggest' ? 'Submit for review' : 'Submit move';
       status.setAttribute('role', 'status');
       box.append(send, status);
       send.onclick = async () => {
@@ -236,8 +246,8 @@ window.MobCrownSuggestions = (() => {
         try {
           const response = await fetch(endpoint, {
             method: 'POST', credentials: 'omit', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({action: spot.issue ? 'move' : 'suggest', id: spot.id,
-              name: spot.name, mesh: spot.mesh, point: spot.point, issue: spot.issue})
+            body: JSON.stringify({action, id: spot.id,
+              name: spot.name, mesh: spot.mesh, point: spot.point, issue: action === 'move' ? spot.issue : undefined})
           });
           if (!response.ok) {
             const error = await response.json().catch(() => ({}));
@@ -246,7 +256,7 @@ window.MobCrownSuggestions = (() => {
             return;
           }
           send.hidden = true;
-          status.textContent = ' Submitted for review.';
+          status.textContent = action === 'relocate' ? ' Move submitted for owner approval.' : ' Submitted for review.';
           online = true;
           await sync(true);
         } catch (_) {
@@ -266,13 +276,35 @@ window.MobCrownSuggestions = (() => {
         b.onclick = run;
         actions.append(b);
       };
-      if (!spot.confirmed) action('Edit position', () => begin(dialog, spot.name, spot));
+      const established = !spot.suggested || spot.confirmed;
+      action(established ? 'Suggest a move' : 'Edit position', () => begin(dialog, spot.name, spot));
+      if (established && new URLSearchParams(location.search).get('reviewSpot') === spot.id) {
+        const requested = new URLSearchParams(location.search).get('move');
+        const moves = (spot.moves || []).filter(move => !requested || OronoSpotRecords.positionKey(move) === requested);
+        if (requested && !moves.length && community.has(spot.id)) {
+          actions.append(document.createTextNode('This move is no longer awaiting approval.'));
+        }
+        for (const move of moves) {
+          action('Preview move #' + move.number, () => {
+            reset();
+            previewId = spot.id;
+            previewLocation(spot.id, move);
+            dialog.close();
+            message.textContent = 'Previewing move #' + move.number + ' for “' + spot.name + '”.';
+            cancel.textContent = 'Back to review';
+            hint.hidden = cancel.hidden = false;
+            cancel.focus({preventScroll: true});
+          });
+          actions.append(submissionLink('Approve move #' + move.number + ' on GitHub',
+            approvalURL({...spot, ...move, proposal: move.number}, 'approve-move')));
+        }
+      }
       if (spot.issue) {
         actions.append(link('View submission', issuesURL + '/' + spot.issue));
         if (!spot.confirmed && new URLSearchParams(location.search).get('reviewSpot') === spot.id) {
           actions.append(submissionLink('Approve this position on GitHub', approvalURL(spot)));
         }
-      } else {
+      } else if (!established) {
         actions.append(submitButton(spot));
         action('Remove suggestion', () => {
           try { localStorage.removeItem(prefix + spot.id); refresh(); }
@@ -291,6 +323,6 @@ window.MobCrownSuggestions = (() => {
     }
     return {button, form, reset, place, details, reviewTools, get placing() { return Boolean(name); }};
   }
-  return {mount, read, save,
+  return {mount, read, save, current: spot => community.get(spot.id) || spot,
     changed: key => key === null || (key.startsWith(prefix) || key.startsWith('mob:orono:spot-visible:'))};
 })();

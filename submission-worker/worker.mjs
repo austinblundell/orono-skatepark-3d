@@ -1,6 +1,7 @@
+import '../crowns/crown-spots.js';
 import '../crowns/crown-records.js';
 
-const {valid, repo, catalog, issueFields} = globalThis.OronoSpotRecords;
+const {valid, repo, catalog, issueFields, samePosition} = globalThis.OronoSpotRecords;
 const issuesURL = 'https://api.github.com/repos/' + repo + '/issues';
 const cors = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type', 'Cache-Control': 'no-store'};
@@ -30,7 +31,7 @@ export default {
     if (request.method !== 'POST') return reply(405, 'Use POST to submit a spot.');
     if (request.headers.get('Content-Type')?.split(';')[0] !== 'application/json') return reply(415, 'Expected JSON.');
     const spot = await readSubmission(request);
-    if (!valid(spot) || !['suggest', 'move'].includes(spot.action) ||
+    if (!valid(spot) || !['suggest', 'move', 'relocate'].includes(spot.action) ||
         /[\u0000-\u001f\u007f]/u.test(spot.name + spot.mesh) ||
         (spot.action === 'move' ? !Number.isSafeInteger(spot.issue) || spot.issue < 1 : spot.issue != null)) {
       return reply(400, 'Choose a valid park spot and position.');
@@ -52,15 +53,22 @@ export default {
         if (batch.length < 100) break;
       }
       const current = catalog(issues).get(spot.id);
-      if (current?.confirmed || current?.closed) return reply(409, 'This spot is no longer pending.');
-      if (spot.action === 'move') {
+      if (spot.action === 'relocate') {
+        if (!current?.confirmed) return reply(409, 'Refresh the map and choose a confirmed crown.');
+        if (samePosition(current, spot)) return reply(400, 'Choose a different position for this crown.');
+        const duplicate = current.moves?.find(move => samePosition(move, spot));
+        if (duplicate) return reply(200, 'Move already submitted.', duplicate.number);
+        spot.name = current.name;
+      } else if (current?.confirmed || current?.closed) {
+        return reply(409, 'This spot is no longer pending.');
+      } else if (spot.action === 'move') {
         if (!current || current.issue !== spot.issue) return reply(409, 'Refresh the map and choose the pending spot again.');
         spot.name = current.name;
         if (current.mesh === spot.mesh && current.point.every((v, i) => v === spot.point[i])) return reply(200, 'Position already submitted.', current.issue);
       } else if (current) {
         return reply(200, 'Spot already submitted.', current.issue);
       }
-      // Construct the GitHub body here. Visitors can submit only the two actions validated above.
+      // Construct the GitHub body here. Visitors can submit only the actions validated above.
       const created = await fetch(issuesURL, {method: 'POST', headers, body: JSON.stringify(issueFields(spot, spot.action))});
       if (created.status !== 201) throw Error();
       return reply(201, 'Submitted for review.', (await created.json()).number);

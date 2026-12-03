@@ -1,6 +1,6 @@
 // Orono's textured GLB, in metres (Y up). Each pin ends on the named riding surface.
 // A spot represents a line you can skate, including when two lines share a mesh.
-window.OronoCrownSpots = [
+globalThis.OronoCrownSpots = [
   {
     id: 'manny-pad', name: 'Manny Pad', judged: true,
     detail: 'The low, steel-edged manual pad alongside the Black Ledge.',

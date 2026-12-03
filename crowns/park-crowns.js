@@ -65,9 +65,19 @@ window.MobParkCrowns = (() => {
     const back = find('.crown-back'), close = find('.crown-close'), detail = find('.crown-detail');
     const medal = find('.crown-medal'), kicker = find('.crown-kicker'), record = find('.crown-record');
     let lastCamera, lastRoot, lastWidth, lastHeight, opener;
+    let preview;
     const suggestions = MobCrownSuggestions.mount(layer, launcher, pickSurface, id => {
       refreshSuggestions();
       pins.find(p => p.spot.id === id)?.button.focus({preventScroll: true});
+    }, (id, position) => {
+      preview = position && {id, ...position};
+      const pin = pins.find(p => p.spot.id === id);
+      if (pin) updatePosition(pin, lastRoot);
+      if (lastCamera) project(lastCamera, lastWidth, lastHeight, lastRoot);
+      invalidate();
+    }, id => {
+      const pin = pins.find(p => p.spot.id === id);
+      if (pin) show('board', pin.spot, pin.button);
     });
     suggestions.button.onclick = () => show('suggest', null, suggestions.button);
 
@@ -135,17 +145,26 @@ window.MobParkCrowns = (() => {
       layer.append(pin);
       return { spot, pin, button, tether: pin.firstChild, point: new Vector3(...spot.point), host: lastRoot?.getObjectByName(spot.mesh) };
     }
-    const pins = [...spots, ...MobCrownSuggestions.read()].map(createPin);
+    function updatePosition(pin, root) {
+      const location = preview?.id === pin.spot.id ? preview : pin.spot;
+      pin.point.fromArray(location.point);
+      pin.host = root?.getObjectByName(location.mesh);
+    }
+    const pins = [...spots.map(MobCrownSuggestions.current), ...MobCrownSuggestions.read()].map(createPin);
     let activeSpot;
     let reviewId = new URLSearchParams(location.search).get('reviewSpot');
     function refreshSuggestions() {
       // Keep the built-in markers, including their judged scores and record labels.
       for (const {pin} of pins.splice(spots.length)) pin.remove();
       for (const spot of MobCrownSuggestions.read()) pins.push(createPin(spot));
+      for (const pin of pins) {
+        if (!pin.spot.suggested) pin.spot = MobCrownSuggestions.current(pin.spot);
+        updatePosition(pin, lastRoot);
+      }
       paintFamily();
       if (lastCamera) project(lastCamera, lastWidth, lastHeight, lastRoot);
       if (dialog.open && find('.crown-count')) spotList();
-      if (dialog.open && activeSpot?.suggested) {
+      if (dialog.open && activeSpot) {
         const updated = pins.find(p => p.spot.id === activeSpot.id);
         if (updated) show('board', updated.spot);
         else show('spots');
@@ -182,7 +201,7 @@ window.MobParkCrowns = (() => {
     const center = new Vector3(), anchor = new Vector3();
     function project(camera, width, height, root) {
       if (root !== lastRoot) {
-        for (const pin of pins) pin.host = root.getObjectByName(pin.spot.mesh);
+        for (const pin of pins) updatePosition(pin, root);
         let scene = root;
         while (scene.parent) scene = scene.parent;
         scene.add(models);
@@ -191,7 +210,7 @@ window.MobParkCrowns = (() => {
       lastCamera = camera; lastWidth = width; lastHeight = height;
       layer.hidden = launcher.hidden = suggestions.button.hidden = false;
       if (reviewId && !dialog.open) {
-        const review = pins.find(p => p.spot.issue && p.spot.id === reviewId);
+        const review = pins.find(p => p.spot.id === reviewId);
         if (review) {
           reviewId = null;
           show('board', review.spot, review.button);
@@ -201,7 +220,7 @@ window.MobParkCrowns = (() => {
       models.visible = true;
       for (const [index, { spot, pin, tether, point, host }] of pins.entries()) {
         const model = models.children[index];
-        let visible = onMap(spot) && !!host;
+        let visible = (preview?.id === spot.id || onMap(spot)) && !!host;
         for (let p = host; p && visible; p = p.parent) visible = p.visible;
         center.copy(point);
         center.y += 0.55 + size / 2;
@@ -347,6 +366,7 @@ window.MobParkCrowns = (() => {
         suggestions.details(body, dialog, spot, refreshSuggestions);
         return;
       }
+      suggestions.details(body, dialog, spot, refreshSuggestions);
       if (editionOf(spot) === 'royal') {
         const note = document.createElement('p'); note.className = 'crown-condition';
         note.textContent = winner.entry.skater + ' holds the park record crown for the park’s highest judged score: ' + score.format(winner.entry.points) + ' pts.';
