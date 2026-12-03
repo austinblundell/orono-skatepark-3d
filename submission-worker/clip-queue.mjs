@@ -1,6 +1,7 @@
 import '../crowns/crown-spots.js';
 import '../crowns/crown-records.js';
 import {MiB, day, maxFile, json, fail, readBytes, readJSON, digest} from './clip-http.mjs';
+import {sign, sessionCookie} from './review-auth.mjs';
 import {inspectClip} from './clip-media.mjs';
 
 const {repo, catalog} = globalThis.OronoSpotRecords;
@@ -33,6 +34,7 @@ export class ClipQueue {
         UNIQUE (spot, hash)
       );
       CREATE TABLE IF NOT EXISTS media (id TEXT NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(id,part));
+      CREATE TABLE IF NOT EXISTS review_links (hash TEXT PRIMARY KEY, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS control (id INTEGER PRIMARY KEY CHECK(id=1), nextNotice INTEGER NOT NULL DEFAULT 0, paused INTEGER NOT NULL DEFAULT 0);
       INSERT OR IGNORE INTO control (id) VALUES (1);
     `);
@@ -140,18 +142,39 @@ export class ClipQueue {
     // Covers a crash, provider outage or another arrival while sending. An
     // empty alarm after a successful delivery returns without another send.
     await this.ctx.storage.setAlarm(next);
-    const notice = await fetch('https://api.resend.com/emails', {method: 'POST', headers: {
-      Authorization: 'Bearer ' + this.env.RESEND_API_KEY, 'Content-Type': 'application/json',
-      'Idempotency-Key': 'crown-clips-' + waiting[0].id
-    }, body: JSON.stringify({
-      from: this.env.REVIEW_FROM || 'Orono Park <onboarding@resend.dev>', to: [this.env.REVIEW_EMAIL],
-      subject: 'Crown clips ready for your review',
-      text: 'New skate footage is waiting for a score at Orono Park. Open your private review queue to watch, score or reject a clip.\n\n' + reviewURL
-    })});
-    if (!notice.ok) { console.error('Crown clip email failed', notice.status); return; }
+    const sent = await this.sendEmail('clips-' + waiting[0].id, 'Crown clips ready for your review',
+      'New skate footage is waiting for a score at Orono Park.');
+    if (!sent) return;
     this.ctx.storage.transactionSync(() => {
       for (const {id} of waiting) this.sql.exec('UPDATE clips SET notified=1 WHERE id=?', id);
     });
+  }
+
+  async sendEmail(batch, subject, message) {
+    const now = Date.now(), key = batch + '-' + Math.floor(now / day);
+    // The same delivery retry gets the same body and idempotency key.
+    const token = await sign(this.env.REVIEW_PASSWORD, 'email-link/' + key);
+    const hash = await digest(new TextEncoder().encode(token));
+    this.sql.exec('DELETE FROM review_links WHERE expires <= ?', now);
+    this.sql.exec('INSERT OR IGNORE INTO review_links (hash,expires) VALUES (?,?)', hash, now + 7 * day);
+    const notice = await fetch('https://api.resend.com/emails', {method: 'POST', headers: {
+      Authorization: 'Bearer ' + this.env.RESEND_API_KEY, 'Content-Type': 'application/json', 'Idempotency-Key': key
+    }, body: JSON.stringify({
+      from: this.env.REVIEW_FROM || 'Orono Park <onboarding@resend.dev>', to: [this.env.REVIEW_EMAIL], subject,
+      text: message + '\n\nOpen your private review queue:\n' + reviewURL + '/open#' + token +
+        '\n\nTap Open review queue to sign in. This link works once and expires in seven days.'
+    })});
+    if (!notice.ok) console.error('Crown review email failed', notice.status);
+    return notice.ok;
+  }
+
+  async redeem(data) {
+    if (typeof data?.token !== 'string' || !/^[a-f0-9]{64}$/.test(data.token)) return fail(400, 'Open the complete link in your email.');
+    const hash = await digest(new TextEncoder().encode(data.token));
+    const cookie = await sessionCookie(this.env.REVIEW_PASSWORD);
+    const used = this.sql.exec('UPDATE review_links SET used=1 WHERE hash=? AND used=0 AND expires>? RETURNING used', hash, Date.now()).toArray();
+    if (!used.length) return fail(410, 'This link has already been used or has expired. Open a newer email link or use your owner password.');
+    return new Response('{}', {headers: {'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', 'Set-Cookie': cookie}});
   }
 
   feed() {
@@ -215,6 +238,12 @@ export class ClipQueue {
     if (path === '/clips/tickets') return this.reserve(await readJSON(request), request.headers.get('X-Clip-Source'));
     if (path.startsWith('/clips/upload/')) return this.upload(request, path.split('/').pop());
     if (path === '/clips') return this.feed();
+    if (path === '/review/session') return this.redeem(await readJSON(request));
+    if (path === '/review/email') {
+      const sent = await this.sendEmail('owner-' + Math.floor(Date.now() / 3600000), 'Your private crown review link',
+        'Use this link to open crown clip review on your phone or computer.');
+      return sent ? json({sent: true}) : fail(503, 'Could not send the sign-in link.');
+    }
     if (path === '/review/list') {
       return json({paused: Boolean(this.sql.exec('SELECT paused FROM control').one().paused),
         clips: this.sql.exec(`SELECT id,spotName,skater,size,duration,points,state,created,notified FROM clips

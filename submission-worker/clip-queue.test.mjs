@@ -11,6 +11,7 @@ import {ClipQueue} from './clip-queue.mjs';
 import {day, maxFile} from './clip-http.mjs';
 import {inspectClip} from './clip-media.mjs';
 import worker from './worker.mjs';
+import {isOwner} from './review-auth.mjs';
 
 const sample = readFileSync(new URL('../crowns/manny-pad-try-1.mp4', import.meta.url));
 function setup(t) {
@@ -30,7 +31,7 @@ function setup(t) {
     },
     getAlarm: async () => alarm, setAlarm: async at => { alarm = at; }
   };
-  const q = new ClipQueue({storage}, {GITHUB_TOKEN: 'test', RESEND_API_KEY: 'test-key', REVIEW_EMAIL: 'owner@example.org'});
+  const q = new ClipQueue({storage}, {GITHUB_TOKEN: 'test', REVIEW_PASSWORD: 'test-password', RESEND_API_KEY: 'test-key', REVIEW_EMAIL: 'owner@example.org'});
   const reserve = (source, data) => q.reserve({spot: 'the-gap', size: sample.length, skater: 'Clip skater', ...data}, source);
   const put = (id, bytes = sample) => q.upload(new Request('https://park.test', {method: 'PUT', body: bytes}), id);
   return {q, db, reserve, put, storage};
@@ -145,8 +146,33 @@ test('server accepts exactly 30 seconds and rejects longer video or audio, audio
 test('only owner routes can review or fetch pending bytes; missing email cannot silently accept a submission', async () => {
   const limiter = {limit: async () => ({success:true})};
   const env = {CLIP_QUEUE:{}, VISITOR_LIMIT:limiter, REVIEW_PASSWORD:'test'};
-  for (const path of ['/review','/review/list','/review/media/' + crypto.randomUUID()]) {
+  for (const path of ['/review/password','/review/list','/review/media/' + crypto.randomUUID()]) {
     assert.equal((await worker.fetch(new Request('https://example.test' + path), env)).status, 401);
   }
   assert.equal((await worker.fetch(new Request('https://example.test/clips/tickets', {method:'POST'}), env)).status, 503);
+});
+
+test('private email link is single use and the resulting session is signed, scoped and expiring', async t => {
+  const {q, db} = setup(t);
+  let message;
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    message = JSON.parse(init.body);
+    return Response.json({id: 'mail-id'});
+  });
+  await q.sendEmail('first', 'Private link', 'Open the queue.');
+  const token = message.text.match(/open#([a-f0-9]{64})/)[1];
+  assert.ok(!db.prepare('SELECT hash FROM review_links').get().hash.includes(token));
+  const first = await q.redeem({token});
+  assert.equal(first.status, 200);
+  const cookie = first.headers.get('Set-Cookie');
+  assert.match(cookie, /HttpOnly; Secure; SameSite=Strict/);
+  const session = cookie.split(';')[0];
+  const request = value => new Request('https://example.test/review/list', {headers:{Cookie:value}});
+  assert.equal(await isOwner(request(session), q.env), true);
+  assert.equal(await isOwner(request(session.replace(/=\d+/, '=' + (Date.now() + day))), q.env), false);
+  assert.equal((await q.redeem({token})).status, 410);
+  await q.sendEmail('second', 'Private link', 'Open the queue.');
+  const expired = message.text.match(/open#([a-f0-9]{64})/)[1];
+  db.exec('UPDATE review_links SET expires=0');
+  assert.equal((await q.redeem({token:expired})).status, 410);
 });

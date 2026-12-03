@@ -1,5 +1,6 @@
 import {cors, digest, fail} from './clip-http.mjs';
-import {reviewPage, reviewScript} from './review-page.mjs';
+import {isOwner, sessionCookie} from './review-auth.mjs';
+import {reviewPage, reviewScript, signInPage, signInScript} from './review-page.mjs';
 
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const upload = new RegExp('^/clips/upload/' + uuid + '$');
@@ -7,21 +8,19 @@ const media = new RegExp('^/(clips|review)/media/' + uuid + '$');
 const decision = new RegExp('^/review/decision/' + uuid + '$');
 const encoder = new TextEncoder();
 
-async function isOwner(request, env) {
-  const header = request.headers.get('Authorization') || '';
-  if (!env.REVIEW_PASSWORD || header.length > 512 || !header.startsWith('Basic ')) return false;
-  const actual = await digest(encoder.encode(header));
-  const expected = await digest(encoder.encode('Basic ' + btoa('owner:' + env.REVIEW_PASSWORD)));
-  // Both hashes have fixed length. timingSafeEqual is provided by workerd.
-  return crypto.subtle.timingSafeEqual(encoder.encode(actual), encoder.encode(expected));
+function reviewAsset(content, script = false) {
+  return new Response(content, {headers: {
+    'Content-Type': script ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8',
+    'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; media-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"}});
 }
 
 export async function clipRoute(request, env, ctx) {
   const url = new URL(request.url), path = url.pathname;
   const owner = path === '/review' || path.startsWith('/review/');
   const isMedia = media.test(path);
-  const method = (path === '/clips/tickets' || path === '/review/intake' || decision.test(path)) ? 'POST'
-    : upload.test(path) ? 'PUT' : isMedia || ['/clips','/review','/review/list','/review/app.js'].includes(path) ? 'GET' : null;
+  const method = (path === '/clips/tickets' || ['/review/intake','/review/session','/review/email'].includes(path) || decision.test(path)) ? 'POST'
+    : upload.test(path) ? 'PUT' : isMedia || ['/clips','/review','/review/list','/review/app.js','/review/open','/review/sign-in.js','/review/password'].includes(path) ? 'GET' : null;
   if (!method) return fail(404, 'Unknown route.');
   if (!owner && request.method === 'OPTIONS') return new Response(null, {status: 204, headers: cors});
   if (request.method !== method && !(isMedia && request.method === 'HEAD')) return fail(405, 'Unsupported method.');
@@ -41,20 +40,31 @@ export async function clipRoute(request, env, ctx) {
   const stub = () => env.CLIP_QUEUE.get(env.CLIP_QUEUE.idFromName('orono'));
   const cacheKey = new Request(url.origin + '/clips');
   if (owner) {
-    if (!await isOwner(request, env)) {
-      if (!(await env.VISITOR_LIMIT.limit({key: 'login/' + network})).success) return fail(429, 'Try again in a minute.');
-      return new Response('Sign in to review crown clips.', {status: 401, headers: {
-        'WWW-Authenticate': 'Basic realm="Orono crown review", charset="UTF-8"', 'Cache-Control': 'no-store'}});
-    }
     if (method === 'POST' && (request.headers.get('Origin') !== url.origin || request.headers.get('Content-Type') !== 'application/json')) {
       return fail(403, 'Use the private review page to change a clip.');
     }
-    if (path === '/review' || path === '/review/app.js') {
-      return new Response(path === '/review' ? reviewPage : reviewScript, {headers: {
-        'Content-Type': path === '/review' ? 'text/html; charset=utf-8' : 'text/javascript; charset=utf-8',
-        'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
-        'Content-Security-Policy': "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; media-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"}});
+    if (path === '/review/sign-in.js') return reviewAsset(signInScript, true);
+    const authenticated = await isOwner(request, env);
+    if (path === '/review/open') {
+      // Redirect an already signed-in phone to its queue. The empty fragment
+      // keeps the incoming email capability out of the redirected URL.
+      if (authenticated) return new Response(null, {status: 303, headers: {Location: '/review#', 'Cache-Control': 'no-store'}});
+      return reviewAsset(signInPage);
     }
+    if (path === '/review/session') {
+      if (authenticated) return Response.json({}, {headers: {'Cache-Control': 'no-store'}});
+      if (!env.REVIEW_PASSWORD || !(await env.VISITOR_LIMIT.limit({key: 'link/' + network})).success ||
+          !(await env.QUEUE_LIMIT.limit({key: 'redeem'})).success) return fail(429, 'Please try the link again in a minute.');
+    } else if (!authenticated) {
+      if (path === '/review') return reviewAsset(signInPage);
+      if (!(await env.VISITOR_LIMIT.limit({key: 'login/' + network})).success) return fail(429, 'Try again in a minute.');
+      const headers = {'Cache-Control': 'no-store'};
+      if (path === '/review/password') headers['WWW-Authenticate'] = 'Basic realm="Orono crown review", charset="UTF-8"';
+      return new Response('Sign in to review crown clips.', {status: 401, headers});
+    }
+    if (path === '/review/password') return new Response(null, {status: 303, headers: {
+      Location: '/review', 'Cache-Control': 'no-store', 'Set-Cookie': await sessionCookie(env.REVIEW_PASSWORD)}});
+    if (path === '/review' || path === '/review/app.js') return reviewAsset(path === '/review' ? reviewPage : reviewScript, path.endsWith('.js'));
     const original = await stub().fetch(request);
     const response = new Response(original.body, original);
     // Owner data always remains same-origin, including error responses.

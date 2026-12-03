@@ -72,3 +72,31 @@ export const reviewScript = `(() => {
   $('refresh').onclick = load;
   load();
 })();`;
+
+export const signInPage = `<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Open crown review · Orono Park</title>
+<style>:root{color-scheme:dark;font:16px/1.5 system-ui,sans-serif;background:#161815;color:#f4f4ed}
+main{max-width:32rem;margin:12vh auto;padding:0 1.2rem}h1{font-size:2rem;line-height:1.15}
+button{font:inherit;font-weight:650;padding:.7rem 1rem;background:#f6cd64;color:#211c10;border:0;border-radius:.4rem;cursor:pointer}a{color:#f6cd64}
+</style><main><h1>Crown clip review</h1><p id="message" role="status">Open the private link in your most recent crown review email to sign in on this device.</p>
+<button type="button" hidden>Open review queue</button><p><a href="/review/password">Use owner password</a></p></main>
+<script src="/review/sign-in.js" defer></script></html>`;
+
+export const signInScript = `(() => {
+  const token = location.hash.slice(1);
+  if (token) history.replaceState(null, '', location.pathname);
+  if (!/^[a-f0-9]{64}$/.test(token)) return;
+  const open = document.querySelector('button'), message = document.querySelector('#message');
+  open.hidden = false;
+  message.textContent = 'Use your email link to sign in on this device.';
+  // Email scanners and link previews can open the page without redeeming the link.
+  open.onclick = async () => {
+    open.disabled = true;
+    try {
+      const response = await fetch('/review/session', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({token})});
+      if (!response.ok) throw Error((await response.json()).message);
+      location.replace('/review');
+    } catch (error) { message.textContent = error.message || 'Could not sign in. Open the link again.'; open.disabled = false; }
+  };
+})();`;

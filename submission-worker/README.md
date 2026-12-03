@@ -2,7 +2,7 @@
 
 Open a crown on the park map and choose **Upload a clip**. Visitors can use a built-in crown or a community spot submitted to the map. A visitor can send an MP4, MOV or WebM without signing in. The Worker checks the uploaded media's video track, packet timing and duration before storing it.
 
-**Score pending review** shows the number of clips awaiting a decision on that crown. Only the owner can watch pending footage. In the [review queue](https://orono-crown-submissions.submission-worker.workers.dev/review), sign in as `owner`. **Publish score & clip** adds an entry to that crown's standings and updates the park record if eligible. **Reject clip** deletes the footage. The owner can also pause intake and remove a published clip.
+**Score pending review** shows the number of clips awaiting a decision on that crown. Only the owner can watch pending footage. Tap **Open review queue** in the submission email to sign in on a phone or computer. Each email link works once, expires in seven days, and opens a seven-day session. The [review queue](https://orono-crown-submissions.submission-worker.workers.dev/review) also offers **Use owner password** with username `owner`. **Publish score & clip** adds an entry to that crown's standings and updates the park record if eligible. **Reject clip** deletes the footage. The owner can also pause intake and remove a published clip.
 
 ## Capacity and email
 
