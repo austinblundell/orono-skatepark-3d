@@ -271,7 +271,7 @@ function setup() {
   button.id = 'replayBtn';
   button.className = 'btn';
   button.title = 'Play a recorded try in the park (R)';
-  button.textContent = 'Replay';
+  button.textContent = "Austin's Replay";
   $('#measureBtn').after(button);
   const box = document.createElement('div');
   box.id = 'replayBox';
