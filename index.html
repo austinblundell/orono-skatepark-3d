@@ -1328,6 +1328,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   const animating = stepTween(now);
   const changed = controls.update() || animating;
+  if (viewer.tick && viewer.tick(now)) needsRender = true;   // a replay moving its rider (replay.js)
   if (changed || needsRender) { if (needsRender) shadowsDirty = true; needsRender = false; render(); }
 }
 function resize() {
@@ -1762,6 +1763,8 @@ Object.assign(viewer, {
   render() { shadowsDirty = true; render(); },
   renderCameraOnly() { render(); },   // as when only the camera has moved: shadows are not redrawn
   setSun(bearing) { aimSun(bearing); needsRender = true; },
+  invalidate() { needsRender = true; },
+  flyTo,
   film: () => film,
   summary: () => models.map(m => ({
     slug: m.slug, model: m.entry.slug, betterData: m.variant, error: m.error, stats: m.stats,
@@ -1807,5 +1810,6 @@ if (!loaded.length) {
   }, 700);
 }
 </script>
+<script type="module" src="replay.js"></script>
 </body>
 </html>
