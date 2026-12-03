@@ -3,7 +3,11 @@
 // A track holds motion only (joint and deck positions, the filming camera's pose, timestamps), never footage.
 import * as THREE from 'three';
 
-const REPLAYS = [{ url: 'replays/night-manual.json' }];
+// One button per replay, labelled with the rider's name. `key` opens it from the address: ?replay=<key>.
+const REPLAYS = [
+  { key: 'austin', url: 'replays/night-manual.json', label: "Austin's Replay" },
+  { key: 'tom', url: 'replays/tom.json', label: "Tom's Replay" },
+];
 
 const T = THREE;
 const vec = (...a) => new T.Vector3(...a);
@@ -267,12 +271,15 @@ function setup() {
   const style = document.createElement('style');
   style.textContent = CSS;
   document.head.append(style);
-  const button = document.createElement('button');
-  button.id = 'replayBtn';
-  button.className = 'btn';
-  button.title = 'Play a recorded try in the park (R)';
-  button.textContent = "Austin's Replay";
-  $('#measureBtn').after(button);
+  const buttons = REPLAYS.map((r, n) => {
+    const b = document.createElement('button');
+    b.id = n ? `replayBtn-${r.key}` : 'replayBtn';
+    b.className = 'btn';
+    b.title = n ? `Play ${r.label}` : 'Play a recorded try in the park (R)';
+    b.textContent = r.label;
+    return b;
+  });
+  $('#measureBtn').after(...buttons);
   const box = document.createElement('div');
   box.id = 'replayBox';
   box.className = 'hudbox';
@@ -296,7 +303,7 @@ function setup() {
     <div class="note" id="replayNote"></div>`;
   $('#ctl').prepend(box);
 
-  let track = null, open = false, playing = false, speed = 1, view = 'follow';
+  let track = null, current = 0, open = false, playing = false, speed = 1, view = 'follow';
   let time = 0, last = 0, shown = -1, dirty = true, startAt = 0;
   let follow = vec(), estimatedUpper = false, savedFov = persp.fov;
   let glide = null;   // the follow camera's move from wherever it was to its place behind the rider
@@ -307,12 +314,16 @@ function setup() {
   const lo = () => track.frames.findIndex(f => f.body && f.board);
   const hi = () => track.frames.length - 1;
 
-  async function load() {
-    if (track) return track;
-    const res = await fetch(REPLAYS[0].url);
-    if (!res.ok) throw new Error(`The replay did not load (${res.status})`);
-    track = await res.json();
-    $('#replayTitle').textContent = track.title || 'Replay';
+  const tracks = [];
+  async function load(n) {
+    if (!tracks[n]) {
+      const res = await fetch(REPLAYS[n].url);
+      if (!res.ok) throw new Error(`The replay did not load (${res.status})`);
+      tracks[n] = await res.json();
+    }
+    track = tracks[n];
+    current = n;
+    $('#replayTitle').textContent = track.title || REPLAYS[n].label;
     $('#replayScrub').max = hi();
     return track;
   }
@@ -481,11 +492,13 @@ function setup() {
     return changed;
   };
 
-  async function toggle(on = !open) {
+  async function toggle(on = !open, n = current) {
+    if (on && open && n !== current) await toggle(false);   // switching riders: close the one playing first
     if (on === open) return;
+    const button = buttons[n];
     if (on) {
       button.disabled = true;
-      try { await load(); }
+      try { await load(n); }
       catch (e) { $('#replayNote').textContent = e.message; box.hidden = false; button.disabled = false; return; }
       button.disabled = false;
       open = true;
@@ -505,12 +518,12 @@ function setup() {
       run.visible = false;
       box.hidden = true;
       $('#hud').hidden = false;
-      button.classList.remove('on');
+      for (const b of buttons) b.classList.remove('on');
       viewer.invalidate();
     }
   }
 
-  button.onclick = () => toggle();
+  buttons.forEach((b, n) => { b.onclick = () => toggle(!(open && current === n), n); });
   // Framing the whole park hands the camera back.
   $('#overviewBtn').addEventListener('click', () => { if (open && view !== 'free') setView('free'); });
   window.addEventListener('keydown', e => { if (open && e.key.toLowerCase() === 'o' && view !== 'free') setView('free'); }, true);
@@ -533,8 +546,9 @@ function setup() {
   });
   viewer.replay = {
     toggle, seekFrame, setView, setSpeed, setPlaying,
-    get state() { return { open, playing, view, speed, frame: shown, time, frames: track && track.frames.length }; },
+    get state() { return { replay: REPLAYS[current].key, open, playing, view, speed, frame: shown, time, frames: track && track.frames.length }; },
     get run() { return run; },
   };
-  if (/[?&]replay\b/.test(location.search)) toggle(true);
+  const asked = (location.search.match(/[?&]replay(?:=([\w-]+))?/) || [])[1];
+  if (/[?&]replay\b/.test(location.search)) toggle(true, Math.max(0, REPLAYS.findIndex(r => r.key === asked)));
 }
