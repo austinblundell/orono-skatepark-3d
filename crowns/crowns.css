@@ -1,0 +1,142 @@
+.crown-layer { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 3; }
+.crown-layer [hidden], .crown-layer[hidden], .crown-dialog [hidden] { display: none !important; }
+.crown-pin, .crown-target, .crown-tether { position: absolute; left: 0; top: 0; }
+.crown-pin { width: 0; height: 0; }
+.crown-tether::before {
+  content: ''; position: absolute; left: -2.5px; top: -2.5px; width: 5px; height: 5px;
+  border-radius: 50%; background: #ffe194; box-shadow: 0 0 0 1px #342a19, 0 1px 2px #0009;
+}
+.crown-pin[data-edition=challenge] .crown-tether::before { background: #ffb454; }
+.crown-pin[data-edition=defended] .crown-tether::before { background: #90bcff; }
+.crown-pin[data-edition=royal] .crown-tether::before { background: #e5b3df; }
+.crown-tether {
+  height: 1px; transform-origin: left center; background: #ffe5a7; box-shadow: 0 1px 1px #171304b3;
+}
+button.crown-target {
+  display: grid; place-items: center; width: max(44px, var(--crown-pixels)); height: max(44px, var(--crown-pixels));
+  container: crown-marker / inline-size;
+  transform: translate(-50%, -50%); padding: 0; margin: 0;
+  background: transparent; border: 0; border-radius: 50%; box-shadow: none; cursor: pointer;
+  pointer-events: auto; touch-action: none; -webkit-tap-highlight-color: transparent;
+}
+.crown-target:focus-visible { outline: 2px solid #fff3be; outline-offset: -2px; background: #222827a6; }
+.crown-target::after {
+  content: attr(data-name); display: none; position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%);
+  padding: 3px 7px; border-radius: 4px; background: #171a16; color: #fff5d6; white-space: nowrap;
+  font: 650 11px/1.4 system-ui, sans-serif; letter-spacing: .015em; pointer-events: none;
+}
+.crown-target:focus-visible::after { display: block; }
+@media (hover: hover) { .crown-hovered::after { display: block; } }
+
+dialog.crown-dialog {
+  --gold: #f9d375; --paper: #f4f2e9; --ash: #afafa6; --seam: #3c3d39;
+  --edition-ink: var(--gold);
+  color-scheme: dark; position: fixed; inset: 0; margin: auto;
+  box-sizing: border-box; width: min(474px, calc(100% - 24px)); max-width: none;
+  max-height: min(84vh, 730px); max-height: min(88dvh, 730px); padding: 0; overflow: hidden;
+  color: var(--paper); background: #20211f; border: 1px solid #50514c; border-radius: 15px;
+  box-shadow: 0 20px 90px #0008; font: 14px/1.45 Archivo, system-ui, sans-serif; text-align: left;
+}
+.crown-dialog[data-edition=challenge], .crown-type[data-edition=challenge] { --edition-ink: #ffc887; }
+.crown-dialog[data-edition=defended], .crown-type[data-edition=defended] { --edition-ink: #a8c9ff; }
+.crown-dialog[data-edition=royal], .crown-type[data-edition=royal] { --edition-ink: #ebbedf; }
+.crown-dialog[open] { display: flex; flex-direction: column; }
+.crown-dialog::backdrop { background: #13151087; }
+.crown-dialog *, .crown-dialog *::before, .crown-dialog *::after { box-sizing: border-box; }
+.crown-dialog button { appearance: none; margin: 0; border: 0; font: inherit; cursor: pointer; background: none; color: inherit; }
+.crown-dialog :is(button,input):focus-visible { outline: 2px solid var(--gold); outline-offset: -3px; }
+.crown-dialog .crown-heading { display: block; position: static; padding: 12px 20px 16px; background: #282925; border: 0; border-bottom: 1px solid var(--seam); flex: none; }
+.crown-dialog[data-edition] .crown-heading {
+  background: radial-gradient(ellipse at 9% 50%, #494332 0%, #2d2e29 39%, #232523 82%);
+}
+.crown-tools { display: flex; align-items: center; min-height: 34px; gap: 12px; }
+.crown-location, .crown-kicker, .crown-list-head, .crown-editions legend, .crown-standings th {
+  font: 650 10px/1.4 ui-monospace, Menlo, monospace; letter-spacing: .09em; text-transform: uppercase;
+}
+.crown-location { color: var(--ash); }
+.crown-dialog .crown-close {
+  margin-left: auto; width: 36px; height: 36px; border: 1px solid #53564c; border-radius: 50%;
+  display: grid; place-items: center; font: 24px/1 system-ui; color: var(--paper);
+}
+.crown-close:hover, .crown-dialog .crown-nav button:hover { background: #373c32; }
+.crown-dialog .crown-back { padding: 6px 0; font-weight: 650; color: var(--gold); }
+.crown-back:not([hidden]) + .crown-location { margin-left: auto; }
+.crown-back:not([hidden]) ~ .crown-close { margin-left: 0; }
+.crown-title-row { display: flex; align-items: center; gap: 15px; margin: 9px 0 2px; }
+.crown-title-row > div { min-width: 0; }
+.crown-dialog h2 {
+  margin: 0; color: var(--paper); font: 760 34px/1.07 Archivo, system-ui, sans-serif; letter-spacing: -.044em;
+  text-transform: none; outline: 0;
+}
+.crown-dialog .crown-kicker { margin: 0 0 6px; color: var(--edition-ink); }
+.crown-medal { flex: none; width: clamp(76px, 22vw, 108px); height: auto; aspect-ratio: 1; object-fit: contain; filter: drop-shadow(0 4px 3px #1119); }
+.crown-dialog .crown-record { margin: 8px 0 0; color: var(--ash); font-size: 12px; }
+.crown-record strong { display: inline-block; margin-left: 4px; color: var(--paper); font: 650 13px/1.2 ui-monospace, Menlo, monospace; }
+.crown-detail { margin: 8px 0 0; max-width: 43ch; color: #cccfc2; font-size: 13px; line-height: 1.45; }
+.crown-nav { display: flex; gap: 4px; margin-top: 16px; }
+.crown-dialog .crown-nav button { padding: 6px 13px; border: 1px solid #4d5147; border-radius: 6px; font-size: 13px; font-weight: 650; }
+.crown-dialog .crown-nav [aria-pressed=true] { border-color: var(--gold); background: var(--gold); color: #292311; }
+.crown-body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 20px; scrollbar-color: #626659 transparent; }
+.crown-list-head { display: flex; justify-content: space-between; gap: 8px; padding: 12px 0 8px; color: var(--ash); }
+.crown-list-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--seam); }
+.crown-dialog .crown-list-spot { flex: 1; padding: 10px 0; text-align: left; }
+.crown-list-spot strong, .crown-list-spot span, .crown-standings td span, .crown-standings td strong { display: block; }
+.crown-list-spot strong, .crown-standings td strong { font-weight: 670; font-size: 15px; line-height: 1.3; }
+.crown-list-spot span, .crown-standings td span { margin-top: 2px; font-size: 12px; line-height: 1.4; color: var(--ash); }
+.crown-list-spot:hover strong, .crown-art-link:hover { color: var(--gold); text-decoration: underline; }
+.crown-type { display: inline-block; margin-left: 8px; color: var(--edition-ink); font: 600 11px/1.25 system-ui, sans-serif; }
+.crown-check { display: grid; width: 44px; height: 44px; place-items: center; cursor: pointer; }
+.crown-check input { width: 19px; height: 19px; margin: 0; accent-color: var(--gold); cursor: pointer; }
+.crown-standings { border-collapse: collapse; table-layout: auto; width: 100%; margin: 0; color: var(--paper); }
+.crown-standings th { padding: 12px 0 9px; color: var(--ash); text-align: left; }
+.crown-standings th:first-child { width: 84px; }
+.crown-standings td { padding: 10px 0; border-top: 1px solid var(--seam); }
+.crown-standings .crown-rank, .crown-standings .crown-score { font: 600 14px/1.3 ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums; }
+.crown-standings .crown-rank { color: var(--ash); }
+.crown-standings td.crown-rank span { display: inline; vertical-align: middle; color: inherit; font: inherit; }
+.crown-rank img { vertical-align: middle; width: 38px; height: 38px; object-fit: contain; margin-left: 6px; }
+.crown-dialog .crown-condition { margin: 11px 0 1px; padding: 2px 0 2px 10px; border-left: 2px solid var(--edition-ink); color: var(--paper); font-size: 13px; }
+.crown-standings :is(th,td):last-child { text-align: right; }
+.crown-standings tbody tr:first-child :is(.crown-rank, strong, .crown-score) { color: var(--gold); }
+.crown-run { padding: 16px 0 12px; }
+.crown-run-head { display: flex; align-items: center; gap: 8px; }
+.crown-run-head strong { font-size: 17px; }
+.crown-real { padding: 1px 7px; border: 1px solid #7f754b; border-radius: 4px; color: var(--gold); font-size: 11px; font-weight: 650; }
+.crown-run-points { margin-left: auto; color: var(--gold); font: 650 14px/1.4 ui-monospace, Menlo, monospace; }
+.crown-dialog .crown-line { margin: 7px 0 2px; font-size: 14px; }
+.crown-dialog .crown-receipt { margin: 0; color: var(--ash); font-size: 12px; }
+.crown-watch { display: inline-flex; align-items: center; min-height: 44px; color: var(--gold); font-size: 13px; font-weight: 650; text-underline-offset: 3px; }
+.crown-watch:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.crown-demo caption { padding: 12px 0 0; border-top: 1px solid #626257; color: var(--paper); text-align: left; font-weight: 650; }
+.crown-demo th:first-child { width: 48px; }
+.crown-demo td { padding-block: 7px; }
+.crown-demo tbody tr:first-child :is(.crown-rank, strong, .crown-score) { color: inherit; }
+@media (min-height: 850px) {
+  dialog.crown-dialog:has(.crown-run) { max-height: min(88dvh, 800px); }
+}
+.crown-dialog .crown-foot { position: static; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin: 0; padding: 10px 20px; border-top: 1px solid var(--seam); color: var(--ash); font-size: 11px; }
+@media (max-width: 390px) {
+  .crown-dialog .crown-heading { padding-inline: 14px; }
+  .crown-body { padding-inline: 14px; }
+  .crown-title-row { gap: 10px; }
+  .crown-dialog h2 { font-size: 29px; }
+  .crown-standings th:first-child { width: 68px; }
+  .crown-rank img { width: 32px; height: 32px; margin-left: 4px; }
+}
+@media (max-height: 480px) {
+  dialog.crown-dialog { max-height: calc(100dvh - 12px); }
+  .crown-dialog .crown-heading { padding-block: 5px 9px; }
+  .crown-title-row { margin-top: 2px; }
+  .crown-dialog h2 { font-size: 24px; }
+  .crown-medal { width: 54px; }
+}
+
+.crown-medal, .crown-rank img {
+  box-sizing: border-box; border-radius: 50%; padding: 5%;
+  --medal-bezel: url("standard-badge.png");
+  background: radial-gradient(circle closest-side, #38352c 58%, #24231f 75%, transparent 77%) center/cover, var(--medal-bezel) center/cover;
+}
+.crown-medal { padding: 11px; }
+.crown-rank img { padding: 4px; }
+.crown-rank img[data-medal=silver] { --medal-bezel: url("silver-badge.png"); }
+.crown-rank img[data-medal=copper] { --medal-bezel: url("bronze-badge.png"); }

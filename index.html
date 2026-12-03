@@ -163,6 +163,7 @@ label.tog input { accent-color: var(--accent); margin: 0; }
   "three-mesh-bvh": "https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.7.6/build/index.module.js"
 } }
 </script>
+<link rel="stylesheet" href="crowns/crowns.css">
 </head>
 <body>
 <div id="app">
@@ -178,6 +179,7 @@ label.tog input { accent-color: var(--accent); margin: 0; }
     <button id="gridBtn" class="btn" hidden title="Every model side by side, one camera (G)">2×2</button>
     <div class="spacer"></div>
     <button id="overviewBtn" class="btn on" data-view="overview" title="Frame the whole park (O)">Overview</button>
+    <button id="parkCrowns" class="btn" hidden>Park crowns</button>
     <button id="measureBtn" class="btn" title="Measure between two points (M)">Measure</button>
     <button id="photosBtn" hidden class="btn" title="The reference photos (P)">Photos</button>
     <button id="pngBtn" class="btn" title="Save this view as a PNG">Save PNG</button>
@@ -207,6 +209,7 @@ label.tog input { accent-color: var(--accent); margin: 0; }
     <div id="stage">
       <canvas id="c" tabindex="0"></canvas>
       <div id="labels"></div>
+      <div id="crownLayer" class="crown-layer" hidden></div>
       <div id="tip" hidden></div>
       <div id="hud">
         <div id="help"></div>
@@ -226,6 +229,11 @@ label.tog input { accent-color: var(--accent); margin: 0; }
   </main>
 </div>
 <script>window.PARK = {"title": "Orono Park Skate Park \u00b7 Astra 6.2 Max Textured", "models": [{"slug": "astra-6.2-max-textured", "label": "GPT-6.2 Astra Max Textured", "short": "Astra Max Textured", "effort": "max", "look": {"tints": [{"match": "^(concrete_|buff_|honed top|manual_pad_plinth|pale_precast)", "color": [0.645, 0.717, 0.873], "contrast": 1.5, "sheen": 0.33}]}, "variants": {"yes": {"key": "astra-6.2-max-textured", "ready": true}}}], "photos": [], "initial": "astra-6.2-max-textured"};</script>
+<script src="crowns/crown-spots.js"></script>
+<script src="crowns/standings.js"></script>
+<script src="crowns/meshes.js"></script>
+<script src="crowns/models.js"></script>
+<script src="crowns/park-crowns.js"></script>
 <script src="sky.js"></script>
 <script>window.PARK_DATA = {"astra-6.2-max-textured": {"url": "park.glb", "bytes": 53460088, "notes": "Orono Park Skate Park in Elk River, Minnesota. Dimensions are in metres. The tree panorama uses Autumn Park from Poly Haven (CC0)."}}</script>
 <script>
@@ -1252,6 +1260,8 @@ function prepareFilm() {
 
 // ---------------------------------------------------------------- render loop
 let needsRender = true;
+const crowns = MobParkCrowns.mount($('#crownLayer'), $('#parkCrowns'), THREE, () => { needsRender = true; });
+let lastCrownFrame = 0;
 const labelPool = [], framePool = [], _p = new V3();
 function placeLabels(v, n) {
   for (const ms of meas.list) {
@@ -1284,6 +1294,11 @@ function render() {
   const { W, H } = stageSize();
   if (!W || !H) return;
   const views = viewports(), single = views.length === 1;
+  if (single && active.root && !stage.classList.contains('measuring') && !viewer.replay?.state.open) {
+    aimCamera(W / H);
+    persp.updateMatrixWorld();
+    crowns.project(persp, W, H, active.root);
+  } else crowns.hide();
   dome.visible = panorama;
   const show = v => { for (const m of ALL) m.group.visible = m === v.model; aimCamera(v.w / v.h); };
   // One model on screen: its shadows are redrawn only when something other than the camera has changed.
@@ -1329,7 +1344,9 @@ function frame(now) {
   const animating = stepTween(now);
   const changed = controls.update() || animating;
   if (viewer.tick && viewer.tick(now)) needsRender = true;   // a replay moving its rider (replay.js)
-  if (changed || needsRender) { if (needsRender) shadowsDirty = true; needsRender = false; render(); }
+  const spin = now - lastCrownFrame >= 1000 / 24 && crowns.tick(now);
+  if (spin) lastCrownFrame = now;
+  if (changed || needsRender || spin) { if (needsRender) shadowsDirty = true; needsRender = false; render(); }
 }
 function resize() {
   const { W, H } = stageSize();
