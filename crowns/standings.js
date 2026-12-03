@@ -1,1 +1,1 @@
-window.MOB_BOARDS={"manny-pad":{"entries":[{"video":"manny-pad-try-1.mp4","attempt":1,"points":10550,"skater":"Session skater","tricks":[{"name":"Ollie"},{"name":"Nose manual","held":2.4},{"name":"Nollie shuv"}],"tries":70,"sessions":3}]}};
+window.MOB_BOARDS={"manny-pad":{"entries":[{"rawVideo":"manny-pad-try-1.mp4","scoredVideo":"manny-pad-try-1-scored.mp4","attempt":1,"points":10550,"skater":"Session skater","tricks":[{"name":"Ollie"},{"name":"Nose manual","held":2.4},{"name":"Nollie shuv"}],"tries":70,"sessions":3}]}};

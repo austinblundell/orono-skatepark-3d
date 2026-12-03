@@ -258,25 +258,33 @@ window.MobParkCrowns = (() => {
         card.querySelector('.crown-line').textContent = entry.tricks.map(t =>
           (t.held == null ? t.name : t.name + ' ' + t.held + ' s') + (t.sure === false ? '?' : '')).join(' › ');
         card.querySelector('.crown-receipt').textContent = receipt(entry);
-        if (entry.video) {
+        const videoChoices = document.createElement('div');
+        videoChoices.className = 'crown-video-choices';
+        let player;
+        for (const [label, file] of [['Raw Video', entry.rawVideo], ['Scored Video', entry.scoredVideo]]) {
+          if (!file) continue;
           const link = document.createElement('a');
           link.className = 'crown-watch';
-          link.href = new URL(entry.video, assets).href;
-          link.textContent = '▶ Watch try ' + entry.attempt;
+          link.href = new URL(file, assets).href;
+          link.textContent = label;
           link.onclick = event => {
             if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
             event.preventDefault();
-            const video = document.createElement('video');
-            video.controls = true;
-            video.playsInline = true;
-            video.src = link.href;
-            video.setAttribute('aria-label', spot.name + ', try ' + entry.attempt);
-            link.replaceWith(video);
-            video.focus();
-            video.play().catch(() => {}); // Native controls remain available.
+            if (!player) {
+              player = document.createElement('video');
+              player.controls = true;
+              player.playsInline = true;
+              card.append(player);
+            }
+            if (player.src !== link.href) player.src = link.href;
+            player.setAttribute('aria-label', spot.name + ', try ' + entry.attempt + ', ' + label);
+            for (const choice of videoChoices.children) choice.removeAttribute('aria-current');
+            link.setAttribute('aria-current', 'true');
+            player.play().catch(() => {}); // Native controls allow another play gesture.
           };
-          card.append(link);
+          videoChoices.append(link);
         }
+        if (videoChoices.childElementCount) card.append(videoChoices);
         body.append(card);
       }
     }
