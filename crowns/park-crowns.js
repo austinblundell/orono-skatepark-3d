@@ -39,7 +39,7 @@ window.MobParkCrowns = (() => {
       try { localStorage.setItem(storageKey, JSON.stringify({ ...read(), ...changes })); } catch (_) {}
     }
     const saved = read();
-    const enabledIds = ids => new Set(Array.isArray(ids) ? ids : spots.filter(s => s.onMap).map(s => s.id));
+    const enabledIds = ids => new Set(Array.isArray(ids) ? ids : spots.map(s => s.id));
     let enabled = enabledIds(saved.spots), winner;
     const editionOf = spot => spot.id === winner?.spot.id ? 'royal' : spot.crown?.edition || 'standard';
     const surface = layer.parentElement;

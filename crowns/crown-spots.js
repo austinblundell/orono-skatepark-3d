@@ -2,7 +2,7 @@
 // A spot represents a line you can skate, including when two lines share a mesh.
 window.OronoCrownSpots = [
   {
-    id: 'manny-pad', name: 'Manny Pad', onMap: true, judged: true,
+    id: 'manny-pad', name: 'Manny Pad', judged: true,
     detail: 'The low, steel-edged manual pad alongside the Black Ledge.',
     mesh: 'recessed_manual_pad', point: [-7.60, 0.277, 10.40],
     runs: [
@@ -14,7 +14,7 @@ window.OronoCrownSpots = [
     ]
   },
   {
-    id: 'black-ledge', name: 'Black Ledge', onMap: true,
+    id: 'black-ledge', name: 'Black Ledge',
     detail: 'The long black grind ledge above the Manny Pad.',
     crown: { edition: 'defended', defenses: 5 },
     mesh: 'long_bank_ledge', point: [-3.85, 0.591, 8.62],
@@ -27,7 +27,7 @@ window.OronoCrownSpots = [
     ]
   },
   {
-    id: 'china-wall', name: 'China Wall', onMap: true,
+    id: 'china-wall', name: 'China Wall',
     detail: 'The tall sand-colored bank between the gray quarters on the east side.',
     mesh: 'east_sand_bank', point: [15.88, 1.093, 7.20],
     runs: [
@@ -39,7 +39,7 @@ window.OronoCrownSpots = [
     ]
   },
   {
-    id: 'the-gap', name: 'The Gap', onMap: true,
+    id: 'the-gap', name: 'The Gap',
     detail: 'The missing section between the two kickers on the south side of the A-Frame.',
     crown: { edition: 'challenge', goal: 'Clear both lips in a single trick and ride away.' },
     mesh: 'terracotta_a_frame_and_wave', point: [5.70, 0.142, 6.85],
@@ -52,7 +52,7 @@ window.OronoCrownSpots = [
     ]
   },
   {
-    id: 'a-frame', name: 'A-Frame', onMap: true,
+    id: 'a-frame', name: 'A-Frame',
     detail: 'The continuous bank-to-bank line beside the kinked black ledge.',
     mesh: 'terracotta_a_frame_and_wave', point: [5.55, 0.428, 3.75],
     runs: [
