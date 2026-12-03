@@ -16,7 +16,7 @@ window.MobParkCrowns = (() => {
       (entry.sessions === 1 ? ' session' : ' sessions');
   }
 
-  function mount(layer, launcher, T, invalidate) {
+  function mount(layer, launcher, T, invalidate, pickSurface) {
     const {Vector3} = T;
     const models = new T.Group(), templates = new Map();
     models.name = 'Obstacle crowns';
@@ -41,6 +41,7 @@ window.MobParkCrowns = (() => {
     const saved = read();
     const enabledIds = ids => new Set(Array.isArray(ids) ? ids : spots.map(s => s.id));
     let enabled = enabledIds(saved.spots), winner;
+    const onMap = spot => spot.suggested ? spot.onMap : enabled.has(spot.id);
     const editionOf = spot => spot.id === winner?.spot.id ? 'royal' : spot.crown?.edition || 'standard';
     const surface = layer.parentElement;
     const dialog = document.createElement('dialog');
@@ -63,6 +64,12 @@ window.MobParkCrowns = (() => {
     const title = find('h2'), body = find('.crown-body');
     const back = find('.crown-back'), close = find('.crown-close'), detail = find('.crown-detail');
     const medal = find('.crown-medal'), kicker = find('.crown-kicker'), record = find('.crown-record');
+    let lastCamera, lastRoot, lastWidth, lastHeight, opener;
+    const suggestions = MobCrownSuggestions.mount(layer, launcher, pickSurface, id => {
+      refreshSuggestions();
+      pins.find(p => p.spot.id === id)?.button.focus({preventScroll: true});
+    });
+    suggestions.button.onclick = () => show('suggest', null, suggestions.button);
 
     // OrbitControls captures pointers on the shared surface. Remember a crown
     // press through capture, while leaving drags, wheel and pinches to the camera.
@@ -89,7 +96,8 @@ window.MobParkCrowns = (() => {
     surface.addEventListener('pointerdown', e => {
       setHover(null);
       const button = targetAt(e);
-      press = button && e.isPrimary && e.button === 0 ? { button, x: e.clientX, y: e.clientY } : null;
+      const placing = suggestions.placing && e.target.tagName === 'CANVAS';
+      press = (button || placing) && e.isPrimary && e.button === 0 ? { button, placing, x: e.clientX, y: e.clientY } : null;
     }, true);
     surface.addEventListener('pointermove', e => {
       if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 7) press = null;
@@ -98,13 +106,21 @@ window.MobParkCrowns = (() => {
     surface.addEventListener('pointerleave', () => setHover(null));
     surface.addEventListener('pointercancel', () => { press = null; });
     surface.addEventListener('click', e => {
+      if (suggestions.placing) {
+        const tap = press;
+        press = null;
+        if (e.detail && tap?.placing && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) <= 7) {
+          suggestions.place(e.clientX, e.clientY);
+        }
+        return;
+      }
       const button = e.detail ? press?.button : e.target.closest('.crown-target');
       press = null;
-      if (button && !layer.hidden && !button.parentElement.hidden) {
-        show('board', spots.find(s => s.id === button.dataset.spot), button);
+      if (button && layer.contains(button) && !layer.hidden && !button.parentElement.hidden) {
+        show('board', pins.find(p => p.button === button).spot, button);
       }
     });
-    const pins = spots.map(spot => {
+    function createPin(spot) {
       const pin = document.createElement('div');
       pin.className = 'crown-pin';
       const edition = editionOf(spot);
@@ -116,9 +132,19 @@ window.MobParkCrowns = (() => {
       button.dataset.spot = spot.id;
       button.setAttribute('aria-label', button.dataset.name + ' leaderboard');
       layer.append(pin);
-      return { spot, pin, button, tether: pin.firstChild, point: new Vector3(...spot.point), host: null };
-    });
+      return { spot, pin, button, tether: pin.firstChild, point: new Vector3(...spot.point), host: lastRoot?.getObjectByName(spot.mesh) };
+    }
+    const pins = [...spots, ...MobCrownSuggestions.read()].map(createPin);
     let activeSpot;
+    function refreshSuggestions() {
+      // Keep the built-in markers, including their judged scores and record labels.
+      for (const {pin} of pins.splice(spots.length)) pin.remove();
+      for (const spot of MobCrownSuggestions.read()) pins.push(createPin(spot));
+      paintFamily();
+      if (lastCamera) project(lastCamera, lastWidth, lastHeight, lastRoot);
+      if (dialog.open && (find('.crown-count') ||
+          (activeSpot?.suggested && !pins.some(p => p.spot.id === activeSpot.id)))) show('spots');
+    }
     {
       for (const spot of spots) for (const entry of boardOf(spot)?.entries || []) {
         if (Number.isFinite(entry.points) && (!winner || entry.points > winner.entry.points)) winner = {spot, entry};
@@ -147,7 +173,6 @@ window.MobParkCrowns = (() => {
       }
     }
 
-    let lastCamera, lastRoot, lastWidth, lastHeight, opener;
     const center = new Vector3(), anchor = new Vector3();
     function project(camera, width, height, root) {
       if (root !== lastRoot) {
@@ -158,12 +183,12 @@ window.MobParkCrowns = (() => {
         lastRoot = root;
       }
       lastCamera = camera; lastWidth = width; lastHeight = height;
-      layer.hidden = launcher.hidden = false;
+      layer.hidden = launcher.hidden = suggestions.button.hidden = false;
       const focalPixels = height * camera.projectionMatrix.elements[5] / 2;
       models.visible = true;
       for (const [index, { spot, pin, tether, point, host }] of pins.entries()) {
         const model = models.children[index];
-        let visible = enabled.has(spot.id) && !!host;
+        let visible = onMap(spot) && !!host;
         for (let p = host; p && visible; p = p.parent) visible = p.visible;
         center.copy(point);
         center.y += 0.55 + size / 2;
@@ -200,18 +225,20 @@ window.MobParkCrowns = (() => {
       lastCamera = null;
       press = null;
       setHover(null);
-      launcher.hidden = layer.hidden = true;
+      if (!suggestions.button.hidden) suggestions.reset();
+      launcher.hidden = layer.hidden = suggestions.button.hidden = true;
       if (dialog.open) dialog.close();
     }
 
     function countLabel() {
-      return spots.filter(s => enabled.has(s.id)).length + ' of ' + spots.length + ' on map';
+      return pins.filter(p => onMap(p.spot)).length + ' of ' + pins.length + ' on map';
     }
     function spotList() {
-      body.innerHTML = '<div class="crown-list-head"><span>Leaderboards</span><span class="crown-count"></span></div>';
+      body.innerHTML = '<div class="crown-list-head"><button class="crown-suggest-link" type="button">Suggest a spot</button><span class="crown-count"></span></div>';
+      find('.crown-suggest-link').onclick = () => show('suggest');
       const count = find('.crown-count');
       count.textContent = countLabel();
-      for (const spot of spots) {
+      for (const {spot} of pins) {
         const row = document.createElement('div');
         row.className = 'crown-list-row';
         row.innerHTML = '<button class="crown-list-spot" type="button"><strong></strong><span></span></button><label class="crown-check"><input type="checkbox"></label>';
@@ -227,14 +254,25 @@ window.MobParkCrowns = (() => {
         button.lastChild.textContent = spot.detail;
         button.setAttribute('aria-label', [spot.name, editionOf(spot) !== 'standard' && editions[editionOf(spot)], 'leaderboard'].filter(Boolean).join(' '));
         button.onclick = () => show('board', spot);
-        check.checked = enabled.has(spot.id);
+        check.checked = onMap(spot);
         check.setAttribute('aria-label', 'Show ' + spot.name + ' on map');
         check.onchange = () => {
-          if (check.checked) enabled.add(spot.id);
-          else enabled.delete(spot.id);
-          save({ spots: [...enabled] });
+          if (spot.suggested) {
+            try { MobCrownSuggestions.save({...spot, onMap: check.checked}); }
+            catch (_) {
+              check.checked = spot.onMap;
+              count.textContent = 'This browser could not save the visibility change.';
+              return;
+            }
+            spot.onMap = check.checked;
+          } else {
+            if (check.checked) enabled.add(spot.id);
+            else enabled.delete(spot.id);
+            save({ spots: [...enabled] });
+          }
           count.textContent = countLabel();
           if (lastCamera) project(lastCamera, lastWidth, lastHeight, lastRoot);
+          invalidate();
         };
         body.append(row);
       }
@@ -290,6 +328,15 @@ window.MobParkCrowns = (() => {
     }
     function standings(spot) {
       body.replaceChildren();
+      if (spot.suggested) {
+        body.innerHTML = '<p>No scores yet.</p><button type="button" class="crown-suggest-link">Remove suggestion</button>';
+        body.querySelector('button').onclick = () => {
+          try { MobCrownSuggestions.remove(spot.id); }
+          catch (_) { body.querySelector('p').textContent = 'This browser could not remove the suggestion.'; return; }
+          refreshSuggestions();
+        };
+        return;
+      }
       if (editionOf(spot) === 'royal') {
         const note = document.createElement('p'); note.className = 'crown-condition';
         note.textContent = winner.entry.skater + ' holds the park record crown for the park’s highest judged score: ' + score.format(winner.entry.points) + ' pts.';
@@ -329,13 +376,15 @@ window.MobParkCrowns = (() => {
       });
     }
     function show(view, spot, source) {
+      suggestions.reset();
       if (!dialog.open) opener = source || launcher;
       const board = view === 'board';
+      const suggesting = view === 'suggest';
       activeSpot = board ? spot : null;
-      back.hidden = !board;
+      back.hidden = !board && !suggesting;
 
       medal.hidden = kicker.hidden = record.hidden = find('.crown-foot').hidden = detail.hidden = !board;
-      title.textContent = board ? spot.name : 'Park crowns';
+      title.textContent = suggesting ? 'Suggest a spot' : board ? spot.name : 'Park crowns';
       if (board) {
         const previewEdition = editionOf(spot);
         dialog.dataset.edition = previewEdition;
@@ -347,13 +396,22 @@ window.MobParkCrowns = (() => {
           defended: 'Hard-to-beat crown',
           royal: 'Park record crown'
         }[previewEdition];
-        const points = spot.judged ? boardOf(spot)?.entries[0]?.points : spot.runs[0][2];
+        const points = spot.judged ? boardOf(spot)?.entries[0]?.points : spot.runs?.[0]?.[2];
         record.hidden = points == null;
         record.querySelector('strong').textContent = points == null ? '' : score.format(points) + ' pts';
         find('.crown-foot span').textContent = spot.judged ? 'Demo skaters and their points are fictional.' :
           'Demo standings · Fictional skaters and points';
         detail.textContent = spot.detail;
+        if (spot.suggested) {
+          kicker.textContent = 'Suggested spot';
+          detail.hidden = true;
+          find('.crown-foot span').textContent = 'Saved in this browser';
+        }
         standings(spot);
+      }
+      else if (suggesting) {
+        delete dialog.dataset.edition;
+        body.replaceChildren(suggestions.form(dialog));
       }
       else {
         delete dialog.dataset.edition;
@@ -361,7 +419,8 @@ window.MobParkCrowns = (() => {
       }
       if (!dialog.open) dialog.showModal();
       body.scrollTop = 0;
-      title.focus({ preventScroll: true });
+      if (suggesting) body.querySelector('input').focus({preventScroll: true});
+      else title.focus({ preventScroll: true });
     }
     launcher.onclick = () => show('spots', null, launcher);
     back.onclick = () => show('spots');
@@ -374,16 +433,15 @@ window.MobParkCrowns = (() => {
     });
     dialog.addEventListener('close', () => {
       body.querySelector('video')?.pause();
-      if (!launcher.hidden) (opener?.getClientRects().length ? opener : launcher).focus({ preventScroll: true });
+      if (!launcher.hidden && !suggestions.placing) (opener?.getClientRects().length ? opener : launcher).focus({ preventScroll: true });
     });
     window.addEventListener('storage', e => {
+      if (MobCrownSuggestions.changed(e.key)) refreshSuggestions();
       if (e.key !== storageKey && e.key !== null) return;
       const next = read();
       enabled = enabledIds(next.spots);
       if (lastCamera) project(lastCamera, lastWidth, lastHeight, lastRoot);
-      const count = find('.crown-count');
-      if (count) count.textContent = countLabel();
-      for (const c of body.querySelectorAll('.crown-check input')) c.checked = enabled.has(c.value);
+      if (find('.crown-count')) spotList();
       if (activeSpot && dialog.open) show('board', activeSpot);
     });
     return { project, hide, tick };

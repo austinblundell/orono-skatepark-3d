@@ -69,6 +69,38 @@ dialog.crown-dialog {
   text-transform: none; outline: 0;
 }
 .crown-dialog .crown-kicker { margin: 0 0 6px; color: var(--edition-ink); }
+.crown-dialog h2, .crown-list-spot { overflow-wrap: anywhere; }
+.crown-dialog .crown-suggest-link { padding: 6px 0; color: var(--gold); font: 650 13px/1.4 system-ui, sans-serif; }
+.crown-list-head { align-items: center; }
+.crown-suggestion-form { display: grid; gap: 12px; padding: 16px 0 20px; }
+.crown-suggestion-form label { display: grid; gap: 6px; font-weight: 650; }
+.crown-suggestion-form input {
+  width: 100%; padding: 9px 11px; border: 1px solid #77796d; border-radius: 6px;
+  background: #171916; color: var(--paper); font: inherit; font-size: 16px;
+}
+.crown-suggestion-form p { margin: 0; color: var(--ash); font-size: 13px; }
+.crown-suggestion-form button[type=submit] {
+  justify-self: end; padding: 9px 14px; background: var(--gold); color: #292311; border-radius: 6px; font-weight: 650;
+}
+.crown-placement {
+  position: absolute; z-index: 5; top: 10px; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 10px; width: max-content; max-width: calc(100% - 20px);
+  padding: 6px 10px; border: 1px solid #80775e; border-radius: 8px; background: #232621f5;
+  color: #fff5d6; font: 600 13px/1.4 system-ui, sans-serif; overflow-wrap: anywhere; pointer-events: auto;
+}
+.crown-placement[hidden], .crown-placement button[hidden] { display: none; }
+.crown-aim {
+  position: absolute; z-index: 4; transform: translate(-50%, -50%); opacity: 0; pointer-events: none;
+  width: 18px; height: 18px; padding: 0; border: 2px solid #ffdc82; border-radius: 50%;
+  background: radial-gradient(circle, #ffdc82 0 2px, transparent 2px); box-shadow: 0 0 0 2px #292311;
+}
+.crown-aim:focus-visible { opacity: 1; outline: none; }
+.crown-placement button {
+  padding: 6px 8px; border: 1px solid #8e8a78; border-radius: 5px; background: transparent;
+  color: #fff5d6; font: inherit; cursor: pointer;
+}
+.crown-placing canvas, .crown-placing #c { cursor: crosshair; }
+
 .crown-medal { flex: none; width: clamp(76px, 22vw, 108px); height: auto; aspect-ratio: 1; object-fit: contain; filter: drop-shadow(0 4px 3px #1119); }
 .crown-dialog .crown-record { margin: 8px 0 0; color: var(--ash); font-size: 12px; }
 .crown-record strong { display: inline-block; margin-left: 4px; color: var(--paper); font: 650 13px/1.2 ui-monospace, Menlo, monospace; }
