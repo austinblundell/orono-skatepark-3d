@@ -258,6 +258,25 @@ window.MobParkCrowns = (() => {
         card.querySelector('.crown-line').textContent = entry.tricks.map(t =>
           (t.held == null ? t.name : t.name + ' ' + t.held + ' s') + (t.sure === false ? '?' : '')).join(' › ');
         card.querySelector('.crown-receipt').textContent = receipt(entry);
+        if (entry.video) {
+          const link = document.createElement('a');
+          link.className = 'crown-watch';
+          link.href = new URL(entry.video, assets).href;
+          link.textContent = '▶ Watch try ' + entry.attempt;
+          link.onclick = event => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            const video = document.createElement('video');
+            video.controls = true;
+            video.playsInline = true;
+            video.src = link.href;
+            video.setAttribute('aria-label', spot.name + ', try ' + entry.attempt);
+            link.replaceWith(video);
+            video.focus();
+            video.play().catch(() => {}); // Native controls remain available.
+          };
+          card.append(link);
+        }
         body.append(card);
       }
     }
@@ -346,6 +365,7 @@ window.MobParkCrowns = (() => {
       if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
     });
     dialog.addEventListener('close', () => {
+      body.querySelector('video')?.pause();
       if (!launcher.hidden) (opener?.getClientRects().length ? opener : launcher).focus({ preventScroll: true });
     });
     window.addEventListener('storage', e => {

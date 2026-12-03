@@ -140,3 +140,5 @@ dialog.crown-dialog {
 .crown-rank img { padding: 4px; }
 .crown-rank img[data-medal=silver] { --medal-bezel: url("silver-badge.png"); }
 .crown-rank img[data-medal=copper] { --medal-bezel: url("bronze-badge.png"); }
+
+.crown-run video { display: block; width: 100%; max-height: 40vh; margin-top: 8px; background: #111; }
