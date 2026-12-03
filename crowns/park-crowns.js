@@ -129,6 +129,7 @@ window.MobParkCrowns = (() => {
       pin.innerHTML = '<i class="crown-tether"></i><button type="button" class="crown-target" aria-haspopup="dialog"><span class="crown-sprite" aria-hidden="true"></span></button>';
       const button = pin.querySelector('button');
       button.dataset.name = edition === 'standard' ? spot.name : spot.name + ' · ' + editions[edition];
+      if (spot.suggested) button.dataset.name = spot.name + ' · ' + spot.detail.split(' · ')[0];
       button.dataset.spot = spot.id;
       button.setAttribute('aria-label', button.dataset.name + ' leaderboard');
       layer.append(pin);
@@ -136,14 +137,19 @@ window.MobParkCrowns = (() => {
     }
     const pins = [...spots, ...MobCrownSuggestions.read()].map(createPin);
     let activeSpot;
+    let reviewId = new URLSearchParams(location.search).get('reviewSpot');
     function refreshSuggestions() {
       // Keep the built-in markers, including their judged scores and record labels.
       for (const {pin} of pins.splice(spots.length)) pin.remove();
       for (const spot of MobCrownSuggestions.read()) pins.push(createPin(spot));
       paintFamily();
       if (lastCamera) project(lastCamera, lastWidth, lastHeight, lastRoot);
-      if (dialog.open && (find('.crown-count') ||
-          (activeSpot?.suggested && !pins.some(p => p.spot.id === activeSpot.id)))) show('spots');
+      if (dialog.open && find('.crown-count')) spotList();
+      if (dialog.open && activeSpot?.suggested) {
+        const updated = pins.find(p => p.spot.id === activeSpot.id);
+        if (updated) show('board', updated.spot);
+        else show('spots');
+      }
     }
     {
       for (const spot of spots) for (const entry of boardOf(spot)?.entries || []) {
@@ -184,6 +190,13 @@ window.MobParkCrowns = (() => {
       }
       lastCamera = camera; lastWidth = width; lastHeight = height;
       layer.hidden = launcher.hidden = suggestions.button.hidden = false;
+      if (reviewId && !dialog.open) {
+        const review = pins.find(p => p.spot.issue && p.spot.id === reviewId);
+        if (review) {
+          reviewId = null;
+          show('board', review.spot, review.button);
+        }
+      }
       const focalPixels = height * camera.projectionMatrix.elements[5] / 2;
       models.visible = true;
       for (const [index, { spot, pin, tether, point, host }] of pins.entries()) {
@@ -236,6 +249,7 @@ window.MobParkCrowns = (() => {
     function spotList() {
       body.innerHTML = '<div class="crown-list-head"><button class="crown-suggest-link" type="button">Suggest a spot</button><span class="crown-count"></span></div>';
       find('.crown-suggest-link').onclick = () => show('suggest');
+      suggestions.reviewTools(find('.crown-list-head'));
       const count = find('.crown-count');
       count.textContent = countLabel();
       for (const {spot} of pins) {
@@ -329,12 +343,8 @@ window.MobParkCrowns = (() => {
     function standings(spot) {
       body.replaceChildren();
       if (spot.suggested) {
-        body.innerHTML = '<p>No scores yet.</p><button type="button" class="crown-suggest-link">Remove suggestion</button>';
-        body.querySelector('button').onclick = () => {
-          try { MobCrownSuggestions.remove(spot.id); }
-          catch (_) { body.querySelector('p').textContent = 'This browser could not remove the suggestion.'; return; }
-          refreshSuggestions();
-        };
+        body.innerHTML = '<p>No scores yet.</p>';
+        suggestions.details(body, dialog, spot, refreshSuggestions);
         return;
       }
       if (editionOf(spot) === 'royal') {
@@ -403,9 +413,9 @@ window.MobParkCrowns = (() => {
           'Demo standings · Fictional skaters and points';
         detail.textContent = spot.detail;
         if (spot.suggested) {
-          kicker.textContent = 'Suggested spot';
+          kicker.textContent = spot.confirmed ? 'Confirmed spot' : 'Suggested spot';
           detail.hidden = true;
-          find('.crown-foot span').textContent = 'Saved in this browser';
+          find('.crown-foot span').textContent = spot.detail;
         }
         standings(spot);
       }
@@ -435,6 +445,7 @@ window.MobParkCrowns = (() => {
       body.querySelector('video')?.pause();
       if (!launcher.hidden && !suggestions.placing) (opener?.getClientRects().length ? opener : launcher).focus({ preventScroll: true });
     });
+    window.addEventListener('orono-spots-updated', refreshSuggestions);
     window.addEventListener('storage', e => {
       if (MobCrownSuggestions.changed(e.key)) refreshSuggestions();
       if (e.key !== storageKey && e.key !== null) return;

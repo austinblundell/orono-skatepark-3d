@@ -71,7 +71,10 @@ dialog.crown-dialog {
 .crown-dialog .crown-kicker { margin: 0 0 6px; color: var(--edition-ink); }
 .crown-dialog h2, .crown-list-spot { overflow-wrap: anywhere; }
 .crown-dialog .crown-suggest-link { padding: 6px 0; color: var(--gold); font: 650 13px/1.4 system-ui, sans-serif; }
-.crown-list-head { align-items: center; }
+.crown-list-head { align-items: center; flex-wrap: wrap; }
+.crown-review-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding-bottom: 12px; }
+.crown-placement a, .crown-review-actions a { color: #ffdc82; font-weight: 650; }
+.crown-placement { flex-wrap: wrap; }
 .crown-suggestion-form { display: grid; gap: 12px; padding: 16px 0 20px; }
 .crown-suggestion-form label { display: grid; gap: 6px; font-weight: 650; }
 .crown-suggestion-form input {
