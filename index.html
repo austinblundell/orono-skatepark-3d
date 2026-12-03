@@ -456,8 +456,8 @@ function fitSun(box = litBox) {
   shadowsDirty = true;
 }
 // The sun's compass bearing: 180 is due south, 270 due west (up on the map is north). Turning the sun turns the
-// whole sky with it. Its height is the photographed sky's. It starts a little north of west, as on a summer
-// evening: from the overview that throws the shadows towards the camera, which shows the park's shapes best.
+// whole sky with it. Its height is the photographed sky's. It starts in the south-west (237), the angle picked
+// on 2026-12-03.
 const sunKey = 'orono-sun';
 let sunBearing;
 function aimSun(bearing) {
@@ -1775,7 +1775,7 @@ if (hasData && models.every(m => m.missing)) {
   }
 }
 buildTabs(); buildPhotos(); wireUI(); setBackdrop('plain');
-aimSun(qs.has('sun') ? +qs.get('sun') : store.get(sunKey, 280));
+aimSun(qs.has('sun') ? +qs.get('sun') : store.get(sunKey, 237));
 if (toggles.film) prepareFilm();
 buildToggles(); updateDataUI();
 updateHelp(); resize();
