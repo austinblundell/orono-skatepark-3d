@@ -2,47 +2,11 @@
 // placing a crown in one tab doesn't overwrite a suggestion from another.
 window.MobCrownSuggestions = (() => {
   const prefix = 'mob:orono:suggested-spot:v1:';
-  const maxName = 60;
-
-  const repo = 'austinblundell/orono-skatepark-3d';
+  const {repo, maxName, catalog, issueFields} = OronoSpotRecords;
   const issuesURL = 'https://github.com/' + repo + '/issues';
-  const ownerId = 45920306;
-  const marker = '<!-- orono-crown-v1 -->';
+  const endpoint = 'https://orono-crown-submissions.submission-worker.workers.dev/submissions';
   let community = new Map(), loading, lastLoad = 0, loadError = '';
   const visibilityKey = id => 'mob:orono:spot-visible:' + id;
-
-  // GitHub authenticates the author. An approval records the exact coordinates
-  // the owner reviewed, so edits to a visitor's issue cannot move a confirmed crown.
-  function catalog(issues) {
-    const result = new Map();
-    for (const issue of issues.sort((a, b) => a.number - b.number)) {
-      const body = issue.body?.replace(/\r\n/g, '\n');
-      if (issue.pull_request || !body?.startsWith(marker + '\n')) continue;
-      const json = body.match(/\n```json\n([^\n]+)\n```/);
-      if (!json) continue;
-      let data;
-      try { data = JSON.parse(json[1]); } catch (_) { continue; }
-      if (!data || typeof data.id !== 'string' || !/^suggested-[0-9]+(?:-[0-9]+){3}$/.test(data.id) ||
-          typeof data.name !== 'string' || !data.name.trim() || data.name.length > maxName ||
-          typeof data.mesh !== 'string' || !data.mesh || data.mesh.length > 512 ||
-          !Array.isArray(data.point) || data.point.length !== 3 ||
-          !data.point.every(n => Number.isFinite(n) && Math.abs(n) < 1000)) continue;
-      const prior = result.get(data.id);
-      if (prior?.confirmed) continue;
-      if (data.action === 'approve' && issue.user?.id === ownerId &&
-          Number.isSafeInteger(data.issue) && data.issue > 0 && data.issue < issue.number) {
-        result.set(data.id, {id: data.id, name: data.name, mesh: data.mesh, point: data.point,
-          issue: data.issue, confirmed: true, suggested: true});
-      } else if (data.action === 'suggest' && !prior) {
-        result.set(data.id, {id: data.id, name: data.name, mesh: data.mesh, point: data.point,
-          issue: issue.number, closed: issue.state === 'closed', confirmed: false, suggested: true});
-      } else if (data.action === 'move' && prior && data.issue === prior.issue && issue.state === 'open') {
-        prior.mesh = data.mesh;
-        prior.point = data.point;
-      }
-    }
-    return result;
-  }
 
   function sync(force = false) {
     if (loading) return loading;
@@ -67,14 +31,9 @@ window.MobCrownSuggestions = (() => {
     return loading;
   }
 
-  function issueURL(spot, action) {
-    const data = {action, id: spot.id, name: spot.name, mesh: spot.mesh, point: spot.point};
-    if (spot.issue) data.issue = spot.issue;
+  function approvalURL(spot) {
     const url = new URL(issuesURL + '/new');
-    url.searchParams.set('title', ({suggest: 'Suggest spot', move: 'Move spot', approve: 'Approve spot'})[action] + ' · ' + spot.name);
-    let body = marker + '\n\n```json\n' + JSON.stringify(data) + '\n```';
-    if (action !== 'approve') body += '\n\n[Review this crown on the park map](https://austinblundell.github.io/orono-skatepark-3d/?reviewSpot=' + encodeURIComponent(spot.id) + ').';
-    url.searchParams.set('body', body);
+    url.search = new URLSearchParams(issueFields(spot, 'approve'));
     return url.href;
   }
 
@@ -176,7 +135,7 @@ window.MobCrownSuggestions = (() => {
     if (online) sync();
 
     function reset() {
-      hint.querySelector('a')?.remove();
+      hint.querySelector('.crown-submit')?.remove();
       cancel.textContent = 'Cancel';
       editing = null;
       name = '';
@@ -213,7 +172,7 @@ window.MobCrownSuggestions = (() => {
       const form = document.createElement('form');
       form.className = 'crown-suggestion-form';
       form.innerHTML = `<label>Spot name<input type="text" maxlength="${maxName}" required placeholder="e.g. Picnic Table"></label>
-        <p>Place the crown, then submit it as a public GitHub issue for review.</p>
+        <p>Place the crown, then submit it for public review. No account needed.</p>
         <button type="submit">Choose location</button>`;
       const input = form.querySelector('input');
       input.oninput = () => input.setCustomValidity('');
@@ -257,9 +216,45 @@ window.MobCrownSuggestions = (() => {
       reset();
       onPlaced(id);
       message.textContent = spot.issue ? 'Submit this position for “' + spot.name + '”.' : 'Draft saved for “' + spot.name + '”.';
-      hint.append(submissionLink(spot.issue ? 'Submit move on GitHub' : 'Submit for review on GitHub', issueURL(spot, spot.issue ? 'move' : 'suggest')));
+      hint.append(submitButton(spot));
       cancel.textContent = 'Done';
       cancel.hidden = hint.hidden = false;
+    }
+
+    function submitButton(spot) {
+      const box = document.createElement('span');
+      box.className = 'crown-submit';
+      const send = document.createElement('button'), status = document.createElement('span');
+      send.type = 'button';
+      send.className = 'crown-suggest-link';
+      send.textContent = spot.issue ? 'Submit move' : 'Submit for review';
+      status.setAttribute('role', 'status');
+      box.append(send, status);
+      send.onclick = async () => {
+        send.disabled = true;
+        status.textContent = ' Sending…';
+        try {
+          const response = await fetch(endpoint, {
+            method: 'POST', credentials: 'omit', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({action: spot.issue ? 'move' : 'suggest', id: spot.id,
+              name: spot.name, mesh: spot.mesh, point: spot.point, issue: spot.issue})
+          });
+          if (!response.ok) {
+            const error = await response.json().catch(() => ({}));
+            status.textContent = ' ' + (error.message || 'Could not submit. Try again.');
+            send.disabled = false;
+            return;
+          }
+          send.hidden = true;
+          status.textContent = ' Submitted for review.';
+          online = true;
+          await sync(true);
+        } catch (_) {
+          send.disabled = false;
+          status.textContent = ' Could not reach the submission service. Try again.';
+        }
+      };
+      return box;
     }
 
     function details(body, dialog, spot, refresh) {
@@ -275,10 +270,10 @@ window.MobCrownSuggestions = (() => {
       if (spot.issue) {
         actions.append(link('View submission', issuesURL + '/' + spot.issue));
         if (!spot.confirmed && new URLSearchParams(location.search).get('reviewSpot') === spot.id) {
-          actions.append(submissionLink('Approve this position on GitHub', issueURL(spot, 'approve')));
+          actions.append(submissionLink('Approve this position on GitHub', approvalURL(spot)));
         }
       } else {
-        actions.append(submissionLink('Submit for review on GitHub', issueURL(spot, 'suggest')));
+        actions.append(submitButton(spot));
         action('Remove suggestion', () => {
           try { localStorage.removeItem(prefix + spot.id); refresh(); }
           catch (_) { body.querySelector('p').textContent = 'Could not remove the suggestion.'; }
