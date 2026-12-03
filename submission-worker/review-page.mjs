@@ -1,0 +1,74 @@
+export const reviewPage = `<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Crown clip review · Orono Park</title>
+<style>
+:root{color-scheme:dark;font:16px/1.45 system-ui,sans-serif;background:#161815;color:#f4f4ed}
+body{max-width:48rem;margin:2rem auto;padding:0 1rem}h1{font-size:2rem;margin-bottom:.5rem}h2{font-size:1.28rem}
+header,form,.tools{display:flex;align-items:center;flex-wrap:wrap;gap:.65rem}header{justify-content:space-between}
+article{border-top:1px solid #50554a;padding:.6rem 0 1.4rem}video{display:block;width:min(100%,34rem);max-height:50vh;background:#10110f;margin:.6rem 0}
+button,input{font:inherit;padding:.45rem .7rem;border:1px solid #85897b;border-radius:.35rem}button{cursor:pointer}
+button[type=submit]{background:#f6cd64;color:#211c10;border-color:#f6cd64}input{width:7rem}
+#status{color:#f6cd64;min-height:1.5em}summary{cursor:pointer}small{color:#cbd0c4}
+</style><main><header><h1>Crown clip review</h1><div class="tools">
+<button id="refresh">Refresh</button><button id="intake" disabled></button></div></header>
+<p id="status" role="status">Loading clips…</p><section aria-label="Score pending review" id="pending"></section>
+<details><summary>Published clips</summary><section id="scored"></section></details></main>
+<script src="/review/app.js" defer></script></html>`;
+
+export const reviewScript = `(() => {
+  const $ = id => document.getElementById(id);
+  let paused = false;
+  async function request(path, data) {
+    const response = await fetch('/review/' + path, data === undefined ? {cache: 'no-store'} : {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
+    });
+    if (!response.ok) throw Error((await response.json().catch(() => ({}))).message || 'Could not reach the review queue.');
+    return response.json();
+  }
+  function card(clip) {
+    const item = document.createElement('article');
+    item.innerHTML = '<h2></h2><small></small><video controls playsinline preload="none"></video><form></form>';
+    item.querySelector('h2').textContent = clip.spotName + ' · ' + clip.skater;
+    item.querySelector('small').textContent = [new Date(clip.created).toLocaleString(), clip.duration.toFixed(1) + ' s',
+      clip.state === 'pending' ? 'Score pending review' : clip.points.toLocaleString() + ' pts',
+      clip.state === 'pending' ? (clip.notified ? 'Email sent' : 'Email queued') : ''].filter(Boolean).join(' · ');
+    item.querySelector('video').src = '/review/media/' + clip.id;
+    const form = item.querySelector('form');
+    form.innerHTML = clip.state === 'pending'
+      ? '<label>Score <input type="number" required min="0" step="1" max="99999999"></label><button type="submit">Publish score &amp; clip</button><button type="button">Reject clip</button>'
+      : '<button type="button">Remove published clip</button>';
+    async function decide(data) {
+      const buttons = form.querySelectorAll('button');
+      buttons.forEach(b => { b.disabled = true; });
+      try { await request('decision/' + clip.id, data); await load(); }
+      catch (error) { $('status').textContent = error.message; buttons.forEach(b => { b.disabled = false; }); }
+    }
+    form.onsubmit = event => {
+      event.preventDefault();
+      decide({action: 'score', points: form.querySelector('input').valueAsNumber});
+    };
+    form.querySelector('[type=button]').onclick = () => {
+      if (confirm('Remove this clip and its score from ' + clip.spotName + '?')) decide({action: clip.state === 'pending' ? 'reject' : 'remove'});
+    };
+    return item;
+  }
+  async function load() {
+    try {
+      const data = await request('list');
+      paused = data.paused;
+      $('intake').disabled = false;
+      $('intake').textContent = paused ? 'Resume uploads' : 'Pause uploads';
+      const queue = data.clips.filter(c => c.state === 'pending');
+      $('pending').replaceChildren(...queue.map(card));
+      $('scored').replaceChildren(...data.clips.filter(c => c.state === 'scored').map(card));
+      $('status').textContent = (queue.length ? queue.length + (queue.length === 1 ? ' clip' : ' clips') + ' waiting for review.' : 'No clips waiting for review.') + (paused ? ' Uploads are paused.' : '');
+    } catch (error) { $('status').textContent = error.message; }
+  }
+  $('intake').onclick = async () => {
+    $('intake').disabled = true;
+    try { await request('intake', {paused: !paused}); await load(); }
+    catch (error) { $('status').textContent = error.message; $('intake').disabled = false; }
+  };
+  $('refresh').onclick = load;
+  load();
+})();`;

@@ -1,0 +1,232 @@
+import '../crowns/crown-spots.js';
+import '../crowns/crown-records.js';
+import {MiB, day, maxFile, json, fail, readBytes, readJSON, digest} from './clip-http.mjs';
+import {inspectClip} from './clip-media.mjs';
+
+const {repo, catalog} = globalThis.OronoSpotRecords;
+const builtIn = new Map(globalThis.OronoCrownSpots.map(spot => [spot.id, spot.name]));
+const chunkSize = MiB / 2;
+const noticeInterval = day / 4;
+const ttl = 5 * 60000;
+const pending = 'Score pending review';
+const issueAPI = 'https://api.github.com/repos/' + repo + '/issues';
+export const reviewURL = 'https://orono-crown-submissions.submission-worker.workers.dev/review';
+
+function githubHeaders(env) {
+  return {Authorization: 'Bearer ' + env.GITHUB_TOKEN, 'User-Agent': 'orono-crown-submissions',
+    Accept: 'application/vnd.github+json', 'Content-Type': 'application/json'};
+}
+
+// A single named SQLite Durable Object owns admission, the bytes and the review
+// decision. Synchronous transactions cannot interleave across visitors or regions.
+export class ClipQueue {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.sql = ctx.storage.sql;
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS attempts (source TEXT NOT NULL, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS clips (
+        id TEXT PRIMARY KEY, spot TEXT NOT NULL, spotName TEXT NOT NULL, skater TEXT NOT NULL,
+        size INTEGER NOT NULL, state TEXT NOT NULL, created INTEGER NOT NULL,
+        duration REAL, mime TEXT, hash TEXT, points INTEGER, notified INTEGER NOT NULL DEFAULT 0,
+        UNIQUE (spot, hash)
+      );
+      CREATE TABLE IF NOT EXISTS media (id TEXT NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(id,part));
+      CREATE TABLE IF NOT EXISTS control (id INTEGER PRIMARY KEY CHECK(id=1), nextNotice INTEGER NOT NULL DEFAULT 0, paused INTEGER NOT NULL DEFAULT 0);
+      INSERT OR IGNORE INTO control (id) VALUES (1);
+    `);
+  }
+
+  async reserve(data, source) {
+    const {spot, issue, size, skater = ''} = data || {};
+    if (!Number.isSafeInteger(size) || size <= 0 || size > maxFile) return fail(413, 'Choose a clip up to 24 MiB.');
+    if (typeof skater !== 'string' || skater.length > 40 || /[\u0000-\u001f\u007f]/u.test(skater)) return fail(400, 'Use a skater name up to 40 characters.');
+    const known = builtIn.get(spot);
+    if (!known && !(typeof spot === 'string' && /^suggested-\d{1,10}(?:-\d{1,10}){3}$/.test(spot) && Number.isSafeInteger(issue) && issue > 0)) {
+      return fail(400, 'Choose a crown on the shared park map.');
+    }
+    const id = crypto.randomUUID(), now = Date.now();
+    const denial = this.ctx.storage.transactionSync(() => {
+      this.sql.exec('DELETE FROM attempts WHERE at <= ?', now - day);
+      this.sql.exec("DELETE FROM clips WHERE state IN ('reserved','uploading') AND created <= ?", now - ttl);
+      if (this.sql.exec('SELECT paused FROM control').one().paused) return fail(503, 'Clip uploads are paused.');
+      const attempts = this.sql.exec('SELECT COUNT(*) AS total, COUNT(CASE WHEN source=? THEN 1 END) AS mine FROM attempts', source).one();
+      if (attempts.mine >= 2) return fail(429, 'This network has used its two uploads for the last 24 hours.');
+      if (attempts.total >= 24) return fail(429, 'The park has reached its daily upload limit. Try tomorrow.');
+      const capacity = this.sql.exec(`SELECT COUNT(*) AS count, COALESCE(SUM(size),0) AS bytes,
+        COUNT(CASE WHEN state != 'scored' THEN 1 END) AS waiting,
+        COUNT(CASE WHEN state IN ('reserved','uploading') THEN 1 END) AS active FROM clips`).one();
+      if (capacity.active >= 2) return fail(429, 'Two uploads are in progress. Try again in a few minutes.');
+      if (capacity.waiting >= 20 || capacity.count >= 200 || capacity.bytes + size > 256 * MiB) {
+        return fail(429, 'The clip queue is full. Try again after the owner reviews it.');
+      }
+      this.sql.exec('INSERT INTO attempts VALUES (?,?)', source, now);
+      this.sql.exec("INSERT INTO clips (id,spot,spotName,skater,size,state,created) VALUES (?,?,?,?,?,'reserved',?)",
+        id, spot, known || '', skater.trim() || 'Guest skater', size, now);
+      return null;
+    });
+    if (denial) return denial;
+    // Verify a community crown against its actual submission after reserving a
+    // slot, so a visitor cannot cause unbounded lookups of invented issue IDs.
+    if (!known) {
+      try {
+        const response = await fetch(issueAPI + '/' + issue, {headers: githubHeaders(this.env)});
+        if (!response.ok && response.status !== 404) throw Error();
+        const actual = response.ok && catalog([await response.json()]).get(spot);
+        if (!actual || actual.issue !== issue) {
+          this.sql.exec('DELETE FROM clips WHERE id=?', id);
+          return fail(400, 'Submit this spot to the shared map before uploading a clip.');
+        }
+        this.sql.exec('UPDATE clips SET spotName=? WHERE id=?', actual.name, id);
+      } catch {
+        this.sql.exec('DELETE FROM clips WHERE id=?', id);
+        return fail(503, 'Could not verify the community crown. Try again later.');
+      }
+    }
+    return json({id}, 201);
+  }
+
+  async upload(request, id) {
+    const clip = this.sql.exec('SELECT state,size,spot,created,notified FROM clips WHERE id=?', id).toArray()[0];
+    if (!clip) return fail(404, 'This upload has expired. Choose the clip again.');
+    if (clip.state === 'pending' || clip.state === 'scored') {
+      if (clip.state === 'pending' && !clip.notified && await this.ctx.storage.getAlarm() === null) await this.armNotice();
+      return json({id, status: clip.state === 'pending' ? pending : 'Scored'});
+    }
+    if (clip.state !== 'reserved' || Date.now() - clip.created >= ttl) return fail(409, 'This upload is in progress or has expired.');
+    this.sql.exec("UPDATE clips SET state='uploading' WHERE id=?", id);
+    try {
+      let bytes;
+      try { bytes = await readBytes(request, clip.size, true); }
+      catch { return fail(400, 'The transfer did not match the reserved file. Choose the clip again.'); }
+      const media = await inspectClip(bytes);
+      if (media.error) return fail(422, media.error);
+      const hash = await digest(bytes);
+      const saved = this.ctx.storage.transactionSync(() => {
+        if (this.sql.exec("SELECT id FROM clips WHERE id=? AND state='uploading'", id).toArray().length === 0) {
+          return fail(409, 'The upload has expired.');
+        }
+        if (this.sql.exec('SELECT id FROM clips WHERE spot=? AND hash=?', clip.spot, hash).toArray().length) {
+          return fail(409, 'This clip has already been submitted to this crown.');
+        }
+        for (let start = 0; start < bytes.length; start += chunkSize) {
+          this.sql.exec('INSERT INTO media VALUES (?,?,?)', id, start / chunkSize, bytes.subarray(start, start + chunkSize));
+        }
+        this.sql.exec("UPDATE clips SET state='pending',duration=?,mime=?,hash=? WHERE id=?", media.duration, media.type, hash, id);
+        return json({id, status: pending}, 201);
+      });
+      // Schedule on the same turn as the SQLite commit. The output gate
+      // waits for the alarm write before acknowledging the upload.
+      if (saved.ok) await this.armNotice();
+      return saved;
+    } finally {
+      this.sql.exec("DELETE FROM clips WHERE id=? AND state='uploading'", id);
+    }
+  }
+
+  armNotice() {
+    const {nextNotice} = this.sql.exec('SELECT nextNotice FROM control').one();
+    return this.ctx.storage.setAlarm(Math.max(Date.now() + 1000, nextNotice));
+  }
+
+  async alarm() {
+    const waiting = this.sql.exec("SELECT id FROM clips WHERE state='pending' AND notified=0").toArray();
+    if (!waiting.length) return;
+    const {nextNotice} = this.sql.exec('SELECT nextNotice FROM control').one();
+    if (nextNotice > Date.now()) { await this.ctx.storage.setAlarm(nextNotice); return; }
+    const next = Date.now() + noticeInterval;
+    this.sql.exec('UPDATE control SET nextNotice=?', next);
+    // Covers a crash, provider outage or another arrival while sending. An
+    // empty alarm after a successful delivery returns without another send.
+    await this.ctx.storage.setAlarm(next);
+    const notice = await fetch('https://api.resend.com/emails', {method: 'POST', headers: {
+      Authorization: 'Bearer ' + this.env.RESEND_API_KEY, 'Content-Type': 'application/json',
+      'Idempotency-Key': 'crown-clips-' + waiting[0].id
+    }, body: JSON.stringify({
+      from: this.env.REVIEW_FROM || 'Orono Park <onboarding@resend.dev>', to: [this.env.REVIEW_EMAIL],
+      subject: 'Crown clips ready for your review',
+      text: 'New skate footage is waiting for a score at Orono Park. Open your private review queue to watch, score or reject a clip.\n\n' + reviewURL
+    })});
+    if (!notice.ok) { console.error('Crown clip email failed', notice.status); return; }
+    this.ctx.storage.transactionSync(() => {
+      for (const {id} of waiting) this.sql.exec('UPDATE clips SET notified=1 WHERE id=?', id);
+    });
+  }
+
+  feed() {
+    const pending = this.sql.exec("SELECT spot,COUNT(*) AS count FROM clips WHERE state='pending' GROUP BY spot").toArray();
+    const scores = this.sql.exec("SELECT id,spot,skater,points FROM clips WHERE state='scored' ORDER BY points DESC,created,id").toArray();
+    return json({pending, scores});
+  }
+
+  review(data, id) {
+    const clip = this.sql.exec('SELECT state,points FROM clips WHERE id=?', id).toArray()[0];
+    if (!clip) return fail(404, 'This clip is no longer in the queue.');
+    if (data?.action === 'score' && Number.isSafeInteger(data.points) && data.points >= 0 && data.points <= 99999999) {
+      if (clip.state === 'scored' && clip.points === data.points) return json({status: 'Scored'});
+      if (clip.state !== 'pending') return fail(409, 'This clip has already been reviewed.');
+      this.sql.exec("UPDATE clips SET state='scored', points=? WHERE id=?", data.points, id);
+      return json({status: 'Scored'});
+    }
+    if ((data?.action === 'reject' && clip.state === 'pending') || (data?.action === 'remove' && clip.state === 'scored')) {
+      this.ctx.storage.transactionSync(() => {
+        this.sql.exec('DELETE FROM media WHERE id=?', id);
+        this.sql.exec('DELETE FROM clips WHERE id=?', id);
+      });
+      return json({status: 'Removed'});
+    }
+    return fail(400, 'Choose a pending clip and enter a whole-number score or reject it.');
+  }
+
+  video(request, id, owner) {
+    const clip = this.sql.exec('SELECT state,size,mime FROM clips WHERE id=?', id).toArray()[0];
+    if (!clip || !(clip.state === 'scored' || owner && clip.state === 'pending')) return fail(404, 'Clip unavailable.');
+    let start = 0, end = clip.size - 1;
+    const range = request.headers.get('Range');
+    if (range) {
+      const m = /^bytes=(\d*)-(\d*)$/.exec(range);
+      if (m && (m[1] || m[2])) {
+        start = m[1] ? Number(m[1]) : Math.max(0, clip.size - Number(m[2]));
+        end = m[1] && m[2] ? Math.min(end, Number(m[2])) : end;
+      } else { start = clip.size; }
+      if (!Number.isSafeInteger(start) || start > end) return new Response(null, {status: 416, headers: {'Content-Range': 'bytes */' + clip.size}});
+    }
+    const headers = {'Content-Type': clip.mime, 'Accept-Ranges': 'bytes', 'Content-Length': String(end - start + 1),
+      'Cache-Control': owner ? 'private, no-store' : 'public, max-age=60', 'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox"};
+    if (!owner) headers['Access-Control-Allow-Origin'] = '*';
+    if (range) headers['Content-Range'] = `bytes ${start}-${end}/${clip.size}`;
+    let pos = start;
+    const sql = this.sql;
+    const body = request.method === 'HEAD' ? null : new ReadableStream({pull(controller) {
+      const part = Math.floor(pos / chunkSize);
+      const bytes = new Uint8Array(sql.exec('SELECT bytes FROM media WHERE id=? AND part=?', id, part).one().bytes);
+      const slice = bytes.subarray(pos % chunkSize, Math.min(bytes.length, end - part * chunkSize + 1));
+      controller.enqueue(slice);
+      pos += slice.byteLength;
+      if (pos > end) controller.close();
+    }});
+    return new Response(body, {status: range ? 206 : 200, headers});
+  }
+
+  async fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path === '/clips/tickets') return this.reserve(await readJSON(request), request.headers.get('X-Clip-Source'));
+    if (path.startsWith('/clips/upload/')) return this.upload(request, path.split('/').pop());
+    if (path === '/clips') return this.feed();
+    if (path === '/review/list') {
+      return json({paused: Boolean(this.sql.exec('SELECT paused FROM control').one().paused),
+        clips: this.sql.exec(`SELECT id,spotName,skater,size,duration,points,state,created,notified FROM clips
+          WHERE state IN ('pending','scored') ORDER BY state,created DESC`).toArray()});
+    }
+    if (path === '/review/intake') {
+      const data = await readJSON(request);
+      if (typeof data?.paused !== 'boolean') return fail(400, 'Choose an intake setting.');
+      this.sql.exec('UPDATE control SET paused=?', Number(data.paused));
+      return json({paused: data.paused});
+    }
+    if (path.startsWith('/review/decision/')) return this.review(await readJSON(request), path.split('/').pop());
+    return this.video(request, path.split('/').pop(), path.startsWith('/review/'));
+  }
+}

@@ -317,7 +317,7 @@ window.MobCrownSuggestions = (() => {
       const refresh = document.createElement('button');
       refresh.type = 'button'; refresh.className = 'crown-suggest-link';
       refresh.textContent = 'Refresh community spots';
-      refresh.onclick = () => { online = true; refresh.disabled = true; sync(true); };
+      refresh.onclick = () => { online = true; refresh.disabled = true; sync(true); MobCrownClips.sync(true); };
       container.append(refresh);
       if (loadError) container.append(document.createTextNode(loadError));
     }

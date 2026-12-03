@@ -9,7 +9,8 @@ window.MobParkCrowns = (() => {
   const storageKey = 'mob:orono:crowns:v1';
   const size = 1;
   const frameFill = 0.9;
-  const boardOf = spot => window.MOB_BOARDS?.[spot.id];
+  const boardOf = spot => MobCrownClips.board(spot, window.MOB_BOARDS?.[spot.id]);
+  const judged = spot => spot.judged || Boolean(boardOf(spot)?.entries.length);
   function receipt(entry) {
     if (entry.tries === 1 && entry.sessions === 1) return 'Single clip';
     return 'Taken in ' + score.format(entry.tries) + ' tries over ' + entry.sessions +
@@ -161,7 +162,7 @@ window.MobParkCrowns = (() => {
         if (!pin.spot.suggested) pin.spot = MobCrownSuggestions.current(pin.spot);
         updatePosition(pin, lastRoot);
       }
-      paintFamily();
+      updateRecords();
       if (lastCamera) project(lastCamera, lastWidth, lastHeight, lastRoot);
       if (dialog.open && find('.crown-count')) spotList();
       if (dialog.open && activeSpot) {
@@ -170,19 +171,30 @@ window.MobParkCrowns = (() => {
         else show('spots');
       }
     }
-    {
-      for (const spot of spots) for (const entry of boardOf(spot)?.entries || []) {
+    function updateRecords() {
+      winner = null;
+      for (const {spot} of pins) for (const entry of boardOf(spot)?.entries || []) {
         if (Number.isFinite(entry.points) && (!winner || entry.points > winner.entry.points)) winner = {spot, entry};
       }
       paintFamily();
-      for (const { spot, button } of pins) {
-        const leader = boardOf(spot)?.entries[0];
-        if (!leader) continue;
-        button.dataset.name = spot.name + (editionOf(spot) === 'royal' ? ' · Park record' : '') + ' · ' + score.format(leader.points) + ' pts';
-        button.setAttribute('aria-label', button.dataset.name + ' leaderboard');
+      for (const {spot, button} of pins) {
+        const leader = boardOf(spot)?.entries[0], edition = editionOf(spot);
+        let name = spot.name + (edition === 'standard' ? '' : ' · ' + editions[edition]);
+        if (spot.suggested) name = spot.name + ' · ' + spot.detail.split(' · ')[0];
+        if (leader) name = spot.name + (edition === 'royal' ? ' · Park record' : '') + ' · ' + score.format(leader.points) + ' pts';
+        button.dataset.name = name;
+        button.setAttribute('aria-label', name + ' leaderboard');
       }
-
     }
+    function scoresUpdated() {
+      updateRecords();
+      if (activeSpot && dialog.open) show('board', activeSpot);
+      else if (dialog.open && body.querySelector('.crown-check')) spotList();
+    }
+    window.addEventListener('orono-clip-scores', scoresUpdated);
+    window.addEventListener('focus', () => { if (dialog.open) MobCrownClips.sync(); });
+    updateRecords();
+    MobCrownClips.sync();
     function paintFamily() {
       invalidate();
       models.clear();
@@ -319,6 +331,7 @@ window.MobParkCrowns = (() => {
         return;
       }
       for (const [i, entry] of board.entries.entries()) {
+        if (entry.clipId) { body.append(MobCrownClips.card(entry, i + 1)); continue; }
         const card = document.createElement('article');
         card.className = 'crown-run';
         card.innerHTML = `<div class="crown-run-head"><strong></strong><span class="crown-real">Real</span>
@@ -360,9 +373,14 @@ window.MobParkCrowns = (() => {
       }
     }
     function standings(spot) {
-      body.replaceChildren();
+      const existing = body.querySelector('.crown-clip-box');
+      const keepForm = existing?.dataset.spot === spot.id && existing.dataset.shared === String(Boolean(spot.issue));
+      const upload = keepForm ? existing : MobCrownClips.form(spot);
+      upload.dataset.shared = String(Boolean(spot.issue));
+      body.replaceChildren(upload);
       if (spot.suggested) {
-        body.innerHTML = '<p>No scores yet.</p>';
+        if (judged(spot)) realStandings(spot);
+        else body.insertAdjacentHTML('beforeend', '<p>No scores yet.</p>');
         suggestions.details(body, dialog, spot, refreshSuggestions);
         return;
       }
@@ -379,10 +397,10 @@ window.MobParkCrowns = (() => {
         note.textContent = spot.crown.goal || holder + ' has defended this score ' + spot.crown.defenses + ' times.';
         body.append(note);
       }
-      if (spot.judged) realStandings(spot);
+      if (judged(spot)) realStandings(spot);
       body.insertAdjacentHTML('beforeend', '<table class="crown-standings" aria-label="Obstacle leaderboard"><thead><tr><th scope="col">Rank</th><th scope="col">Skater / best trick</th><th scope="col">Points</th></tr></thead><tbody></tbody></table>');
       const tbody = body.querySelector('tbody');
-      if (spot.judged) {
+      if (judged(spot)) {
         const table = tbody.parentElement;
         table.classList.add('crown-demo');
         table.removeAttribute('aria-label');
@@ -394,7 +412,7 @@ window.MobParkCrowns = (() => {
         const rank = document.createElement('span');
         rank.textContent = String(i + 1).padStart(2, '0');
         row.cells[0].append(rank);
-        if (podium[i] && !spot.judged) {
+        if (podium[i] && !judged(spot)) {
           const img = document.createElement('img');
           img.alt = ''; img.dataset.medal = podium[i];
           img.src = thumbnail('f31', img.dataset.medal);
@@ -426,10 +444,10 @@ window.MobParkCrowns = (() => {
           defended: 'Hard-to-beat crown',
           royal: 'Park record crown'
         }[previewEdition];
-        const points = spot.judged ? boardOf(spot)?.entries[0]?.points : spot.runs?.[0]?.[2];
+        const points = judged(spot) ? boardOf(spot)?.entries[0]?.points : spot.runs?.[0]?.[2];
         record.hidden = points == null;
         record.querySelector('strong').textContent = points == null ? '' : score.format(points) + ' pts';
-        find('.crown-foot span').textContent = spot.judged ? 'Demo skaters and their points are fictional.' :
+        find('.crown-foot span').textContent = judged(spot) ? 'Demo skaters and their points are fictional.' :
           'Demo standings · Fictional skaters and points';
         detail.textContent = spot.detail;
         if (spot.suggested) {
@@ -438,6 +456,7 @@ window.MobParkCrowns = (() => {
           find('.crown-foot span').textContent = spot.detail;
         }
         standings(spot);
+        MobCrownClips.sync();
       }
       else if (suggesting) {
         delete dialog.dataset.edition;
@@ -462,7 +481,7 @@ window.MobParkCrowns = (() => {
       if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
     });
     dialog.addEventListener('close', () => {
-      body.querySelector('video')?.pause();
+      body.querySelectorAll('video').forEach(video => video.pause());
       if (!launcher.hidden && !suggestions.placing) (opener?.getClientRects().length ? opener : launcher).focus({ preventScroll: true });
     });
     window.addEventListener('orono-spots-updated', refreshSuggestions);

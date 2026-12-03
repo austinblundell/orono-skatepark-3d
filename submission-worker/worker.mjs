@@ -1,5 +1,7 @@
 import '../crowns/crown-spots.js';
 import '../crowns/crown-records.js';
+import {clipRoute} from './clip-routes.mjs';
+export {ClipQueue} from './clip-queue.mjs';
 
 const {valid, repo, catalog, issueFields, samePosition} = globalThis.OronoSpotRecords;
 const issuesURL = 'https://api.github.com/repos/' + repo + '/issues';
@@ -25,7 +27,8 @@ async function readSubmission(request) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
+    if (/^\/(clips|review)(\/|$)/.test(new URL(request.url).pathname)) return clipRoute(request, env, ctx);
     if (new URL(request.url).pathname !== '/submissions') return reply(404, 'Unknown route.');
     if (request.method === 'OPTIONS') return new Response(null, {status: 204, headers: cors});
     if (request.method !== 'POST') return reply(405, 'Use POST to submit a spot.');

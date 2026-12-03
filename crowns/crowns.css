@@ -180,3 +180,10 @@ dialog.crown-dialog {
 
 .crown-video-choices { display: flex; flex-wrap: wrap; gap: 20px; }
 .crown-watch[aria-current="true"] { color: white; font-weight: 750; }
+
+.crown-clip-box { padding: 10px 0; border-bottom: 1px solid var(--seam); font-size: 13px; }
+.crown-clip-box summary { width: fit-content; padding: 6px 0; color: var(--gold); font-weight: 650; cursor: pointer; }
+.crown-clip-box .crown-clip-count { margin: 0; color: var(--ash); }
+.crown-clip-box .crown-suggestion-form { padding: 8px 0; }
+.crown-clip-box input { min-width: 0; max-width: 100%; }
+.crown-clip-box [role=status]:empty, .crown-clip-count:empty { display: none; }

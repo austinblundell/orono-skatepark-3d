@@ -1,0 +1,7 @@
+{
+  "name": "orono-crown-submissions",
+  "private": true,
+  "type": "module",
+  "scripts": {"test": "node --test *.test.mjs"},
+  "dependencies": {"mediabunny": "1.66.5"}
+}

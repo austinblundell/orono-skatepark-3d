@@ -1,0 +1,38 @@
+# Crown clip submissions
+
+Open a crown on the park map and choose **Upload a clip**. Visitors can use a built-in crown or a community spot submitted to the map. A visitor can send an MP4, MOV or WebM without signing in. The Worker checks the uploaded media's video track, packet timing and duration before storing it.
+
+**Score pending review** shows the number of clips awaiting a decision on that crown. Only the owner can watch pending footage. In the [review queue](https://orono-crown-submissions.submission-worker.workers.dev/review), sign in as `owner`. **Publish score & clip** adds an entry to that crown's standings and updates the park record if eligible. **Reject clip** deletes the footage. The owner can also pause intake and remove a published clip.
+
+## Capacity and email
+
+A single SQLite Durable Object reserves space before the visitor transfers the file. These limits apply across the park.
+
+| Limit | Default |
+| --- | --- |
+| File | 30 seconds, 24 MiB |
+| Upload starts | 2 per network and 24 park-wide in a rolling 24 hours |
+| Concurrent reservations | 2, valid for 5 minutes |
+| Pending clips, including reservations | 20 |
+| Retained clips, including published footage and reservations | 200 clips and 256 MiB combined |
+| Email | First new pending clip, then at most one batch every 6 hours |
+
+Failed and abandoned transfers consume an upload start. Duplicate footage on the same crown consumes no additional media storage. Pending clips stay until reviewed. When capacity runs out, new reservations stop. Public submissions never start a paid judging or transcoding job.
+
+Resend sends directly to the owner's configured address. A durable alarm retries outstanding mail after a provider failure. The review queue shows when the provider has accepted the alert. Video stays in the queue and the email contains a link to review it.
+
+The production design uses Workers Free with SQLite-backed Durable Objects. On that plan, exhaustion can interrupt availability until limits reset. Switching the account to a metered plan changes the billing behavior for incoming requests, including requests refused by the app. [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) · [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+
+## Service setup
+
+Run `npm ci` in this directory. For a fresh deployment configure these Worker secrets with `wrangler secret put NAME` or a private JSON file passed to `wrangler deploy --secrets-file`.
+
+| Name | Purpose |
+| --- | --- |
+| `REVIEW_PASSWORD` | A long random password for the owner's review page |
+| `RESEND_API_KEY` | A sending-only Resend key |
+| `REVIEW_EMAIL` | Destination for all clip alerts |
+| `REVIEW_FROM` | Optional verified sender. The default is `onboarding@resend.dev` for delivery to the email address on the Resend account |
+| `GITHUB_TOKEN` | Existing spot suggestion service and community crown lookup |
+
+Run `npm test` with Node 22.13+ and ffmpeg, then `wrangler deploy --keep-vars`. The Wrangler migration provisions the SQLite queue. In local development, use test secrets and a test mail transport or mailbox.
