@@ -182,8 +182,18 @@ dialog.crown-dialog {
 .crown-watch[aria-current="true"] { color: white; font-weight: 750; }
 
 .crown-clip-box { padding: 10px 0; border-bottom: 1px solid var(--seam); font-size: 13px; }
-.crown-clip-box summary { width: fit-content; padding: 6px 0; color: var(--gold); font-weight: 650; cursor: pointer; }
+.crown-suggestion-form .crown-clip-picker {
+  position: relative; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 4px 12px; min-height: 46px; padding: 9px 14px; border-radius: 7px;
+  background: var(--gold); color: #282313; cursor: pointer;
+}
+.crown-clip-picker strong { font-size: 16px; }
+.crown-clip-picker span { font-size: 12px; font-weight: 600; }
+.crown-clip-picker input[type=file] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.crown-clip-picker:focus-within { outline: 2px solid var(--paper); outline-offset: 2px; }
+.crown-clip-fields { display: grid; gap: 10px; }
+.crown-clip-name { overflow-wrap: anywhere; }
 .crown-clip-box .crown-clip-count { margin: 0; color: var(--ash); }
-.crown-clip-box .crown-suggestion-form { padding: 8px 0; }
+.crown-clip-box .crown-suggestion-form { padding: 4px 0; }
 .crown-clip-box input { min-width: 0; max-width: 100%; }
 .crown-clip-box [role=status]:empty, .crown-clip-count:empty { display: none; }

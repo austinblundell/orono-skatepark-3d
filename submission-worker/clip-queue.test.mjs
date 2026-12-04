@@ -8,7 +8,7 @@ import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {ClipQueue} from './clip-queue.mjs';
-import {day, maxFile} from './clip-http.mjs';
+import {day, MiB} from './clip-http.mjs';
 import {inspectClip} from './clip-media.mjs';
 import worker from './worker.mjs';
 import {isOwner} from './review-auth.mjs';
@@ -64,7 +64,7 @@ test('admit anonymously, retain privately until reviewed, publish score and rang
 test('hard limits include simultaneous tickets, expired attempts, invalid media and global retained bytes', async t => {
   const {q, db, reserve, put} = setup(t);
   assert.equal((await reserve('a', {spot: 'made-up'})).status, 400);
-  assert.equal((await reserve('a', {size: maxFile + 1})).status, 413);
+  assert.equal((await reserve('a', {size: 50_000_001})).status, 413);
   const results = await Promise.all(['a','a','b'].map(ip => reserve(ip, {size: 8})));
   assert.deepEqual(results.map(r => r.status), [201,201,429]);
   const {id} = await results[0].json();
@@ -80,12 +80,14 @@ test('hard limits include simultaneous tickets, expired attempts, invalid media 
   }
   assert.equal((await reserve('next')).status, 429);
   db.exec("DELETE FROM attempts; DELETE FROM clips");
-  for (let i=0; i<11; i++) {
-    const r = await reserve('visitor-' + i, {size: maxFile});
-    if (i === 10) { assert.equal(r.status, 429); break; }
+  for (let i=0; i<5; i++) {
+    const r = await reserve('visitor-' + i, {size: 50_000_000});
     assert.equal(r.status, 201);
     db.prepare("UPDATE clips SET state='scored' WHERE id=?").run((await r.json()).id);
   }
+  const remaining = 256 * MiB - 250_000_000;
+  assert.equal((await reserve('next', {size: remaining + 1})).status, 429);
+  assert.equal((await reserve('next', {size: remaining})).status, 201);
   db.exec("DELETE FROM clips; UPDATE control SET paused=1");
   assert.equal((await reserve('z')).status, 503);
 });

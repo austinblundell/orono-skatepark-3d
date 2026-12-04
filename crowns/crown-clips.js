@@ -2,7 +2,7 @@
 // are merged into standings. Pending footage is visible in the owner's inbox.
 window.MobCrownClips = (() => {
   const endpoint = 'https://orono-crown-submissions.submission-worker.workers.dev/clips';
-  const maxFile = 24 * 1024 * 1024;
+  const maxMB = 50;
   let entries = new Map(), waiting = new Map(), snapshot = '[]', loading, checked = 0, unavailable = false;
   async function request(path, options) {
     let response;
@@ -73,25 +73,44 @@ window.MobCrownClips = (() => {
       section.append('Submit this spot to the shared map to open clip uploads.');
       return section;
     }
-    const details = document.createElement('details');
-    details.innerHTML = `<summary>Upload a clip</summary><form class="crown-suggestion-form">
-      <label>Clip<input type="file" accept=".mp4,.mov,.m4v,.webm,video/mp4,video/quicktime,video/webm" required></label>
-      <p>Up to 30 seconds and 24 MiB. Only the reviewer can see your clip until they publish its score.</p>
-      <label>Skater name (optional)<input type="text" maxlength="40" placeholder="Guest skater"></label>
-      <button type="submit">Submit for review</button><p role="status"></p></form>`;
-    section.append(details);
-    details.ontoggle = () => { if (details.open && location.protocol === 'file:') sync(true); };
-    const form = details.querySelector('form'), [fileInput, skater] = form.querySelectorAll('input');
+    const form = document.createElement('form');
+    form.className = 'crown-suggestion-form';
+    form.innerHTML = `<label class="crown-clip-picker"><strong>Upload a clip</strong><span>30 sec · ${maxMB} MB max</span>
+      <input type="file" accept=".mp4,.mov,.m4v,.webm,video/mp4,video/quicktime,video/webm" required></label>
+      <div class="crown-clip-fields" hidden><p class="crown-clip-name"></p>
+        <label>Skater name (optional)<input type="text" maxlength="40" placeholder="Guest skater"></label>
+        <p>Only the reviewer can watch your clip until they publish its score.</p>
+        <button type="submit">Submit for review</button></div><p role="status"></p>`;
+    section.prepend(form);
+    const [fileInput, skater] = form.querySelectorAll('input');
+    const fields = form.querySelector('.crown-clip-fields'), label = form.querySelector('strong');
     const send = form.querySelector('button'), status = form.querySelector('[role=status]');
     let ticket, selected;
-    fileInput.onchange = skater.oninput = () => { ticket = null; status.textContent = ''; };
+    function showFile() {
+      const file = fileInput.files[0];
+      fields.hidden = !file;
+      label.textContent = file ? 'Change clip' : 'Upload a clip';
+      form.querySelector('.crown-clip-name').textContent = file?.name || '';
+    }
+    const sizeError = `Choose a video up to ${maxMB} MB.`;
+    fileInput.onchange = () => {
+      ticket = null;
+      status.textContent = '';
+      const file = fileInput.files[0];
+      if (file && (!file.size || file.size > maxMB * 1_000_000)) {
+        fileInput.value = '';
+        status.textContent = sizeError;
+      }
+      showFile();
+      if (fileInput.files.length && location.protocol === 'file:') sync(true);
+    };
+    skater.oninput = () => { ticket = null; status.textContent = ''; };
     form.onsubmit = async event => {
       event.preventDefault();
       const file = fileInput.files[0];
       if (!file || send.disabled) return;
       fileInput.disabled = skater.disabled = send.disabled = true;
       try {
-        if (!file.size || file.size > maxFile) throw Error('Choose a clip up to 24 MiB.');
         if (!ticket || selected !== file) {
           status.textContent = 'Checking clip…';
           if ((await durationOf(file)) > 30.000001) throw Error('Trim the clip to 30 seconds or less.');
@@ -105,7 +124,7 @@ window.MobCrownClips = (() => {
         const result = await request('/upload/' + ticket, {method: 'PUT', headers: {'Content-Type': 'application/octet-stream'}, body: file});
         status.textContent = 'Clip submitted.';
         section.querySelector('.crown-clip-count').textContent = result.status + '.';
-        form.reset(); ticket = selected = null;
+        form.reset(); showFile(); ticket = selected = null;
         await sync(true);
       } catch (error) {
         status.textContent = error.message;

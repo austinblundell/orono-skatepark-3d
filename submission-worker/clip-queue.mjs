@@ -24,6 +24,7 @@ export class ClipQueue {
     this.ctx = ctx;
     this.env = env;
     this.sql = ctx.storage.sql;
+    this.uploadTurn = Promise.resolve();
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS attempts (source TEXT NOT NULL, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS clips (
@@ -51,7 +52,7 @@ export class ClipQueue {
 
   async reserve(data, source) {
     const {spot, issue, size, skater = ''} = data || {};
-    if (!Number.isSafeInteger(size) || size <= 0 || size > maxFile) return fail(413, 'Choose a clip up to 24 MiB.');
+    if (!Number.isSafeInteger(size) || size <= 0 || size > maxFile) return fail(413, 'Choose a clip up to 50 MB.');
     if (typeof skater !== 'string' || skater.length > 40 || /[\u0000-\u001f\u007f]/u.test(skater)) return fail(400, 'Use a skater name up to 40 characters.');
     const known = builtIn.get(spot);
     if (!known && !(typeof spot === 'string' && /^suggested-\d{1,10}(?:-\d{1,10}){3}$/.test(spot) && Number.isSafeInteger(issue) && issue > 0)) {
@@ -107,6 +108,14 @@ export class ClipQueue {
     }
     if (clip.state !== 'reserved' || Date.now() - clip.created >= ttl) return fail(409, 'This upload is in progress or has expired.');
     this.sql.exec("UPDATE clips SET state='uploading' WHERE id=?", id);
+    // Keep only one full video buffer in this isolate, even when both
+    // reservation holders start their transfers at the same time.
+    const transfer = this.uploadTurn.then(() => this.storeUpload(request, id, clip));
+    this.uploadTurn = transfer.then(() => {}, () => {});
+    return transfer;
+  }
+
+  async storeUpload(request, id, clip) {
     try {
       let bytes;
       try { bytes = await readBytes(request, clip.size, true); }
