@@ -29,12 +29,19 @@ function setup(t) {
       try { const value = fn(); db.exec('COMMIT'); return value; }
       catch (error) { db.exec('ROLLBACK'); throw error; }
     },
-    getAlarm: async () => alarm, setAlarm: async at => { alarm = at; }
+    getAlarm: async () => alarm, setAlarm: async at => { alarm = at; }, deleteAlarm: async () => { alarm = null; }
   };
-  const q = new ClipQueue({storage}, {GITHUB_TOKEN: 'test', REVIEW_PASSWORD: 'test-password', RESEND_API_KEY: 'test-key', REVIEW_EMAIL: 'owner@example.org'});
+  let ready;
+  const ctx = {storage, blockConcurrencyWhile: fn => { ready = fn(); }};
+  const q = new ClipQueue(ctx, {GITHUB_TOKEN: 'test', REVIEW_PASSWORD: 'test-password', RESEND_API_KEY: 'test-key', REVIEW_EMAIL: 'owner@example.org'});
   const reserve = (source, data) => q.reserve({spot: 'the-gap', size: sample.length, skater: 'Clip skater', ...data}, source);
   const put = (id, bytes = sample) => q.upload(new Request('https://park.test', {method: 'PUT', body: bytes}), id);
-  return {q, db, reserve, put, storage};
+  const restart = async () => {
+    const queue = new ClipQueue(ctx, q.env);
+    await ready;
+    return queue;
+  };
+  return {q, db, reserve, put, storage, restart};
 }
 
 test('admit anonymously, retain privately until reviewed, publish score and ranged video, remove bytes', async t => {
@@ -92,40 +99,76 @@ test('hard limits include simultaneous tickets, expired attempts, invalid media 
   assert.equal((await reserve('z')).status, 503);
 });
 
-test('community crowns use their shared issue and mail batches include only accepted, unreviewed uploads', async t => {
+test('send a separate email for each accepted clip, including reviewed clips and independent retries', async t => {
   const {q, db, reserve, put, storage} = setup(t);
   const spot = {id:'suggested-1-2-3-4', name:'Picnic ledge', mesh:'ledge', point:[1,2,3]};
-  let mails = 0, mailStatus = 503;
+  const mail = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     if (url.endsWith('/issues/42')) return Response.json({...OronoSpotRecords.issueFields(spot, 'suggest'), number:42, state:'open'});
     assert.equal(url, 'https://api.resend.com/emails');
-    const mail = JSON.parse(init.body);
-    assert.deepEqual(mail.to, ['owner@example.org']);
-    assert.match(mail.text, /\/review/);
-    assert.doesNotMatch(mail.text, /Clip skater|Picnic ledge/);
-    assert.ok(init.headers['Idempotency-Key']);
-    mails++;
-    return new Response(null, {status: mailStatus});
+    const body = JSON.parse(init.body);
+    assert.deepEqual(body.to, ['owner@example.org']);
+    assert.match(body.text, /\/review\/open#[a-f0-9]{64}/);
+    assert.doesNotMatch(body.text + body.subject, /Clip skater|Picnic ledge/);
+    mail.push({key: init.headers['Idempotency-Key'], body});
+    return new Response(null, {status: mail.length === 1 ? 503 : 200});
   });
   assert.equal((await reserve('bad', {spot:'suggested-4-3-2-1', issue:42})).status, 400);
   const {id} = await (await reserve('1', {spot:spot.id, issue:42})).json();
   assert.equal((await put(id)).status, 201);
   await q.alarm();
-  assert.equal(mails, 1);
-  assert.ok(await storage.getAlarm() > Date.now() + day/5);
+  assert.equal(mail.length, 1);
+  assert.ok(await storage.getAlarm() > Date.now());
   assert.equal(db.prepare('SELECT notified FROM clips WHERE id=?').get(id).notified, 0);
   const second = await (await reserve('2', {spot:'black-ledge'})).json();
   await put(second.id);
+  // Scoring the second and rejecting the first must not erase either upload alert.
+  q.review({action:'score', points:500}, second.id);
+  q.review({action:'reject'}, id);
+  assert.ok(await storage.getAlarm() <= Date.now());
   await q.alarm();
-  assert.equal(mails, 1);
-  mailStatus = 200;
-  db.exec('UPDATE control SET nextNotice=0');
+  assert.equal(mail.length, 2);
+  assert.equal(mail[1].key, 'clip-' + second.id);
+  assert.match(mail[1].body.subject, /Black Ledge/);
+  assert.equal(db.prepare('SELECT notified FROM clips WHERE id=?').get(second.id).notified, 1);
+  assert.equal((await put(second.id)).status, 200);
   await q.alarm();
-  assert.equal(mails, 2);
+  assert.equal(mail.length, 2);
+  db.exec('UPDATE clip_emails SET retryAt=0');
   await q.alarm();
-  assert.equal(mails, 2);
-  assert.equal(q.review({action:'reject'}, id).status, 200);
-  assert.equal(q.video(new Request('https://park.test'), id, true).status, 404);
+  assert.equal(mail.length, 3);
+  assert.deepEqual(mail[2], mail[0]);
+  assert.notEqual(mail[0].body.text, mail[1].body.text);
+  await q.alarm();
+  assert.equal(mail.length, 3);
+  assert.equal(await storage.getAlarm(), null);
+});
+
+test('upgrade wakes the old timer and catches up each unsent pending clip exactly once', async t => {
+  const {db, storage, restart} = setup(t);
+  db.exec(`DROP TABLE clip_emails;
+    ALTER TABLE control ADD COLUMN nextNotice INTEGER NOT NULL DEFAULT 0;
+    INSERT INTO clips (id,spot,spotName,skater,size,state,created,notified) VALUES
+      ('a','black-ledge','Black Ledge','A',1,'pending',1,0),
+      ('b','black-ledge','Black Ledge','B',1,'pending',2,0),
+      ('c','black-ledge','Black Ledge','C',1,'pending',3,1)`);
+  const oldTimer = Date.now() + day / 4;
+  db.prepare('UPDATE control SET nextNotice=?').run(oldTimer);
+  await storage.setAlarm(oldTimer);
+  const mail = [];
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    mail.push(init.headers['Idempotency-Key']);
+    return Response.json({id:'sent'});
+  });
+  const upgraded = await restart();
+  assert.ok(await storage.getAlarm() <= Date.now());
+  await upgraded.alarm();
+  assert.ok(await storage.getAlarm() <= Date.now());
+  await (await restart()).alarm();
+  await (await restart()).alarm();
+  assert.deepEqual(mail, ['clip-a','clip-b']);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM clips WHERE notified=0').get().n, 0);
+  assert.equal(await storage.getAlarm(), null);
 });
 
 test('server accepts exactly 30 seconds and rejects longer video or audio, audio-only files and unreadable media', async t => {

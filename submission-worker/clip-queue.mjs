@@ -37,18 +37,18 @@ export class ClipQueue {
       CREATE TABLE IF NOT EXISTS review_links (hash TEXT PRIMARY KEY, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS control (id INTEGER PRIMARY KEY CHECK(id=1), paused INTEGER NOT NULL DEFAULT 0);
       INSERT OR IGNORE INTO control (id) VALUES (1);
-    `);
       CREATE TABLE IF NOT EXISTS clip_emails (
         id TEXT PRIMARY KEY, spot TEXT NOT NULL, retryAt INTEGER NOT NULL DEFAULT 0, retryDelay INTEGER NOT NULL DEFAULT 60000
       );
       INSERT OR IGNORE INTO clip_emails (id,spot) SELECT id,spot FROM clips WHERE state='pending' AND notified=0;
-  }
+    `);
     // Bring pending submissions forward from the previous six-hour schedule.
     const {due} = this.sql.exec('SELECT MIN(retryAt) AS due FROM clip_emails').one();
     if (due !== null) ctx.blockConcurrencyWhile(async () => {
       const alarm = await ctx.storage.getAlarm(), when = Math.max(Date.now(), due);
       if (alarm === null || alarm > when) await ctx.storage.setAlarm(when);
     });
+  }
 
   async reserve(data, source) {
     const {spot, issue, size, skater = ''} = data || {};
@@ -134,6 +134,7 @@ export class ClipQueue {
           this.sql.exec('INSERT INTO media VALUES (?,?,?)', id, start / chunkSize, bytes.subarray(start, start + chunkSize));
         }
         this.sql.exec("UPDATE clips SET state='pending',duration=?,mime=?,hash=? WHERE id=?", media.duration, media.type, hash, id);
+        this.sql.exec('INSERT INTO clip_emails (id,spot) VALUES (?,?)', id, clip.spot);
         return json({id, status: pending}, 201);
       });
       // Schedule on the same turn as the SQLite commit. The output gate
@@ -143,7 +144,6 @@ export class ClipQueue {
     } finally {
       this.sql.exec("DELETE FROM clips WHERE id=? AND state='uploading'", id);
     }
-        this.sql.exec('INSERT INTO clip_emails (id,spot) VALUES (?,?)', id, clip.spot);
   }
 
   scheduleNextEmail() {
@@ -170,6 +170,7 @@ export class ClipQueue {
       this.sql.exec('UPDATE clips SET notified=1 WHERE id=?', next.id);
       this.sql.exec('DELETE FROM clip_emails WHERE id=?', next.id);
     });
+    await this.scheduleNextEmail();
   }
 
   async sendEmail(key, subject, message) {
@@ -178,7 +179,6 @@ export class ClipQueue {
     const hash = await digest(new TextEncoder().encode(token));
     this.sql.exec('DELETE FROM review_links WHERE expires <= ?', now);
     this.sql.exec('INSERT OR IGNORE INTO review_links (hash,expires) VALUES (?,?)', hash, now + 7 * day);
-    await this.scheduleNextEmail();
     const notice = await fetch('https://api.resend.com/emails', {method: 'POST', headers: {
       Authorization: 'Bearer ' + this.env.RESEND_API_KEY, 'Content-Type': 'application/json', 'Idempotency-Key': key
     }, body: JSON.stringify({
