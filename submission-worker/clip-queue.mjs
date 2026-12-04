@@ -7,7 +7,6 @@ import {inspectClip} from './clip-media.mjs';
 const {repo, catalog} = globalThis.OronoSpotRecords;
 const builtIn = new Map(globalThis.OronoCrownSpots.map(spot => [spot.id, spot.name]));
 const chunkSize = MiB / 2;
-const noticeInterval = day / 4;
 const ttl = 5 * 60000;
 const pending = 'Score pending review';
 const issueAPI = 'https://api.github.com/repos/' + repo + '/issues';
@@ -35,10 +34,20 @@ export class ClipQueue {
       );
       CREATE TABLE IF NOT EXISTS media (id TEXT NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(id,part));
       CREATE TABLE IF NOT EXISTS review_links (hash TEXT PRIMARY KEY, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
-      CREATE TABLE IF NOT EXISTS control (id INTEGER PRIMARY KEY CHECK(id=1), nextNotice INTEGER NOT NULL DEFAULT 0, paused INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS control (id INTEGER PRIMARY KEY CHECK(id=1), paused INTEGER NOT NULL DEFAULT 0);
       INSERT OR IGNORE INTO control (id) VALUES (1);
     `);
+      CREATE TABLE IF NOT EXISTS clip_emails (
+        id TEXT PRIMARY KEY, spot TEXT NOT NULL, retryAt INTEGER NOT NULL DEFAULT 0, retryDelay INTEGER NOT NULL DEFAULT 60000
+      );
+      INSERT OR IGNORE INTO clip_emails (id,spot) SELECT id,spot FROM clips WHERE state='pending' AND notified=0;
   }
+    // Bring pending submissions forward from the previous six-hour schedule.
+    const {due} = this.sql.exec('SELECT MIN(retryAt) AS due FROM clip_emails').one();
+    if (due !== null) ctx.blockConcurrencyWhile(async () => {
+      const alarm = await ctx.storage.getAlarm(), when = Math.max(Date.now(), due);
+      if (alarm === null || alarm > when) await ctx.storage.setAlarm(when);
+    });
 
   async reserve(data, source) {
     const {spot, issue, size, skater = ''} = data || {};
@@ -93,7 +102,7 @@ export class ClipQueue {
     const clip = this.sql.exec('SELECT state,size,spot,created,notified FROM clips WHERE id=?', id).toArray()[0];
     if (!clip) return fail(404, 'This upload has expired. Choose the clip again.');
     if (clip.state === 'pending' || clip.state === 'scored') {
-      if (clip.state === 'pending' && !clip.notified && await this.ctx.storage.getAlarm() === null) await this.armNotice();
+      if (!clip.notified && await this.ctx.storage.getAlarm() === null) await this.scheduleNextEmail();
       return json({id, status: clip.state === 'pending' ? pending : 'Scored'});
     }
     if (clip.state !== 'reserved' || Date.now() - clip.created >= ttl) return fail(409, 'This upload is in progress or has expired.');
@@ -120,43 +129,47 @@ export class ClipQueue {
       });
       // Schedule on the same turn as the SQLite commit. The output gate
       // waits for the alarm write before acknowledging the upload.
-      if (saved.ok) await this.armNotice();
+      if (saved.ok) await this.ctx.storage.setAlarm(Date.now());
       return saved;
     } finally {
       this.sql.exec("DELETE FROM clips WHERE id=? AND state='uploading'", id);
     }
+        this.sql.exec('INSERT INTO clip_emails (id,spot) VALUES (?,?)', id, clip.spot);
   }
 
-  armNotice() {
-    const {nextNotice} = this.sql.exec('SELECT nextNotice FROM control').one();
-    return this.ctx.storage.setAlarm(Math.max(Date.now() + 1000, nextNotice));
+  scheduleNextEmail() {
+    const {due} = this.sql.exec('SELECT MIN(retryAt) AS due FROM clip_emails').one();
+    if (due === null) return this.ctx.storage.deleteAlarm();
+    return this.ctx.storage.setAlarm(Math.max(Date.now(), due));
   }
 
   async alarm() {
-    const waiting = this.sql.exec("SELECT id FROM clips WHERE state='pending' AND notified=0").toArray();
-    if (!waiting.length) return;
-    const {nextNotice} = this.sql.exec('SELECT nextNotice FROM control').one();
-    if (nextNotice > Date.now()) { await this.ctx.storage.setAlarm(nextNotice); return; }
-    const next = Date.now() + noticeInterval;
-    this.sql.exec('UPDATE control SET nextNotice=?', next);
-    // Covers a crash, provider outage or another arrival while sending. An
-    // empty alarm after a successful delivery returns without another send.
-    await this.ctx.storage.setAlarm(next);
-    const sent = await this.sendEmail('clips-' + waiting[0].id, 'Crown clips ready for your review',
-      'New skate footage is waiting for a score at Orono Park.');
+    const now = Date.now();
+    const next = this.sql.exec('SELECT * FROM clip_emails WHERE retryAt<=? ORDER BY retryAt,id LIMIT 1', now).toArray()[0];
+    if (!next) { await this.scheduleNextEmail(); return; }
+
+    // Persist this clip's retry before contacting the provider. Another
+    // upload can be delivered immediately, including during a retry delay.
+    this.sql.exec('UPDATE clip_emails SET retryAt=?, retryDelay=? WHERE id=?',
+      now + next.retryDelay, Math.min(next.retryDelay * 2, 6 * 3600000), next.id);
+    await this.scheduleNextEmail();
+    const crown = builtIn.get(next.spot) || 'Community crown';
+    const sent = await this.sendEmail('clip-' + next.id, 'New crown clip · ' + crown,
+      'A new clip was submitted to ' + crown + ' at Orono Park.');
     if (!sent) return;
     this.ctx.storage.transactionSync(() => {
-      for (const {id} of waiting) this.sql.exec('UPDATE clips SET notified=1 WHERE id=?', id);
+      this.sql.exec('UPDATE clips SET notified=1 WHERE id=?', next.id);
+      this.sql.exec('DELETE FROM clip_emails WHERE id=?', next.id);
     });
   }
 
-  async sendEmail(batch, subject, message) {
-    const now = Date.now(), key = batch + '-' + Math.floor(now / day);
-    // The same delivery retry gets the same body and idempotency key.
+  async sendEmail(key, subject, message) {
+    const now = Date.now();
     const token = await sign(this.env.REVIEW_PASSWORD, 'email-link/' + key);
     const hash = await digest(new TextEncoder().encode(token));
     this.sql.exec('DELETE FROM review_links WHERE expires <= ?', now);
     this.sql.exec('INSERT OR IGNORE INTO review_links (hash,expires) VALUES (?,?)', hash, now + 7 * day);
+    await this.scheduleNextEmail();
     const notice = await fetch('https://api.resend.com/emails', {method: 'POST', headers: {
       Authorization: 'Bearer ' + this.env.RESEND_API_KEY, 'Content-Type': 'application/json', 'Idempotency-Key': key
     }, body: JSON.stringify({

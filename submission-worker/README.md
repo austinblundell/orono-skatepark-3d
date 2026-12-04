@@ -15,11 +15,11 @@ A single SQLite Durable Object reserves space before the visitor transfers the f
 | Concurrent reservations | 2, valid for 5 minutes |
 | Pending clips, including reservations | 20 |
 | Retained clips, including published footage and reservations | 200 clips and 256 MiB combined |
-| Email | First new pending clip, then at most one batch every 6 hours |
+| Email | One alert as soon as each clip is accepted |
 
 Failed and abandoned transfers consume an upload start. Duplicate footage on the same crown consumes no additional media storage. Pending clips stay until reviewed. When capacity runs out, new reservations stop. Public submissions never start a paid judging or transcoding job.
 
-Resend sends directly to the owner's configured address. A durable alarm retries outstanding mail after a provider failure. The review queue shows when the provider has accepted the alert. Video stays in the queue and the email contains a link to review it.
+Resend sends directly to the owner's configured address. Each accepted clip gets its own email and private review link. A durable alarm retries failed deliveries individually, including when the clip has already been reviewed. The review queue shows when the provider has accepted the alert. Video stays in the queue and the email contains a link to review it.
 
 The production design uses Workers Free with SQLite-backed Durable Objects. On that plan, exhaustion can interrupt availability until limits reset. Switching the account to a metered plan changes the billing behavior for incoming requests, including requests refused by the app. [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) · [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)
 
