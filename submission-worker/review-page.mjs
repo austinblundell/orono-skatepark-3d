@@ -7,7 +7,8 @@ body{max-width:48rem;margin:2rem auto;padding:0 1rem}h1{font-size:2rem;margin-bo
 header,form,.tools{display:flex;align-items:center;flex-wrap:wrap;gap:.65rem}header{justify-content:space-between}
 article{border-top:1px solid #50554a;padding:.6rem 0 1.4rem}video{display:block;width:min(100%,34rem);max-height:50vh;background:#10110f;margin:.6rem 0}
 button,input{font:inherit;padding:.45rem .7rem;border:1px solid #85897b;border-radius:.35rem}button{cursor:pointer}
-button[type=submit]{background:#f6cd64;color:#211c10;border-color:#f6cd64}input{width:7rem}
+button[type=submit]{background:#f6cd64;color:#211c10;border-color:#f6cd64}
+form{align-items:end}form label{display:grid;gap:.25rem}input{box-sizing:border-box;width:8rem}input[name=trick]{width:min(18rem,100%)}
 #status{color:#f6cd64;min-height:1.5em}summary{cursor:pointer}small{color:#cbd0c4}
 </style><main><header><h1>Crown clip review</h1><div class="tools">
 <button id="refresh">Refresh</button><button id="intake" disabled></button></div></header>
@@ -27,16 +28,23 @@ export const reviewScript = `(() => {
   }
   function card(clip) {
     const item = document.createElement('article');
-    item.innerHTML = '<h2></h2><small></small><video controls playsinline preload="none"></video><form></form>';
+    item.innerHTML = '<h2></h2><small></small><p class="suggestions"></p><video controls playsinline preload="none"></video><form></form>';
     item.querySelector('h2').textContent = clip.spotName + ' · ' + clip.skater;
     item.querySelector('small').textContent = [new Date(clip.created).toLocaleString(), clip.duration.toFixed(1) + ' s',
-      clip.state === 'pending' ? 'Score pending review' : clip.points.toLocaleString() + ' pts',
+      clip.state === 'pending' ? 'Score pending review' : clip.trick,
+      clip.state === 'scored' ? clip.points.toLocaleString() + ' pts' : '',
       clip.state === 'pending' ? (clip.notified ? 'Email sent' : 'Email queued') : ''].filter(Boolean).join(' · ');
     item.querySelector('video').src = '/review/media/' + clip.id;
     const form = item.querySelector('form');
-    form.innerHTML = clip.state === 'pending'
-      ? '<label>Score <input type="number" required min="0" step="1" max="99999999"></label><button type="submit">Publish score &amp; clip</button><button type="button">Reject clip</button>'
-      : '<button type="button">Remove published clip</button>';
+    const pending = clip.state === 'pending';
+    item.querySelector('.suggestions').textContent = 'Submitted trick: ' + (clip.submittedTrick ?? 'Not provided') +
+      ' · Suggested score: ' + (clip.suggestedPoints == null ? 'Not provided' : clip.suggestedPoints.toLocaleString() + ' pts');
+    form.innerHTML = '<label>Trick name<input name="trick" type="text" maxlength="80"></label><label>Score (pts)<input name="points" type="number" inputmode="numeric" required min="0" step="1" max="99999999"></label><button type="submit"></button><button type="button"></button>';
+    form.elements.trick.value = (pending ? clip.submittedTrick : clip.trick) ?? '';
+    form.elements.trick.required = clip.submittedTrick != null || clip.trick != null;
+    form.elements.points.value = (pending ? clip.suggestedPoints : clip.points) ?? '';
+    form.querySelector('[type=submit]').textContent = pending ? 'Publish score & clip' : 'Save changes';
+    form.querySelector('[type=button]').textContent = pending ? 'Reject clip' : 'Remove published clip';
     async function decide(data) {
       const buttons = form.querySelectorAll('button');
       buttons.forEach(b => { b.disabled = true; });
@@ -45,7 +53,13 @@ export const reviewScript = `(() => {
     }
     form.onsubmit = event => {
       event.preventDefault();
-      decide({action: 'score', points: form.querySelector('input').valueAsNumber});
+      const trick = form.elements.trick.value.trim();
+      if (!trick && form.elements.trick.required) {
+        $('status').textContent = 'Enter a trick name before publishing.';
+        form.elements.trick.focus();
+        return;
+      }
+      decide({action: pending ? 'score' : 'edit', trick: trick || undefined, points: form.elements.points.valueAsNumber});
     };
     form.querySelector('[type=button]').onclick = () => {
       if (confirm('Remove this clip and its score from ' + clip.spotName + '?')) decide({action: clip.state === 'pending' ? 'reject' : 'remove'});

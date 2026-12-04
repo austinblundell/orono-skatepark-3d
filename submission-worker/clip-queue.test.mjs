@@ -34,7 +34,8 @@ function setup(t) {
   let ready;
   const ctx = {storage, blockConcurrencyWhile: fn => { ready = fn(); }};
   const q = new ClipQueue(ctx, {GITHUB_TOKEN: 'test', REVIEW_PASSWORD: 'test-password', RESEND_API_KEY: 'test-key', REVIEW_EMAIL: 'owner@example.org'});
-  const reserve = (source, data) => q.reserve({spot: 'the-gap', size: sample.length, skater: 'Clip skater', ...data}, source);
+  const reserve = (source, data) => q.reserve({spot: 'the-gap', size: sample.length, skater: 'Clip skater',
+    trick: 'Kickflip', suggestedPoints: 500, ...data}, source);
   const put = (id, bytes = sample) => q.upload(new Request('https://park.test', {method: 'PUT', body: bytes}), id);
   const restart = async () => {
     const queue = new ClipQueue(ctx, q.env);
@@ -59,13 +60,68 @@ test('admit anonymously, retain privately until reviewed, publish score and rang
   assert.equal(q.review({action: 'score', points: -1}, id).status, 400);
   assert.equal(q.review({action: 'score', points: 1234}, id).status, 200);
   assert.equal(q.review({action: 'reject'}, id).status, 400);
-  assert.deepEqual(await q.feed().json(), {pending: [], scores: [{id, spot: 'the-gap', skater: 'Clip skater', points: 1234}]});
+  assert.deepEqual(await q.feed().json(), {pending: [], scores: [{id, spot: 'the-gap', skater: 'Clip skater', trick: 'Kickflip', points: 1234}]});
   assert.equal(q.video(get, id, false).status, 206);
   const full = await q.video(new Request('https://park.test'), id, false).arrayBuffer();
   assert.deepEqual(Buffer.from(full), sample);
   q.review({action: 'remove'}, id);
   assert.equal(q.video(get, id, false).status, 404);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM media').get().n, 0);
+});
+
+test('require a trick and whole suggested score before consuming a reservation', async t => {
+  const {db, reserve} = setup(t);
+  for (const trick of [undefined, null, '', '   ', 'a'.repeat(81), 'Nose\nslide', 5]) {
+    assert.equal((await reserve('visitor', {trick})).status, 400);
+  }
+  for (const suggestedPoints of [undefined, null, '', '10', -1, 1.5, 100000000]) {
+    assert.equal((await reserve('visitor', {suggestedPoints})).status, 400);
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM attempts').get().n, 0);
+  assert.equal((await reserve('visitor', {trick: 'a'.repeat(80), suggestedPoints: 99999999})).status, 201);
+});
+
+test('keep submissions private and publish the reviewer’s choice of trick and score', async t => {
+  for (const [edits, expectedTrick, expectedPoints] of [
+    [{}, 'Noseslide', 0], [{trick: '  Tailslide  '}, 'Tailslide', 0],
+    [{points: 375}, 'Noseslide', 375], [{trick: 'Crooked grind', points: 875}, 'Crooked grind', 875]
+  ]) {
+    const {q, reserve, put} = setup(t);
+    const {id} = await (await reserve('visitor', {trick: '  Noseslide  ', suggestedPoints: 0})).json();
+    await put(id);
+    const list = await (await q.fetch(new Request('https://park.test/review/list'))).json();
+    assert.equal(list.clips[0].submittedTrick, 'Noseslide');
+    assert.equal(list.clips[0].suggestedPoints, 0);
+    assert.equal(list.clips[0].points, null);
+    assert.deepEqual(await q.feed().json(), {pending: [{spot: 'the-gap', count: 1}], scores: []});
+    assert.equal(q.review({action: 'edit', trick: 'Tailslide'}, id).status, 409);
+    assert.equal(q.review({action: 'score', trick: ' '}, id).status, 400);
+    assert.equal(q.review({action: 'score', points: null}, id).status, 400);
+    const decision = {action: 'score', ...edits};
+    assert.equal(q.review(decision, id).status, 200);
+    assert.equal(q.review(decision, id).status, 200);
+    assert.equal(q.review({action: 'score', trick: 'Another trick', points: expectedPoints}, id).status, 409);
+    assert.deepEqual((await q.feed().json()).scores, [{id, spot: 'the-gap', skater: 'Clip skater', trick: expectedTrick, points: expectedPoints}]);
+    assert.equal(q.review({action: 'edit', trick: 'Front board'}, id).status, 200);
+    assert.equal(q.review({action: 'edit', points: 250}, id).status, 200);
+    const edited = (await (await q.fetch(new Request('https://park.test/review/list'))).json()).clips[0];
+    assert.deepEqual([edited.trick, edited.points, edited.submittedTrick, edited.suggestedPoints], ['Front board', 250, 'Noseslide', 0]);
+  }
+});
+
+test('existing clips survive the metadata migration and can be reviewed without a suggested score', async t => {
+  const {db, reserve, put, restart} = setup(t);
+  const {id} = await (await reserve('visitor')).json();
+  await put(id);
+  db.exec('ALTER TABLE clips DROP COLUMN submittedTrick; ALTER TABLE clips DROP COLUMN suggestedPoints; ALTER TABLE clips DROP COLUMN trick');
+  const upgraded = await restart();
+  const {clips} = await (await upgraded.fetch(new Request('https://park.test/review/list'))).json();
+  assert.equal(clips[0].state, 'pending');
+  assert.equal(clips[0].submittedTrick, null);
+  assert.equal(clips[0].suggestedPoints, null);
+  assert.deepEqual(Buffer.from(await upgraded.video(new Request('https://park.test'), id, true).arrayBuffer()), sample);
+  assert.equal(upgraded.review({action: 'score', points: 75}, id).status, 200);
+  assert.deepEqual((await upgraded.feed().json()).scores, [{id, spot: 'the-gap', skater: 'Clip skater', trick: null, points: 75}]);
 });
 
 test('hard limits include simultaneous tickets, expired attempts, invalid media and global retained bytes', async t => {

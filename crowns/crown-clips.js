@@ -22,7 +22,7 @@ window.MobCrownClips = (() => {
       const scores = new Map();
       for (const clip of data.scores) {
         if (!scores.has(clip.spot)) scores.set(clip.spot, []);
-        scores.get(clip.spot).push({clipId: clip.id, skater: clip.skater, points: clip.points});
+        scores.get(clip.spot).push({clipId: clip.id, skater: clip.skater, trick: clip.trick, points: clip.points});
       }
       entries = scores;
       unavailable = false;
@@ -76,13 +76,16 @@ window.MobCrownClips = (() => {
     const form = document.createElement('form');
     form.className = 'crown-suggestion-form';
     form.innerHTML = `<label class="crown-clip-picker"><strong>Upload a clip</strong><span>30 sec · ${maxMB} MB max</span>
-      <input type="file" accept=".mp4,.mov,.m4v,.webm,video/mp4,video/quicktime,video/webm" required></label>
+      <input name="clip" type="file" accept=".mp4,.mov,.m4v,.webm,video/mp4,video/quicktime,video/webm" required></label>
       <div class="crown-clip-fields" hidden><p class="crown-clip-name"></p>
-        <label>Skater name (optional)<input type="text" maxlength="40" placeholder="Guest skater"></label>
+        <label>Trick name<input name="trick" type="text" maxlength="80" required></label>
+        <label>Suggested score (pts)<input name="suggestedPoints" type="number" inputmode="numeric" min="0" max="99999999" step="1" required></label>
+        <label>Skater name (optional)<input name="skater" type="text" maxlength="40" placeholder="Guest skater"></label>
         <p>Only the reviewer can watch your clip until they publish its score.</p>
         <button type="submit">Submit for review</button></div><p role="status"></p>`;
     section.prepend(form);
-    const [fileInput, skater] = form.querySelectorAll('input');
+    const {clip: fileInput, skater, trick, suggestedPoints} = form.elements;
+    const controls = form.querySelectorAll('input, button');
     const fields = form.querySelector('.crown-clip-fields'), label = form.querySelector('strong');
     const send = form.querySelector('button'), status = form.querySelector('[role=status]');
     let ticket, selected;
@@ -104,19 +107,26 @@ window.MobCrownClips = (() => {
       showFile();
       if (fileInput.files.length && location.protocol === 'file:') sync(true);
     };
-    skater.oninput = () => { ticket = null; status.textContent = ''; };
+    fields.oninput = () => { ticket = null; status.textContent = ''; };
     form.onsubmit = async event => {
       event.preventDefault();
       const file = fileInput.files[0];
       if (!file || send.disabled) return;
-      fileInput.disabled = skater.disabled = send.disabled = true;
+      const trickName = trick.value.trim();
+      if (!trickName) {
+        status.textContent = 'Enter a trick name.';
+        trick.focus();
+        return;
+      }
+      controls.forEach(control => { control.disabled = true; });
       try {
         if (!ticket || selected !== file) {
           status.textContent = 'Checking clip…';
           if ((await durationOf(file)) > 30.000001) throw Error('Trim the clip to 30 seconds or less.');
           status.textContent = 'Checking upload availability…';
           const reply = await request('/tickets', {method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({spot: spot.id, issue: spot.issue, skater: skater.value.trim(), size: file.size})});
+            body: JSON.stringify({spot: spot.id, issue: spot.issue, skater: skater.value.trim(), size: file.size,
+              trick: trickName, suggestedPoints: suggestedPoints.valueAsNumber})});
           ticket = reply.id;
           selected = file;
         }
@@ -130,7 +140,7 @@ window.MobCrownClips = (() => {
         status.textContent = error.message;
         // A dropped success response can be recovered with the same ticket.
         if (!error.message.startsWith('Could not reach')) ticket = null;
-      } finally { fileInput.disabled = skater.disabled = send.disabled = false; }
+      } finally { controls.forEach(control => { control.disabled = false; }); }
     };
     update(section);
     return section;
@@ -142,6 +152,12 @@ window.MobCrownClips = (() => {
     el.querySelector('strong').textContent = '#' + rank + ' ' + entry.skater;
     el.querySelector('.crown-run-points').textContent = entry.points.toLocaleString('en-US') + ' pts';
     const player = el.querySelector('video');
+    if (entry.trick) {
+      const line = document.createElement('p');
+      line.className = 'crown-line';
+      line.textContent = entry.trick;
+      player.before(line);
+    }
     player.src = endpoint + '/media/' + entry.clipId;
     player.setAttribute('aria-label', 'Reviewed clip by ' + entry.skater);
     return el;

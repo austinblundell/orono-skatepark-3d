@@ -17,6 +17,14 @@ function githubHeaders(env) {
     Accept: 'application/vnd.github+json', 'Content-Type': 'application/json'};
 }
 
+function validTrick(value) {
+  return typeof value === 'string' && value.trim().length > 0 && value.length <= 80 && !/[\u0000-\u001f\u007f-\u009f]/u.test(value);
+}
+
+function validPoints(value) {
+  return Number.isSafeInteger(value) && value >= 0 && value <= 99999999;
+}
+
 // A single named SQLite Durable Object owns admission, the bytes and the review
 // decision. Synchronous transactions cannot interleave across visitors or regions.
 export class ClipQueue {
@@ -31,6 +39,7 @@ export class ClipQueue {
         id TEXT PRIMARY KEY, spot TEXT NOT NULL, spotName TEXT NOT NULL, skater TEXT NOT NULL,
         size INTEGER NOT NULL, state TEXT NOT NULL, created INTEGER NOT NULL,
         duration REAL, mime TEXT, hash TEXT, points INTEGER, notified INTEGER NOT NULL DEFAULT 0,
+        submittedTrick TEXT, suggestedPoints INTEGER, trick TEXT,
         UNIQUE (spot, hash)
       );
       CREATE TABLE IF NOT EXISTS media (id TEXT NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(id,part));
@@ -42,6 +51,14 @@ export class ClipQueue {
       );
       INSERT OR IGNORE INTO clip_emails (id,spot) SELECT id,spot FROM clips WHERE state='pending' AND notified=0;
     `);
+    // Older submissions can still be reviewed with their original footage.
+    if (!this.sql.exec('PRAGMA table_info(clips)').toArray().some(column => column.name === 'submittedTrick')) {
+      ctx.storage.transactionSync(() => {
+        this.sql.exec('ALTER TABLE clips ADD COLUMN submittedTrick TEXT');
+        this.sql.exec('ALTER TABLE clips ADD COLUMN suggestedPoints INTEGER');
+        this.sql.exec('ALTER TABLE clips ADD COLUMN trick TEXT');
+      });
+    }
     // Bring pending submissions forward from the previous six-hour schedule.
     const {due} = this.sql.exec('SELECT MIN(retryAt) AS due FROM clip_emails').one();
     if (due !== null) ctx.blockConcurrencyWhile(async () => {
@@ -51,9 +68,11 @@ export class ClipQueue {
   }
 
   async reserve(data, source) {
-    const {spot, issue, size, skater = ''} = data || {};
+    const {spot, issue, size, skater = '', trick, suggestedPoints} = data || {};
     if (!Number.isSafeInteger(size) || size <= 0 || size > maxFile) return fail(413, 'Choose a clip up to 50 MB.');
     if (typeof skater !== 'string' || skater.length > 40 || /[\u0000-\u001f\u007f]/u.test(skater)) return fail(400, 'Use a skater name up to 40 characters.');
+    if (!validTrick(trick)) return fail(400, 'Enter a trick name up to 80 characters.');
+    if (!validPoints(suggestedPoints)) return fail(400, 'Enter a suggested score from 0 to 99,999,999 in whole points.');
     const known = builtIn.get(spot);
     if (!known && !(typeof spot === 'string' && /^suggested-\d{1,10}(?:-\d{1,10}){3}$/.test(spot) && Number.isSafeInteger(issue) && issue > 0)) {
       return fail(400, 'Choose a crown on the shared park map.');
@@ -74,8 +93,8 @@ export class ClipQueue {
         return fail(429, 'The clip queue is full. Try again after the owner reviews it.');
       }
       this.sql.exec('INSERT INTO attempts VALUES (?,?)', source, now);
-      this.sql.exec("INSERT INTO clips (id,spot,spotName,skater,size,state,created) VALUES (?,?,?,?,?,'reserved',?)",
-        id, spot, known || '', skater.trim() || 'Guest skater', size, now);
+      this.sql.exec("INSERT INTO clips (id,spot,spotName,skater,submittedTrick,suggestedPoints,size,state,created) VALUES (?,?,?,?,?,?,?,'reserved',?)",
+        id, spot, known || '', skater.trim() || 'Guest skater', trick.trim(), suggestedPoints, size, now);
       return null;
     });
     if (denial) return denial;
@@ -201,17 +220,23 @@ export class ClipQueue {
 
   feed() {
     const pending = this.sql.exec("SELECT spot,COUNT(*) AS count FROM clips WHERE state='pending' GROUP BY spot").toArray();
-    const scores = this.sql.exec("SELECT id,spot,skater,points FROM clips WHERE state='scored' ORDER BY points DESC,created,id").toArray();
+    const scores = this.sql.exec("SELECT id,spot,skater,trick,points FROM clips WHERE state='scored' ORDER BY points DESC,created,id").toArray();
     return json({pending, scores});
   }
 
   review(data, id) {
-    const clip = this.sql.exec('SELECT state,points FROM clips WHERE id=?', id).toArray()[0];
+    const clip = this.sql.exec('SELECT state,submittedTrick,suggestedPoints,trick,points FROM clips WHERE id=?', id).toArray()[0];
     if (!clip) return fail(404, 'This clip is no longer in the queue.');
-    if (data?.action === 'score' && Number.isSafeInteger(data.points) && data.points >= 0 && data.points <= 99999999) {
-      if (clip.state === 'scored' && clip.points === data.points) return json({status: 'Scored'});
-      if (clip.state !== 'pending') return fail(409, 'This clip has already been reviewed.');
-      this.sql.exec("UPDATE clips SET state='scored', points=? WHERE id=?", data.points, id);
+    if (data?.action === 'score' || data?.action === 'edit') {
+      const editing = data.action === 'edit';
+      if (editing && clip.state !== 'scored') return fail(409, 'This clip has not been published.');
+      if (data.trick !== undefined && !validTrick(data.trick)) return fail(400, 'Enter a trick name up to 80 characters.');
+      const trick = data.trick === undefined ? (editing ? clip.trick : clip.submittedTrick) : data.trick.trim();
+      const points = data.points === undefined ? (editing ? clip.points : clip.suggestedPoints) : data.points;
+      if (!validPoints(points)) return fail(400, 'Enter a score from 0 to 99,999,999 in whole points.');
+      if (clip.state === 'scored' && clip.points === points && clip.trick === trick) return json({status: 'Scored'});
+      if (!editing && clip.state !== 'pending') return fail(409, 'This clip has already been reviewed.');
+      this.sql.exec("UPDATE clips SET state='scored', trick=?, points=? WHERE id=?", trick, points, id);
       return json({status: 'Scored'});
     }
     if ((data?.action === 'reject' && clip.state === 'pending') || (data?.action === 'remove' && clip.state === 'scored')) {
@@ -268,7 +293,7 @@ export class ClipQueue {
     }
     if (path === '/review/list') {
       return json({paused: Boolean(this.sql.exec('SELECT paused FROM control').one().paused),
-        clips: this.sql.exec(`SELECT id,spotName,skater,size,duration,points,state,created,notified FROM clips
+        clips: this.sql.exec(`SELECT id,spotName,skater,size,duration,submittedTrick,suggestedPoints,trick,points,state,created,notified FROM clips
           WHERE state IN ('pending','scored') ORDER BY state,created DESC`).toArray()});
     }
     if (path === '/review/intake') {
