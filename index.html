@@ -42,6 +42,14 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; pad
 .brand { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; margin-right: 4px; }
 .brand b { font-size: 14px; letter-spacing: 0.01em; }
 .brand span { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Which park the site shows. Each park is its own page (st-cloud.html is the 2D St. Cloud map). */
+.parkpick { position: relative; display: inline-flex; align-items: center; gap: 2px; padding-left: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--chip); }
+.parkpick:hover { background: var(--chip-hover); }
+.parkpick > span { color: var(--muted); font-size: 12px; }
+.parkpick select { appearance: none; -webkit-appearance: none; border: 0; background: transparent; color: var(--text); font: inherit; font-weight: 600; padding: 5px 26px 5px 6px; cursor: pointer; }
+.parkpick::after { content: ''; position: absolute; right: 10px; top: 50%; width: 6px; height: 6px; margin-top: -5px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); pointer-events: none; }
+.parkpick select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 6px; }
+.parkpick option { background: var(--panel-solid); color: var(--text); }
 .spacer { flex: 1; }
 .seg { display: inline-flex; flex-wrap: wrap; background: var(--chip); border: 1px solid var(--line); border-radius: 8px; padding: 2px; gap: 2px; }
 .seg button, .btn { appearance: none; border: 0; background: transparent; padding: 5px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
@@ -154,6 +162,9 @@ label.tog input { accent-color: var(--accent); margin: 0; }
   #photos { position: absolute; inset: 0; width: auto; z-index: 30; }
   #side { position: absolute; left: 0; top: 0; bottom: 0; width: min(300px, 86vw); z-index: 25; box-shadow: 8px 0 24px rgba(0, 0, 0, 0.4); }
   .brand span { max-width: 60vw; }
+  /* the Park picker names the park on a phone, which keeps the header to the rows it had before the picker */
+  .brand, .parkpick > span { display: none; }
+  .parkpick { padding-left: 4px; }
 }
 </style>
 <script type="importmap">
@@ -170,6 +181,19 @@ label.tog input { accent-color: var(--accent); margin: 0; }
   <header>
     <button id="sideToggle" class="btn on" title="Show or hide the model panel">☰</button>
     <div class="brand"><b>Orono Park Skate Park</b><span id="sub">3D model</span></div>
+    <label class="parkpick" title="Switch park"><span>Park</span>
+      <select id="parkPick" aria-label="Park" autocomplete="off">
+        <option value="./" selected>Orono Park · Elk River</option>
+        <option value="st-cloud.html">Heritage Park · St. Cloud</option>
+      </select></label>
+    <script>
+    // The Park picker. Each park is its own page; Back shows this park again, so reset the picker then.
+    (() => {
+      const pick = document.getElementById('parkPick');
+      pick.onchange = () => { location.href = new URL(pick.value, location.href).href; };
+      addEventListener('pageshow', () => { pick.value = pick.querySelector('option[selected]').value; });
+    })();
+    </script>
     <div id="dataTog" class="datatog" hidden title="No: the model built from the 16 photos alone. Yes: the model built with USGS lidar and a 2023 aerial photo as well (B)">
       <b>Better data</b>
       <div class="seg" id="dataSeg"><button data-d="no">No</button><button data-d="yes">Yes</button></div>
