@@ -9,7 +9,8 @@
   The St. Cloud park as a 2D map, with the same crowns and leaderboards as the Orono 3D park.
   st-cloud/map.svg (the map art) and st-cloud/map-data.js (each spot's position, outline and tag offset) come from
   make-or-bail/st-cloud-skatepark/build_map.py --site; st-cloud/spots.js holds the demo standings.
-  The crown dialog uses crowns/crowns.css and the crown art in crowns/.
+  The crown dialog uses crowns/crowns.css and the crown art in crowns/. Clip uploads and reviewed scores go through
+  crowns/crown-clips.js, the same clip queue as Orono's, with St. Cloud spot ids prefixed "st-cloud:".
 -->
 <style>
 :root {
@@ -116,6 +117,7 @@ main { position: relative; display: flex; min-height: 0; }
 @media (hover: hover) { .crown-tag:is(.collapsed, .dot):hover::after, .crown-tag:is(.collapsed, .dot).hot::after { display: block; } }
 .crown-tag:is(.collapsed, .dot):focus-visible::after { display: block; }
 .crown-layer.inert .crown-tag { pointer-events: none; opacity: .8; }
+.crown-dialog .crown-clip-note { margin: 0; padding: 10px 0; border-bottom: 1px solid var(--seam); color: var(--ash); font-size: 13px; }
 
 #tip { position: absolute; left: 0; top: 0; z-index: 6; pointer-events: none; background: rgba(15, 17, 21, 0.92); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; font-size: 12px; white-space: nowrap; }
 #tip small { color: var(--muted); margin-left: 6px; }
@@ -243,6 +245,7 @@ label.tog input { accent-color: var(--accent); margin: 0; }
     </div>
   </main>
 </div>
+<script src="crowns/crown-clips.js"></script>
 <script src="st-cloud/map-data.js"></script>
 <script src="st-cloud/spots.js"></script>
 <script>
@@ -281,7 +284,12 @@ for (const d of DATA) {
   builtIn.push({ ...d, kind: geo.kind, home: geo.point, point: geo.point.slice(), outline: geo.outline, tag: geo.tag });
 }
 for (const id of Object.keys(MAP.spots)) if (!DATA.some(d => d.id === id)) console.error('No leaderboard for the map spot ' + id);
-const topScore = spot => spot.runs?.[0]?.[2];
+// Reviewed clips come from the same queue as Orono's (crowns/crown-clips.js). St. Cloud's spot ids carry a
+// park prefix there, so the two parks' boards never mix.
+const Clips = window.MobCrownClips;
+const queueId = spot => 'st-cloud:' + spot.id;
+const reviewed = spot => spot.suggested || !Clips ? [] : Clips.board({ id: queueId(spot) }, { entries: [] }).entries;
+const topScore = spot => reviewed(spot)[0]?.points ?? spot.runs?.[0]?.[2];
 const editionOf = spot => spot.suggested ? 'draft' : spot.crown?.edition || 'standard';
 const editions = { standard: 'Spot crown', challenge: 'Challenge', defended: 'Hard to beat', draft: 'Draft' };
 const validPoint = p => Array.isArray(p) && p.length === 2 && p.every(n => Number.isFinite(n) && Math.abs(n) < 1e5);
@@ -476,8 +484,7 @@ function makeTag(spot) {
   const img = el('img');
   img.alt = ''; img.src = crownArt.gold; img.decoding = 'async';
   b.append(img, el('span', null, spot.name));
-  const points = topScore(spot);
-  b.dataset.name = spot.name + (points ? ' · ' + fmt.format(points) + ' pts' : spot.suggested ? ' · Draft' : '');
+  nameTag(spot, b);
   b.setAttribute('aria-label', spot.name + ' leaderboard');
   b.addEventListener('click', e => {
     if (dragged || placing || meas.on) { e.preventDefault(); return; }
@@ -486,6 +493,11 @@ function makeTag(spot) {
   b.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') setHover(spot); });
   b.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && hover === spot) setHover(null); });
   return b;
+}
+// the name a badge shows on hover: the spot and its score to beat
+function nameTag(spot, b = spot.button) {
+  const points = topScore(spot);
+  b.dataset.name = spot.name + (points ? ' · ' + fmt.format(points) + ' pts' : spot.suggested ? ' · Draft' : '');
 }
 function measureTags() {
   // the full name tag, whatever the tag shows right now
@@ -507,10 +519,14 @@ function rebuildSpots() {
     if (!spot.button) { spot.button = makeTag(spot); layer.append(spot.button); }
   }
   spots = next;
-  const rank = s => (s.suggested ? -1 : 0) + (s.crown ? 2e5 : 0) + (topScore(s) || 0);
-  order = [...spots].sort((a, b) => rank(b) - rank(a));
+  rankSpots();
   measureTags();
   requestFrame();
+}
+// edition crowns first, then the highest score to beat; drafts last
+function rankSpots() {
+  const rank = s => (s.suggested ? -1 : 0) + (s.crown ? 2e8 : 0) + (topScore(s) || 0);
+  order = [...spots].sort((a, b) => rank(b) - rank(a));
 }
 
 // ---------------------------------------------------------------- hover, taps and gestures
@@ -727,10 +743,12 @@ function linkButton(label, run) {
   b.onclick = run;
   return b;
 }
-function clipBox() {
-  const box = el('section', 'crown-clip-box');
-  box.append(el('p', 'crown-clip-count', 'Clip uploads and public review open for St. Cloud once its review queue is set up. Until then, scores here are demo standings.'));
-  return box;
+// The upload box at the top of a board: the same one as Orono's, sending to this spot's queue id. A draft has
+// no shared spot to send to yet. (The note avoids .crown-clip-box, whose count line the clip queue rewrites.)
+function clipBox(spot) {
+  if (Clips && !spot.suggested) return Clips.form({ id: queueId(spot) });
+  if (!spot.suggested) return el('p', 'crown-clip-note', 'Clip uploads are unavailable right now.');
+  return el('p', 'crown-clip-note', 'This draft is saved only in this browser (St. Cloud spot suggestions aren’t reviewed yet), so it can’t take clips. The built-in crowns can.');
 }
 function countLabel() { return spots.filter(onMap).length + ' of ' + spots.length + ' on map'; }
 function spotList() {
@@ -788,11 +806,15 @@ function boardActions(spot) {
   return actions;
 }
 function standings(spot) {
-  body.replaceChildren(clipBox());
+  // A redraw for new scores keeps an upload in progress where it is, so a field being typed in keeps its focus.
+  const existing = body.querySelector('.crown-clip-box');
+  if (existing?.parentElement === body && existing.dataset.spot === queueId(spot)) {
+    while (existing.previousSibling) existing.previousSibling.remove();
+    while (existing.nextSibling) existing.nextSibling.remove();
+  } else body.replaceChildren(clipBox(spot));
   if (spot.suggested) {
     body.append(el('p', null, 'No scores yet.'));
     body.append(boardActions(spot));
-    body.append(el('p', 'crown-condition', 'Public review for St. Cloud spots isn’t open yet, so this draft stays in this browser.'));
     return;
   }
   body.append(boardActions(spot));
@@ -801,13 +823,22 @@ function standings(spot) {
     const holder = spot.runs[0][0];
     body.append(el('p', 'crown-condition', spot.crown.goal || holder + ' has defended this score ' + spot.crown.defenses + ' times.'));
   }
+  // reviewed clips first, with their video, then the demo skaters, as on Orono's boards
+  const clips = reviewed(spot);
+  clips.forEach((entry, i) => body.append(Clips.card(entry, i + 1)));
   body.insertAdjacentHTML('beforeend', '<table class="crown-standings" aria-label="Obstacle leaderboard"><thead><tr><th scope="col">Rank</th><th scope="col">Skater / best trick</th><th scope="col">Points</th></tr></thead><tbody></tbody></table>');
   const tbody = body.querySelector('tbody');
+  if (clips.length) {
+    const table = tbody.parentElement;
+    table.classList.add('crown-demo');
+    table.removeAttribute('aria-label');
+    table.createCaption().textContent = 'Demo skaters';
+  }
   spot.runs.forEach(([name, trick, points], i) => {
     const row = tbody.insertRow();
     row.innerHTML = '<td class="crown-rank"></td><td><strong></strong><span></span></td><td class="crown-score"></td>';
     row.cells[0].append(el('span', null, String(i + 1).padStart(2, '0')));
-    if (podium[i]) {
+    if (podium[i] && !clips.length) {
       const img = el('img');
       img.alt = ''; img.dataset.medal = podium[i]; img.src = crownArt[podium[i]];
       row.cells[0].append(img);
@@ -831,7 +862,7 @@ function suggestForm() {
   };
   return form;
 }
-function show(view, spot, source) {
+function show(view, spot, source, redraw = false) {
   if (placing) cancelPlacing(false);
   if (!dialog.open) opener = source || $('#parkCrowns');
   const board = view === 'board', suggesting = view === 'suggest';
@@ -850,8 +881,10 @@ function show(view, spot, source) {
     record.querySelector('strong').textContent = points == null ? '' : fmt.format(points) + ' pts';
     detail.textContent = spot.suggested ? '' : spot.detail;
     detail.hidden = !!spot.suggested;
-    foot.querySelector('span').textContent = spot.suggested ? spot.detail : 'Demo standings · Fictional skaters and points';
+    foot.querySelector('span').textContent = spot.suggested ? spot.detail
+      : reviewed(spot).length ? 'Demo skaters and their points are fictional.' : 'Demo standings · Fictional skaters and points';
     standings(spot);
+    if (!spot.suggested) Clips?.sync();
   } else if (suggesting) {
     delete dialog.dataset.edition;
     body.replaceChildren(suggestForm());
@@ -860,10 +893,22 @@ function show(view, spot, source) {
     spotList();
   }
   if (!dialog.open) dialog.showModal();
+  if (redraw) return;      // new scores on an open board: leave the scroll position and focus alone
   body.scrollTop = 0;
   if (suggesting) body.querySelector('input').focus({ preventScroll: true });
   else title.focus({ preventScroll: true });
 }
+// New reviewed scores: refresh the names, ranking, Parts list and whatever the dialog shows.
+function scoresUpdated() {
+  for (const spot of spots) nameTag(spot);
+  rankSpots();
+  buildParts();
+  requestFrame();
+  if (dialog.open && activeSpot) show('board', spotById(activeSpot.id) || activeSpot, null, true);
+  else if (dialog.open && body.querySelector('.crown-check')) { const top = body.scrollTop; spotList(); body.scrollTop = top; }
+}
+window.addEventListener('orono-clip-scores', scoresUpdated);
+window.addEventListener('focus', () => { if (dialog.open) Clips?.sync(); });
 function openBoard(spot, source) {
   if (!spot) return;
   show('board', spot, source);
@@ -880,6 +925,7 @@ dialog.addEventListener('click', e => {
 });
 dialog.addEventListener('close', () => {
   activeSpot = null;
+  body.querySelectorAll('video').forEach(video => video.pause());
   if (!placing) (opener?.getClientRects().length ? opener : $('#parkCrowns')).focus({ preventScroll: true });
 });
 
@@ -1054,7 +1100,7 @@ function buildNotes() {
     <h3>Names</h3>
     <p>Names describe each obstacle’s shape. Where the plaza has several of a kind they are numbered west to east, so Ledge 1 is at the bowl end. Bank Ledge, Wave Bank, Rail and Bank 2 are named from their shape and may not match what locals call them.</p>
     <h3>Leaderboards</h3>
-    <p>The standings are demo data: fictional skaters and points, like the Orono demo boards. Clip uploads and public review of suggested spots open once St. Cloud has its review queue. Until then, suggested spots and moved crowns stay in this browser.</p>
+    <p>Upload a clip on any crown’s board (30 seconds, 50 MB at most). Only the reviewer sees it until they publish its score, and then it joins the board with its video. The other skaters are demo data: fictional skaters and points, like the Orono demo boards. Suggested spots and moved crowns stay in this browser for now.</p>
     <h3>Not drawn</h3>
     <ul><li>A possible gentle bank beside Ledge 4.</li><li>The bowl’s raised west lip, drawn only as its rim.</li></ul>
     <h3>Sources</h3>
@@ -1230,6 +1276,7 @@ async function start() {
   if (innerWidth < 760) showSide(false);
   buildInfo(); buildToggles(); buildLegend(); buildParts(); buildNotes(); updateHelp(); applyDisplay();
   rebuildSpots();
+  Clips?.sync();
   new ResizeObserver(resize).observe(stage);
   resize();
   loading.hidden = true;

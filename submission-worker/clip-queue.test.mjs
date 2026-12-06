@@ -277,3 +277,25 @@ test('private email link is single use and the resulting session is signed, scop
   db.exec('UPDATE review_links SET expires=0');
   assert.equal((await q.redeem({token:expired})).status, 410);
 });
+
+test('take St. Cloud clips by park-prefixed spot id and name the park in the queue and email', async t => {
+  const {q, reserve, put} = setup(t);
+  const mail = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, 'https://api.resend.com/emails');
+    mail.push(JSON.parse(init.body));
+    return new Response(null, {status: 200});
+  });
+  // A St. Cloud id is only a crown with its park prefix.
+  assert.equal((await reserve('a', {spot: 'manual-pad'})).status, 400);
+  const {id} = await (await reserve('b', {spot: 'st-cloud:manual-pad'})).json();
+  assert.equal((await put(id)).status, 201);
+  const list = await (await q.fetch(new Request('https://park.test/review/list'))).json();
+  assert.equal(list.clips[0].spotName, 'Manual Pad (St. Cloud)');
+  assert.deepEqual(await q.feed().json(), {pending: [{spot: 'st-cloud:manual-pad', count: 1}], scores: []});
+  await q.alarm();
+  assert.equal(mail[0].subject, 'New crown clip · Manual Pad (St. Cloud)');
+  assert.match(mail[0].text, /^A new clip was submitted to Manual Pad at Heritage Park in St\. Cloud\./);
+  assert.equal(q.review({action: 'score', points: 3100}, id).status, 200);
+  assert.deepEqual((await q.feed().json()).scores, [{id, spot: 'st-cloud:manual-pad', skater: 'Clip skater', trick: 'Kickflip', points: 3100}]);
+});

@@ -1,11 +1,19 @@
 import '../crowns/crown-spots.js';
 import '../crowns/crown-records.js';
+import '../st-cloud/spots.js';
 import {MiB, day, maxFile, json, fail, readBytes, readJSON, digest} from './clip-http.mjs';
 import {sign, sessionCookie} from './review-auth.mjs';
 import {inspectClip} from './clip-media.mjs';
 
 const {repo, catalog} = globalThis.OronoSpotRecords;
-const builtIn = new Map(globalThis.OronoCrownSpots.map(spot => [spot.id, spot.name]));
+// The built-in crowns of both parks. St. Cloud's spot ids carry a park prefix, so they can never clash with
+// Orono's; its queue names say which park the clip is for.
+const builtIn = new Map([
+  ...globalThis.OronoCrownSpots.map(spot => [spot.id, {name: spot.name, queue: spot.name, park: 'Orono Park'}]),
+  ...globalThis.StCloudCrownSpots.map(spot => ['st-cloud:' + spot.id,
+    {name: spot.name, queue: spot.name + ' (St. Cloud)', park: 'Heritage Park in St. Cloud'}])
+]);
+const community = {name: 'Community crown', queue: 'Community crown', park: 'Orono Park'};
 const chunkSize = MiB / 2;
 const ttl = 5 * 60000;
 const pending = 'Score pending review';
@@ -94,7 +102,7 @@ export class ClipQueue {
       }
       this.sql.exec('INSERT INTO attempts VALUES (?,?)', source, now);
       this.sql.exec("INSERT INTO clips (id,spot,spotName,skater,submittedTrick,suggestedPoints,size,state,created) VALUES (?,?,?,?,?,?,?,'reserved',?)",
-        id, spot, known || '', skater.trim() || 'Guest skater', trick.trim(), suggestedPoints, size, now);
+        id, spot, known?.queue || '', skater.trim() || 'Guest skater', trick.trim(), suggestedPoints, size, now);
       return null;
     });
     if (denial) return denial;
@@ -181,9 +189,9 @@ export class ClipQueue {
     this.sql.exec('UPDATE clip_emails SET retryAt=?, retryDelay=? WHERE id=?',
       now + next.retryDelay, Math.min(next.retryDelay * 2, 6 * 3600000), next.id);
     await this.scheduleNextEmail();
-    const crown = builtIn.get(next.spot) || 'Community crown';
-    const sent = await this.sendEmail('clip-' + next.id, 'New crown clip · ' + crown,
-      'A new clip was submitted to ' + crown + ' at Orono Park.');
+    const crown = builtIn.get(next.spot) || community;
+    const sent = await this.sendEmail('clip-' + next.id, 'New crown clip · ' + crown.queue,
+      'A new clip was submitted to ' + crown.name + ' at ' + crown.park + '.');
     if (!sent) return;
     this.ctx.storage.transactionSync(() => {
       this.sql.exec('UPDATE clips SET notified=1 WHERE id=?', next.id);
