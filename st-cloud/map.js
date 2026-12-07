@@ -6,7 +6,7 @@
   const crowns = window.HeritageCrowns;
   let data;
   const prefersPhone = matchMedia('(max-width:770px), (max-height:520px) and (pointer:coarse)');
-  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const v = (a) => new T.Vector3(...a);
   const world = (u, y, w) => [(u - 810) * 0.07618, y - 324, (w - 355) * 0.07618];
   const views = {
@@ -43,6 +43,8 @@
     viewWidth = 1,
     viewHeight = 1;
   const activeCamera = () => (mode === 'aerial' ? planCam : camera);
+  const crownLayer = window.HeritageMarkers.layer;
+  let markers, spinTimer, viewDirty = true, contextLost = false;
   function save() {
     try {
       localStorage.setItem(storeKey, light);
@@ -147,26 +149,63 @@
     sun.shadow.normalBias = Math.min(0.027, 0.0025 + span * 0.00026);
     renderer.shadowMap.needsUpdate = true;
   }
+  // On the photo side of the aerial wipe, the same lit meshes render over the survey image.
+  // Both passes share the camera and the WebGL context, including on phones.
+  function renderScene() {
+    const cam = activeCamera(), photo = $('photo');
+    const split = mode === 'aerial' && !photo.hidden && photo.complete && photo.naturalWidth
+      ? Math.round(viewWidth * Number($('wipe').value) / 100) : 0;
+    if (!split) {
+      renderer.render(scene, cam);
+      return;
+    }
+    renderer.setScissorTest(true);
+    if (split < viewWidth) {
+      renderer.setScissor(split, 0, viewWidth - split, viewHeight);
+      renderer.render(scene, cam);
+    }
+    const background = scene.background, mask = cam.layers.mask;
+    const updateShadows = renderer.shadowMap.needsUpdate;
+    renderer.setScissor(0, 0, split, viewHeight);
+    scene.background = null;
+    cam.layers.set(crownLayer);
+    renderer.shadowMap.needsUpdate = false;
+    renderer.render(scene, cam);
+    scene.background = background;
+    cam.layers.mask = mask;
+    renderer.shadowMap.needsUpdate = updateShadows;
+    renderer.setScissorTest(false);
+  }
   function draw() {
     if (fallback) {
       crowns.draw();
       return;
     }
-    if (!renderer || scheduled) return;
+    viewDirty = true;
+    scheduleFrame();
+  }
+  function scheduleFrame() {
+    clearTimeout(spinTimer);
+    if (!renderer || scheduled || contextLost || document.hidden) return;
     scheduled = true;
-    requestAnimationFrame(() => {
+    requestAnimationFrame((now) => {
       scheduled = false;
-      if (!model) return;
-      if (mode === 'orbit' && controls.enabled) controls.update();
-      updateShadow();
-      renderer.render(scene, mode === 'aerial' ? planCam : camera);
-      crowns.draw();
-      const active = activeCamera();
-      const compassNorth = v([-0.5, 0, -0.8660254]);
-      const right = v([1, 0, 0]).applyQuaternion(active.quaternion);
-      const up = v([0, 1, 0]).applyQuaternion(active.quaternion);
-      $('needle').style.transformOrigin = 'center';
-      $('needle').style.transform = 'rotate(' + Math.atan2(compassNorth.dot(right), compassNorth.dot(up)) + 'rad)';
+      if (!model || contextLost || document.hidden) return;
+      if (viewDirty) {
+        viewDirty = false;
+        if (mode === 'orbit' && controls.enabled) controls.update();
+        const active = activeCamera();
+        active.updateMatrixWorld();
+        crowns.draw();
+        updateShadow();
+        const north = v([-0.5, 0, -0.8660254]);
+        const right = v([1, 0, 0]).applyQuaternion(active.quaternion);
+        const up = v([0, 1, 0]).applyQuaternion(active.quaternion);
+        $('needle').style.transform = 'rotate(' + Math.atan2(north.dot(right), north.dot(up)) + 'rad)';
+      }
+      const spinning = markers?.spin(now, !reducedMotion.matches && !crowns.boardOpen);
+      renderScene();
+      if (spinning && !scheduled) spinTimer = setTimeout(scheduleFrame, Math.max(0, 1000 / 24 - (performance.now() - now)));
     });
   }
   function framePark() {
@@ -251,12 +290,14 @@
   function compare() {
     const on = mode !== 'orbit',
       pct = +$('wipe').value;
+    $('viewport').classList.toggle('aerial', mode === 'aerial');
     $('reference-tools').hidden = !on;
     $('photo').hidden = !on || pct === 0;
     $('photo').style.clipPath = 'inset(0 ' + (100 - pct) + '% 0 0)';
     $('split').hidden = !on || pct === 0 || pct === 100;
     $('split').style.left = pct + '%';
     $('film-tools').hidden = mode !== 'film';
+    if (mode === 'aerial') draw();
   }
   function stopFilm() {
     cancelAnimationFrame(playFrame);
@@ -304,7 +345,7 @@
     // Clear pending orbit inertia before positioning a matched camera.
     controls.enableDamping = false;
     controls.update();
-    controls.enableDamping = !reducedMotion;
+    controls.enableDamping = !reducedMotion.matches;
     if (key === 'aerial') {
       mode = 'aerial';
       $('photo').src = path + data.aerial;
@@ -426,7 +467,7 @@
     renderer = new T.WebGLRenderer({
       canvas: $('map'),
       antialias: true,
-      alpha: false,
+      alpha: true,
       powerPreference: 'high-performance',
     });
     renderer.setPixelRatio(Math.min(devicePixelRatio || 1, prefersPhone.matches ? 1.6 : 2));
@@ -449,8 +490,10 @@
     planCam.up.set(0, 0, -1);
     planCam.lookAt(0, 0, 0.7618);
     planCam.updateMatrixWorld();
-    controls = new T.OrbitControls(camera, $('map'));
-    controls.enableDamping = !reducedMotion;
+    for (const cam of [camera, planCam]) cam.layers.enable(crownLayer);
+    markers = window.HeritageMarkers.create(T, scene);
+    controls = new T.OrbitControls(camera, $('viewport'));
+    controls.enableDamping = !reducedMotion.matches;
     controls.dampingFactor = 0.14;
     controls.minDistance = 0.26;
     controls.maxDistance = 215;
@@ -463,6 +506,8 @@
     hemi = new T.HemisphereLight();
     scene.add(hemi);
     sun = new T.DirectionalLight();
+    hemi.layers.enable(crownLayer);
+    sun.layers.enable(crownLayer);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.bias = -0.00026;
@@ -542,10 +587,14 @@
     });
     $('map').addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
+      contextLost = true;
+      clearTimeout(spinTimer);
+      markers.spin(0, false);
       $('loading').hidden = false;
       $('load-text').textContent = 'Restoring graphics…';
     });
     $('map').addEventListener('webglcontextrestored', () => {
+      contextLost = false;
       shadowAnchor = null;
       $('loading').hidden = true;
       draw();
@@ -759,7 +808,15 @@
         if (measured) measurement(false);
       },
       showPins: () => !measured && (mode === 'orbit' || mode === 'aerial' || fallback),
-      closeUp: () => !fallback && mode === 'orbit' && camera.position.distanceTo(controls.target) < 22,
+      fallback,
+      projectCrown(point) {
+        if (!fallback) return markers.project(point, activeCamera(), viewWidth, viewHeight);
+        const anchor = project(point);
+        return { x: anchor[0], y: anchor[1], depth: 100, anchor, side: Math.max(14, viewWidth / (1620 * 0.07618 * 0.9)) };
+      },
+      placeCrowns(visible) {
+        if (!fallback) markers.place(visible);
+      },
     };
     window.heritageMap = {
       ...view,
@@ -809,12 +866,9 @@
     canvas.height = Math.round(h * ratio);
     const ctx = canvas.getContext('2d');
     ctx.scale(ratio, ratio);
-    if (!fallback) {
-      renderer.render(scene, activeCamera());
-      ctx.drawImage($('map'), 0, 0, w, h);
-    }
     const photo = $('photo');
-    if (!photo.hidden && photo.complete && photo.naturalWidth) {
+    function paintPhoto() {
+      if (photo.hidden || !photo.complete || !photo.naturalWidth) return;
       ctx.save();
       ctx.beginPath();
       ctx.rect(0, 0, w * (fallback ? 1 : Number($('wipe').value) / 100), h);
@@ -822,36 +876,13 @@
       ctx.drawImage(photo, 0, 0, w, h);
       ctx.restore();
     }
-    if (!$('crownLayer').hidden) {
-      ctx.strokeStyle = '#66502b';
-      ctx.lineWidth = 1.2;
-      ctx.stroke(new Path2D($('leaders').firstElementChild.getAttribute('d') || ''));
-      const dots = new Path2D($('leaders').lastElementChild.getAttribute('d') || '');
-      ctx.fillStyle = '#ffde87';
-      ctx.fill(dots);
-      ctx.stroke(dots);
-      const bounds = view.getBoundingClientRect();
-      const pins = view.querySelectorAll('.map-pin:not([hidden])');
-      ctx.font = '650 11px ' + getComputedStyle(document.body).fontFamily;
-      ctx.textBaseline = 'middle';
-      for (const pin of pins) {
-        const r = pin.getBoundingClientRect(),
-          x = r.left - bounds.left,
-          y = r.top - bounds.top,
-          shape = pin.dataset.shape;
-        ctx.beginPath();
-        ctx.roundRect(x, y, r.width, r.height, r.height / 2);
-        ctx.fillStyle = shape === 'dot' ? '#efcf78' : '#fff5db';
-        ctx.fill();
-        ctx.stroke();
-        if (shape !== 'dot' && pin.firstChild.complete && pin.firstChild.naturalWidth)
-          ctx.drawImage(pin.firstChild, x + 4, y + 3.5, 15, 15);
-        if (shape === 'label') {
-          ctx.fillStyle = '#302716';
-          ctx.fillText(pin.dataset.name, x + 23, y + r.height / 2);
-        }
-      }
+    if (mode === 'aerial') paintPhoto();
+    if (!fallback) {
+      renderScene();
+      ctx.drawImage($('map'), 0, 0, w, h);
     }
+    if (mode !== 'aerial') paintPhoto();
+    crowns.exportMarkers(ctx);
     canvas.toBlob((blob) => {
       if (!blob) return;
       const a = document.createElement('a'),
@@ -865,29 +896,38 @@
   }
   const pointers = new Map();
   let multitouch = false;
-  const canvas = $('map');
-  canvas.addEventListener('pointerdown', (e) => {
+  const surface = $('viewport');
+  surface.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
-    pointers.set(e.pointerId, [e.clientX, e.clientY]);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, crown: crowns.targetAt(e) });
+    if (mode === 'aerial') surface.setPointerCapture(e.pointerId);
     if (pointers.size > 1) multitouch = true;
+  }, true);
+  surface.addEventListener('pointermove', (e) => {
+    const press = pointers.get(e.pointerId);
+    if (press && Math.hypot(press.x - e.clientX, press.y - e.clientY) > 7) press.drag = true;
   });
-  canvas.addEventListener('pointerup', (e) => {
-    const start = pointers.get(e.pointerId),
-      multi = multitouch;
+  surface.addEventListener('pointerup', (e) => {
+    const press = pointers.get(e.pointerId), multi = multitouch;
     pointers.delete(e.pointerId);
     if (!pointers.size) multitouch = false;
-    if (!isReady || multi || !start || Math.hypot(start[0] - e.clientX, start[1] - e.clientY) > 5) return;
+    if (!isReady || multi || !press || press.drag || Math.hypot(press.x - e.clientX, press.y - e.clientY) > 7) return;
+    if (press.crown) {
+      crowns.openTarget(press.crown);
+      return;
+    }
     if (!measured && !crowns.placing && !(mode === 'orbit' || mode === 'aerial')) return;
-    const r = $('viewport').getBoundingClientRect(),
-      hit = pick(e.clientX - r.left, e.clientY - r.top);
+    const r = surface.getBoundingClientRect();
+    const hit = pick(e.clientX - r.left, e.clientY - r.top);
     if (measured) {
       if (hit) mark({ point: v(hit.point) });
     } else crowns.tap(hit);
   });
-  canvas.addEventListener('pointercancel', (e) => {
+  surface.addEventListener('pointercancel', (e) => {
     pointers.delete(e.pointerId);
     if (!pointers.size) multitouch = false;
   });
+  $('photo').addEventListener('load', draw);
   $('save-png').onclick = saveView;
   document.addEventListener('pointerdown', (e) => {
     if (!$('map-options').contains(e.target)) $('map-options').open = false;
@@ -905,8 +945,15 @@
     if (e.key === 'Escape') $('map-options').open = false;
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) stopFilm();
-    else draw();
+    if (document.hidden) {
+      clearTimeout(spinTimer);
+      markers?.spin(0, false);
+      stopFilm();
+    } else draw();
+  });
+  reducedMotion.addEventListener('change', () => {
+    if (controls) controls.enableDamping = !reducedMotion.matches;
+    draw();
   });
   new ResizeObserver(size).observe($('stage'));
   async function start() {

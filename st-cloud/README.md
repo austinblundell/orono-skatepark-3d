@@ -4,7 +4,7 @@ The [public map](../st-cloud.html) uses the site finishes from the completed St.
 
 ## Crown review
 
-The map has **28 active crowns**. Positions in `spots.js` are in model metres, with Y up. Each pin sits on a surface hit from the finished mesh. The short leader ends at that point when a label moves aside to fit the screen. In the park crown directory, **Find on map** frames the obstacle.
+The map has **28 active crowns**. Positions in `spots.js` are in model metres, with Y up. Every floating crown uses the same one-metre mesh, turn rate and ground tether as Orono. Its centre sits 1.05 metres above the surveyed surface point. The Imperial Coping crown marks the best reviewed St. Cloud score. The other spots use Wheel Points. An equal score leaves the first spot in catalogue order holding the record. In the park crown directory, **Find on map** frames the obstacle.
 
 | Earlier marker | Public crown | Evidence and placement |
 | --- | --- | --- |
@@ -23,4 +23,12 @@ Both `?spot=` and `?reviewSpot=` accept historical IDs. The Worker and both park
 
 ## Model assets
 
-From the public repository root, run `python3 tools/pack-heritage.py /path/to/heritage-park-web.zip` to regenerate the `scene` directory from the approved field-map export. The packer selects each primitive’s original site material, drops alternate finish images and preserves the compressed geometry, cameras and animation. The map fetches reference photos when selected. [Asset credits and licenses](scene/CREDITS.txt)
+From the public repository root, run `python3 tools/pack-heritage.py /path/to/heritage-park-web.zip` to regenerate the survey assets in `scene` from the approved field-map export. The packer selects each primitive’s original site material, drops alternate finish images and preserves the compressed geometry, cameras and animation. The map fetches reference photos when selected. [Asset credits and licenses](scene/CREDITS.txt)
+
+The public renderer entry is `tools/heritage-runtime.js`. To rebuild it from the repository root, install the pinned dependencies in a temporary directory and run esbuild.
+
+```sh
+deps=$(mktemp -d)
+npm install --prefix "$deps" esbuild@0.25.12 three@0.165.0 meshoptimizer@0.23.0
+NODE_PATH="$deps/node_modules" "$deps/node_modules/.bin/esbuild" tools/heritage-runtime.js --bundle --minify --format=iife --global-name=ParkThree --outfile=st-cloud/scene/runtime.js
+```

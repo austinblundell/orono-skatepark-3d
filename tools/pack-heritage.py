@@ -80,12 +80,14 @@ def fixed_finishes(packed):
 def package(archive, target):
     target.mkdir(parents=True, exist_ok=True)
     (target / "references").mkdir(exist_ok=True)
+    runtime = Path(__file__).resolve().parents[1] / "st-cloud" / "scene" / "runtime.js"
+    if (target / "runtime.js").resolve() != runtime:
+        (target / "runtime.js").write_bytes(runtime.read_bytes())
     with zipfile.ZipFile(archive) as source:
         html = source.read("index.html").decode()
         data = json.loads(re.search(r'<script id="park-data" type="application/json">(.*?)</script>', html, re.S)[1])
         (target / "park.glb.gz").write_bytes(fixed_finishes(source.read(data["sceneUrl"])))
-        for name in ["assets/runtime.js", "CREDITS.txt"]:
-            (target / Path(name).name).write_bytes(source.read(name))
+        (target / "CREDITS.txt").write_bytes(source.read("CREDITS.txt"))
         for key, encoded in data["decoder"].items():
             (target / ("basis_transcoder." + key)).write_bytes(base64.b64decode(encoded))
         (target / "daylight.hdr").write_bytes(base64.b64decode(data["hdr"]))

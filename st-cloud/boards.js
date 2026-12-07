@@ -32,10 +32,10 @@
     active,
     opener,
     placing;
-  let focusId = '',
-    aimPoint = [0, 0];
+  let aimPoint = [0, 0];
+  const editions = { standard: 'Obstacle leaderboard', challenge: 'Challenge crown', defended: 'Hard-to-beat crown', royal: 'Park record crown' };
+  const medal = (s) => 'crowns/' + (s.edition === 'royal' ? 'imperial.png' : 'f31-gold.png');
   const layer = $('crownLayer'),
-    leaders = $('leaders'),
     stage = $('stage'),
     viewport = $('viewport');
   const hint = stage.querySelector('.crown-placement'),
@@ -162,20 +162,22 @@
     spots = [...items, ...readDrafts()];
     layer.replaceChildren();
     for (const spot of spots) {
-      const pin = element('button', 'map-pin');
-      pin.type = 'button';
-      pin.dataset.spot = spot.id;
-      pin.dataset.name = spot.name;
-      pin.setAttribute('aria-label', spot.name + ' leaderboard');
-      const img = element('img');
-      img.src = 'crowns/f31-gold.png';
-      img.alt = '';
-      pin.append(img, element('span', '', spot.name));
-      pin.onclick = () => show('board', spot, pin);
-      spot.pin = pin;
+      const pin = element('div', 'crown-pin');
+      const target = element('button', 'crown-target');
+      const tether = element('span', 'crown-tether');
+      pin.hidden = true;
+      tether.setAttribute('aria-hidden', 'true');
+      target.type = 'button';
+      target.dataset.spot = spot.id;
+      target.onclick = (event) => {
+        if (event.detail === 0) show('board', spot, target);
+      };
+      pin.append(tether, target);
       layer.append(pin);
+      Object.assign(spot, { pin, tether, target });
     }
     rank();
+    if (active) active = byId(active.id);
     viewer?.draw();
   }
   function rank() {
@@ -191,9 +193,25 @@
       'corner-quarter',
       'wedge',
     ];
+    let winner, high = -Infinity;
     for (const s of spots) {
       s.clips = clips(s);
-      s.pin.dataset.reviewed = String(s.clips.length > 0);
+      for (const entry of s.clips) {
+        if (Number.isFinite(entry.points) && entry.points > high) {
+          winner = s;
+          high = entry.points;
+        }
+      }
+    }
+    for (const s of spots) {
+      s.edition = s === winner ? 'royal' : s.crown?.edition || 'standard';
+      s.pin.dataset.edition = s.edition;
+      const label = [s.name];
+      if (s.edition === 'royal') label.push('Park record');
+      else if (!s.clips.length && s.edition !== 'standard') label.push(editions[s.edition]);
+      if (s.clips.length) label.push(fmt.format(s.clips[0].points) + ' pts');
+      s.target.dataset.name = label.join(' · ');
+      s.target.setAttribute('aria-label', s.target.dataset.name + ' leaderboard');
     }
     const priorityOf = (s) => {
       const i = priority.indexOf(s.id);
@@ -201,6 +219,7 @@
     };
     ranked = [...spots].sort(
       (l, r) =>
+        Number(r === winner) - Number(l === winner) ||
         Number(Boolean(r.clips.length)) - Number(Boolean(l.clips.length)) ||
         priorityOf(l) - priorityOf(r) ||
         l.point[0] - r.point[0] ||
@@ -209,123 +228,88 @@
   }
   function draw() {
     if (!viewer) return;
-    const hidden = !pinsOn || placing || !viewer.showPins();
-    layer.hidden = leaders.hidden = Boolean(hidden);
-    if (hidden) return;
-    const w = viewport.clientWidth,
-      h = viewport.clientHeight;
-    const placed = [],
-      lines = [],
-      dots = [];
-    const close = viewer.closeUp();
-    const project = viewer.project;
-    const named = w < 520 ? 2 : w < 900 ? 4 : 7;
-    let labels = 0;
-    const blocked = [];
-    const bounds = viewport.getBoundingClientRect();
-    for (const e of [
-      stage.querySelector('.stage-head'),
-      stage.querySelector('.north'),
-      ...stage.querySelectorAll('.tool-group'),
-      $('reference-tools'),
-    ]) {
-      if (e.hidden) continue;
-      const r = e.getBoundingClientRect();
-      blocked.push([r.left - bounds.left, r.top - bounds.top, r.right - bounds.left, r.bottom - bounds.top]);
-    }
-    const rectHits = (r, other) =>
-      r[0] < other[2] + 2 && r[2] + 2 > other[0] && r[1] < other[3] + 2 && r[3] + 2 > other[1];
-    for (const spot of focusId
-      ? [...ranked].sort((l, r) => Number(r.id === focusId) - Number(l.id === focusId))
-      : ranked) {
-      const pos = visible(spot) && project(spot.point);
-      const pin = spot.pin;
-      if (!pos || pos[0] < 5 || pos[0] > w - 5 || pos[1] < 5 || pos[1] > h - 5) {
-        pin.hidden = true;
-        continue;
-      }
-      const [x, y] = pos;
-      const labelWidth = spot.labelWidth;
-      const prominent = spot.clips.length || spot.id === focusId;
-      let box,
-        shape,
-        cx = x,
-        cy = y;
-      const clear = (rect) =>
-        rect[0] >= 2 &&
-        rect[2] <= w - 2 &&
-        rect[1] >= 2 &&
-        rect[3] <= h - 2 &&
-        !blocked.some((other) => rectHits(rect, other)) &&
-        !placed.some((other) => rectHits(rect, other));
-      const shapes = labels < named || prominent || close ? ['label', 'badge', 'dot'] : ['badge', 'dot'];
-      for (const style of shapes) {
-        const width = style === 'label' ? labelWidth : style === 'badge' ? 22 : 10,
-          height = style === 'dot' ? 10 : 22;
-        const offsets =
-          style === 'dot'
-            ? [
-                [0, 0],
-                [-12, 0],
-                [12, 0],
-                [0, -12],
-                [0, 12],
-              ]
-            : style === 'badge'
-              ? [
-                  [0, -14],
-                  [0, 14],
-                  [-19, -12],
-                  [19, -12],
-                  [-20, 8],
-                  [20, 8],
-                  [0, 0],
-                ]
-              : [
-                  [0, -20],
-                  [0, 20],
-                  [width / 2 + 8, -9],
-                  [-width / 2 - 8, -9],
-                  [0, -34],
-                  [0, 34],
-                ];
-        for (const [dx, dy] of offsets) {
-          const rect = [x + dx - width / 2, y + dy - height / 2, x + dx + width / 2, y + dy + height / 2];
-          if (clear(rect)) {
-            box = rect;
-            shape = style;
-            cx = x + dx;
-            cy = y + dy;
-            break;
-          }
+    layer.hidden = Boolean(!pinsOn || placing || !viewer.showPins());
+    const onscreen = [];
+    if (!layer.hidden) {
+      for (const s of spots) {
+        const marker = visible(s) && viewer.projectCrown(s.point);
+        s.pin.hidden = !marker;
+        if (!marker) continue;
+        const { x, y, side, depth, anchor } = marker;
+        s.marker = marker;
+        s.pin.style.transform = `translate(${x.toFixed(2)}px,${y.toFixed(2)}px)`;
+        s.pin.style.setProperty('--crown-pixels', side.toFixed(2) + 'px');
+        s.pin.style.zIndex = Math.round(100000 / depth);
+        s.tether.hidden = !anchor;
+        if (anchor) {
+          const dx = anchor[0] - x, dy = anchor[1] - y;
+          s.tether.style.width = Math.max(0, Math.hypot(dx, dy) - side * 0.33).toFixed(2) + 'px';
+          s.tether.style.transform = `translate(${dx.toFixed(2)}px,${dy.toFixed(2)}px) rotate(${Math.atan2(-dy, -dx)}rad)`;
         }
-        if (box) break;
-      }
-      if (!box) {
-        pin.hidden = true;
-        continue;
-      }
-      placed.push(box);
-      pin.hidden = false;
-      pin.dataset.shape = shape;
-      pin.style.left = cx.toFixed(2) + 'px';
-      pin.style.top = cy.toFixed(2) + 'px';
-      if (shape === 'label') labels++;
-      if (Math.hypot(cx - x, cy - y) > 5) {
-        dots.push('M' + (x - 2).toFixed(1) + ' ' + y.toFixed(1) + 'a2 2 0 1 0 4 0a2 2 0 1 0 -4 0');
-        lines.push('M' + x.toFixed(1) + ' ' + y.toFixed(1) + 'L' + cx.toFixed(1) + ' ' + cy.toFixed(1));
+        if (viewer.fallback) {
+          if (!s.image) {
+            s.image = element('img', 'crown-fallback');
+            s.image.alt = '';
+            s.target.append(s.image);
+          }
+          if (s.image.getAttribute('src') !== medal(s)) s.image.src = medal(s);
+        }
+        onscreen.push(s);
       }
     }
-    leaders.firstElementChild.setAttribute('d', lines.join(''));
-    leaders.lastElementChild.setAttribute('d', dots.join(''));
+    viewer.placeCrowns(onscreen);
   }
-  function labelWidths() {
-    const ctx = document.createElement('canvas').getContext('2d');
-    ctx.font = '650 11px ' + getComputedStyle(document.body).fontFamily;
-    for (const s of spots) s.labelWidth = Math.ceil(ctx.measureText(s.name).width) + 34;
+  function exportMarkers(ctx) {
+    if (layer.hidden) return;
+    for (const s of spots) {
+      if (s.pin.hidden || !s.marker) continue;
+      const { x, y, side, anchor } = s.marker;
+      if (anchor) {
+        const dx = x - anchor[0], dy = y - anchor[1];
+        const len = Math.hypot(dx, dy);
+        if (len > side * 0.33) {
+          ctx.beginPath();
+          ctx.moveTo(...anchor);
+          ctx.lineTo(x - dx / len * side * 0.33, y - dy / len * side * 0.33);
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = '#ffe5a7';
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.arc(...anchor, 2.5, 0, 2 * Math.PI);
+        ctx.fillStyle = getComputedStyle(s.tether, '::before').backgroundColor;
+        ctx.fill();
+        ctx.strokeStyle = '#342a19';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      if (s.image?.naturalWidth) ctx.drawImage(s.image, x - side / 2, y - side / 2, side, side);
+    }
   }
+  function targetAt(event) {
+    if (layer.hidden || !event.target.closest('.crown-target')) return null;
+    let nearest = null, distance = Infinity;
+    for (const target of document.elementsFromPoint(event.clientX, event.clientY)) {
+      if (!target.classList.contains('crown-target')) continue;
+      const r = target.getBoundingClientRect();
+      const d = Math.hypot(event.clientX - r.left - r.width / 2, event.clientY - r.top - r.height / 2);
+      if (d < distance) { nearest = target; distance = d; }
+    }
+    return nearest;
+  }
+  let hovered;
+  function hover(target) {
+    if (target === hovered) return;
+    hovered?.classList.remove('crown-hovered');
+    hovered = target;
+    hovered?.classList.add('crown-hovered');
+  }
+  viewport.addEventListener('pointermove', (e) => {
+    if (!e.buttons && e.pointerType !== 'touch') hover(targetAt(e));
+  });
+  viewport.addEventListener('pointerleave', () => hover(null));
+  viewport.addEventListener('pointerdown', () => hover(null));
   function focusSpot(spot) {
-    focusId = spot.id;
     if (viewer) viewer.focus(spot.point, spot.name);
     else pendingFocus = spot.id;
   }
@@ -358,6 +342,11 @@
       );
       button.type = 'button';
       button.dataset.board = s.id;
+      if (s.edition !== 'standard') {
+        const badge = element('small', 'crown-type', editions[s.edition]);
+        badge.dataset.edition = s.edition;
+        button.firstElementChild.append(badge);
+      }
       button.onclick = () => show('board', s);
       const label = element('label', 'crown-check'),
         cb = element('input');
@@ -413,7 +402,7 @@
       actions.append(
         action('Reset position', () => {
           remove(movedKey + s.id);
-          refreshSpots();
+          rebuild();
           show('board', byId(s.id));
         }),
       );
@@ -421,7 +410,7 @@
       actions.append(
         action('Remove suggestion', () => {
           remove(draftKey + s.id);
-          refreshSpots();
+          rebuild();
           show('spots');
         }),
       );
@@ -479,6 +468,11 @@
       }
     };
   }
+  function showEdition(s) {
+    lightbox.dataset.edition = s.edition;
+    find('.crown-medal').src = medal(s);
+    find('.crown-kicker').textContent = s.suggested ? 'Suggested spot' : editions[s.edition];
+  }
   let view = 'spots';
   function show(next, s, source, refresh = false) {
     if (placing) endPlace();
@@ -490,13 +484,7 @@
     record.hidden = !active || !s?.clips.length;
     foot.hidden = !active || !s.runs?.length;
     if (active) {
-      const type = s.crown?.edition || 'standard';
-      lightbox.dataset.edition = type;
-      find('.crown-kicker').textContent = s.suggested
-        ? 'Suggested spot'
-        : type === 'challenge'
-          ? 'Challenge crown'
-          : 'Obstacle leaderboard';
+      showEdition(s);
       title.textContent = s.name;
       detail.textContent = s.detail;
       record.querySelector('strong').textContent = s.clips.length ? fmt.format(s.clips[0].points) + ' pts' : '';
@@ -507,16 +495,15 @@
       if (next === 'suggest') suggestion();
       else directory();
     }
-    if (!lightbox.open) lightbox.showModal();
+    if (!lightbox.open) {
+      lightbox.showModal();
+      viewer?.draw();
+    }
     if (!refresh) {
       body.scrollTop = 0;
       (next === 'suggest' ? body.querySelector('input') : title).focus({ preventScroll: true });
     }
     if (next !== 'suggest') clipStore?.sync();
-  }
-  function refreshSpots() {
-    rebuild();
-    labelWidths();
   }
   function endPlace() {
     placing = null;
@@ -563,8 +550,7 @@
       return true;
     }
     endPlace();
-    refreshSpots();
-    focusId = id;
+    rebuild();
     show('board', byId(id));
     return true;
   }
@@ -618,6 +604,7 @@
   back.onclick = () => show('spots');
   find('.crown-close').onclick = () => lightbox.close();
   lightbox.addEventListener('close', () => {
+    viewer?.draw();
     active = null;
     body.querySelectorAll('video').forEach((v) => v.pause());
     if (!placing) (opener?.getClientRects().length ? opener : $('parkCrowns')).focus({ preventScroll: true });
@@ -629,11 +616,13 @@
   });
   window.addEventListener('orono-clip-scores', () => {
     const before = active && JSON.stringify(active.clips);
+    const edition = active?.edition;
     rank();
     viewer?.draw();
     if (!lightbox.open || view === 'suggest') return;
     const selected = active && byId(active.id);
     if (!selected || before !== JSON.stringify(selected.clips)) show(view, selected, null, true);
+    else if (edition !== selected.edition) showEdition(selected);
   });
   window.addEventListener('focus', () => clipStore?.sync());
   $('parkPick').onchange = (e) => {
@@ -642,11 +631,7 @@
   window.addEventListener('pageshow', () => {
     $('parkPick').value = 'st-cloud.html';
   });
-  refreshSpots();
-  document.fonts?.ready.then(() => {
-    labelWidths();
-    viewer?.draw();
-  });
+  rebuild();
   const params = new URLSearchParams(location.search);
   const wanted = byId(params.get('spot') || params.get('reviewSpot'));
   if (wanted) {
@@ -656,13 +641,20 @@
   clipStore?.sync();
   window.HeritageCrowns = {
     draw,
+    exportMarkers,
+    targetAt,
+    openTarget(target) {
+      const s = byId(target?.dataset.spot);
+      if (s && !layer.hidden && !s.pin.hidden) show('board', s, s.target);
+    },
+    get boardOpen() { return lightbox.open; },
     tap,
     get placing() {
       return !!placing;
     },
     attach(map) {
       viewer = map;
-      refreshSpots();
+      rebuild();
       if (pendingFocus) {
         const s = byId(pendingFocus);
         pendingFocus = null;

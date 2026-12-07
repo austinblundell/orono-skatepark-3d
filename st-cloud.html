@@ -7,7 +7,7 @@
     <link rel="icon" href="data:," />
     <title>Heritage Park Skate Plaza · St. Cloud</title>
     <link rel="stylesheet" href="crowns/crowns.css" />
-    <link rel="stylesheet" href="st-cloud/map.css" />
+    <link rel="stylesheet" href="st-cloud/map.css?v=floating1" />
   </head>
   <body>
     <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
@@ -73,11 +73,7 @@
         <div id="viewport">
           <canvas id="map" aria-label="Orbit, zoom or measure the park" tabindex="0"></canvas
           ><img id="photo" alt="Aligned site reference" hidden /><span id="split" hidden></span>
-          <svg id="leaders" aria-hidden="true" hidden>
-            <path />
-            <path class="anchor-dots" />
-          </svg>
-          <div id="crownLayer" hidden aria-label="Obstacle crowns"></div>
+          <div id="crownLayer" class="crown-layer" hidden aria-label="Obstacle crowns"></div>
           <button
             class="crown-aim"
             type="button"
@@ -88,7 +84,7 @@
         <div class="stage-head">
           <div class="view-tag"><span id="view-dot"></span><span id="view-name">Whole park</span></div>
           <button id="togglePins" aria-pressed="true" title="Show or hide crowns on the map">
-            <svg><use href="#i-crown" /></svg>Pins
+            <svg><use href="#i-crown" /></svg>Crowns
           </button>
           <details id="map-options">
             <summary aria-label="Map options">Map options</summary>
@@ -148,8 +144,11 @@
     </main>
     <script src="crowns/crown-clips.js?v=heritage3d"></script>
     <script src="st-cloud/spots.js?v=heritage3d"></script>
-    <script src="st-cloud/boards.js"></script>
-    <script src="st-cloud/scene/runtime.js"></script>
-    <script src="st-cloud/map.js"></script>
+    <script src="crowns/meshes.js"></script>
+    <script src="crowns/models.js"></script>
+    <script src="st-cloud/floating-crowns.js"></script>
+    <script src="st-cloud/boards.js?v=floating1"></script>
+    <script src="st-cloud/scene/runtime.js?v=floating1"></script>
+    <script src="st-cloud/map.js?v=floating1"></script>
   </body>
 </html>

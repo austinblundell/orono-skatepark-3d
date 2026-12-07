@@ -167,6 +167,8 @@ main {
   isolation: isolate;
 }
 #viewport {
+  isolation: isolate;
+  touch-action: none;
   position: relative;
   width: 100%;
   height: 100%;
@@ -174,7 +176,6 @@ main {
 }
 #map,
 #photo,
-#leaders,
 #crownLayer {
   position: absolute;
   inset: 0;
@@ -188,7 +189,6 @@ main {
 }
 #photo,
 #split,
-#leaders,
 #crownLayer {
   pointer-events: none;
 }
@@ -200,94 +200,16 @@ main {
   background: white;
   box-shadow: 0 0 3px #0006;
 }
-#leaders path {
-  fill: none;
-  stroke: #63481f;
-  stroke-width: 1.3;
-  paint-order: stroke;
-  filter: drop-shadow(0 1px 0 #fdf7db);
-}
-.anchor-dots {
-  pointer-events: none;
-}
-#leaders .anchor-dots {
-  stroke-width: 0.8;
-  fill: #ffde87;
-  filter: none;
-}
-.map-pin {
-  position: absolute;
-  top: 0;
-  left: 0;
-  transform: translate(-50%, -50%);
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 22px;
-  height: 22px;
-  padding: 0 4px;
-  border: 1px solid #715e36;
-  border-radius: 15px;
-  color: #302716;
-  background: #fff8e9ed;
-  box-shadow: 0 1px 3px #15251345;
-  white-space: nowrap;
-  font-size: 11px;
-  font-weight: 650;
-  pointer-events: auto;
-  touch-action: manipulation;
-}
-.map-pin img {
-  width: 15px;
-  height: 15px;
+#needle { transform-origin: center; }
+/* In aerial alignment the transparent side of the 3D canvas reveals the survey photo. */
+#viewport.aerial #map { z-index: 1; }
+#viewport.aerial #split { z-index: 2; }
+#viewport .crown-aim { z-index: 4; }
+.crown-fallback {
+  width: var(--crown-pixels);
+  height: var(--crown-pixels);
   object-fit: contain;
   pointer-events: none;
-}
-.map-pin[data-shape='badge'] {
-  justify-content: center;
-  width: 22px;
-  padding: 0;
-}
-.map-pin[data-shape='dot'] {
-  width: 10px;
-  min-width: 10px;
-  height: 10px;
-  padding: 0;
-  background: #f3cc74;
-  border: 1.5px solid #53432a;
-}
-.map-pin[data-shape='dot'] img,
-.map-pin:not([data-shape='label']) span {
-  display: none;
-}
-.map-pin[data-shape='dot']::before {
-  content: '';
-  position: absolute;
-  inset: -5px;
-  border-radius: 50%;
-}
-.map-pin[data-reviewed='true'] {
-  background: #ffdf86;
-  border-color: #503d1b;
-}
-.map-pin[data-shape='label'] {
-  padding-right: 8px;
-}
-.map-pin:hover,
-.map-pin:focus-visible {
-  background: #fff0bc;
-  z-index: 3;
-}
-.map-pin:not([data-shape='label']):is(:hover, :focus-visible)::after {
-  content: attr(data-name);
-  position: absolute;
-  bottom: calc(100% + 4px);
-  left: 50%;
-  transform: translateX(-50%);
-  border-radius: 5px;
-  padding: 4px 7px;
-  background: #223326;
-  color: #fff;
 }
 .stage-head,
 .stage-controls {
