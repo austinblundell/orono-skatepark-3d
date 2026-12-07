@@ -87,7 +87,9 @@ def package(archive, target):
         html = source.read("index.html").decode()
         data = json.loads(re.search(r'<script id="park-data" type="application/json">(.*?)</script>', html, re.S)[1])
         (target / "park.glb.gz").write_bytes(fixed_finishes(source.read(data["sceneUrl"])))
-        (target / "CREDITS.txt").write_bytes(source.read("CREDITS.txt"))
+        credits = source.read("CREDITS.txt").rstrip() + b"\n\n"
+        credits += b"Floating crown lighting\nAutumn Park by Sergej Majboroda, Poly Haven (CC0).\nhttps://polyhaven.com/a/autumn_park\n"
+        (target / "CREDITS.txt").write_bytes(credits)
         for key, encoded in data["decoder"].items():
             (target / ("basis_transcoder." + key)).write_bytes(base64.b64decode(encoded))
         (target / "daylight.hdr").write_bytes(base64.b64decode(data["hdr"]))

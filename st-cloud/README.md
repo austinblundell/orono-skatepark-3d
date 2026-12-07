@@ -6,6 +6,8 @@ The [public map](../st-cloud.html) uses the site finishes from the completed St.
 
 The map has **28 active crowns**. Positions in `spots.js` are in model metres, with Y up. Every floating crown uses the same one-metre mesh, turn rate and ground tether as Orono. Its centre sits 1.05 metres above the surveyed surface point. The Imperial Coping crown marks the best reviewed St. Cloud score. The other spots use Wheel Points. An equal score leaves the first spot in catalogue order holding the record. In the park crown directory, **Find on map** frames the obstacle.
 
+The crown lighting uses Orono’s southwest sun and its sky reflections, including the light bounced up from pale concrete. The 512 × 256 reflection image is a downsample of Orono’s processed sky before roughness filtering. The crown pass uses Orono’s white balance, ACES filmic tone mapping and highlight tint at a fixed exposure of 1.1. It reads the depth of the surveyed park for occlusion. [Autumn Park by Sergej Majboroda, Poly Haven (CC0)](https://polyhaven.com/a/autumn_park)
+
 | Earlier marker | Public crown | Evidence and placement |
 | --- | --- | --- |
 | 6-Stair + Rail | Seven-Stair & Handrail | Seven measured rises. The pin lands on the top handrail above the middle of the flight. |

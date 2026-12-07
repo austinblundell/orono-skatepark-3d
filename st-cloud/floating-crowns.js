@@ -4,7 +4,33 @@ window.HeritageMarkers = (() => {
   const centerHeight = 1.05;
   const frameFill = 0.9;
 
-  function create(T, scene) {
+  // Apply the white balance, saturation and highlight tint from Orono's film pass
+  // on the crown pixels, before conversion to the display's colour space.
+  function filmColour(shader) {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <tonemapping_fragment>', `
+      gl_FragColor.rgb *= vec3(1.023837, 0.989350, 1.039579);
+      #include <tonemapping_fragment>
+      float luma = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+      gl_FragColor.rgb = mix(vec3(luma), gl_FragColor.rgb, 1.08);
+      gl_FragColor.rgb *= mix(vec3(0.97, 1.0, 1.04), vec3(1.03, 1.0, 0.96), smoothstep(0.05, 0.7, luma));`);
+  }
+
+  function create(T, park, invalidate) {
+    // Orono's Autumn Park probe, concrete bounce and default southwest sun.
+    // Give the markers their own lighting while sharing the park's camera and depth buffer.
+    const scene = new T.Scene();
+    scene.environmentIntensity = 1.36166;
+    scene.environmentRotation.y = -1.93767248;
+    const sun = new T.DirectionalLight(new T.Color().fromArray([1, 0.9621, 0.7755]), 4.3736);
+    sun.position.set(-0.694632, 0.560353, 0.451099);
+    sun.layers.set(layer);
+    scene.add(sun);
+    new T.TextureLoader().load('crowns/orono-daylight.webp', (texture) => {
+      texture.colorSpace = T.SRGBColorSpace;
+      texture.mapping = T.EquirectangularReflectionMapping;
+      scene.environment = texture;
+      invalidate();
+    });
     const center = new T.Vector3(), anchor = new T.Vector3(), matrix = new T.Matrix4();
     const root = new T.Group();
     root.name = 'Obstacle crowns';
@@ -31,6 +57,9 @@ window.HeritageMarkers = (() => {
     function batch(id, count) {
       if (!families.has(id)) {
         const template = MobCrownModels.build(T, id);
+        for (const part of template.children) {
+          if (part.material.isMeshStandardMaterial) part.material.onBeforeCompile = filmColour;
+        }
         families.set(id, { template, meshes: [], capacity: 0, points: [] });
       }
       const family = families.get(id);
@@ -95,7 +124,26 @@ window.HeritageMarkers = (() => {
       previous = now;
       return true;
     }
-    return { project, place, spin };
+    function render(renderer, camera) {
+      if (!root.visible) return;
+      // The park probe also supplies reflections while the small Orono image is loading.
+      scene.environment ||= park.environment;
+      const tone = renderer.toneMapping, exposure = renderer.toneMappingExposure;
+      const clear = renderer.autoClear, mask = camera.layers.mask;
+      try {
+        renderer.autoClear = false;
+        renderer.toneMapping = T.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.1;
+        camera.layers.set(layer);
+        renderer.render(scene, camera);
+      } finally {
+        camera.layers.mask = mask;
+        renderer.toneMapping = tone;
+        renderer.toneMappingExposure = exposure;
+        renderer.autoClear = clear;
+      }
+    }
+    return { project, place, spin, render };
   }
-  return { create, layer };
+  return { create };
 })();

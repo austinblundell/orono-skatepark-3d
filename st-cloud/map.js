@@ -43,7 +43,6 @@
     viewWidth = 1,
     viewHeight = 1;
   const activeCamera = () => (mode === 'aerial' ? planCam : camera);
-  const crownLayer = window.HeritageMarkers.layer;
   let markers, spinTimer, viewDirty = true, contextLost = false;
   function save() {
     try {
@@ -155,26 +154,21 @@
     const cam = activeCamera(), photo = $('photo');
     const split = mode === 'aerial' && !photo.hidden && photo.complete && photo.naturalWidth
       ? Math.round(viewWidth * Number($('wipe').value) / 100) : 0;
-    if (!split) {
+    if (split) {
+      // The survey photo sits underneath the transparent half of the canvas.
+      renderer.setScissorTest(true);
+      renderer.setScissor(0, 0, split, viewHeight);
+      renderer.setClearColor(0x000000, 0);
+      renderer.clear();
+      if (split < viewWidth) {
+        renderer.setScissor(split, 0, viewWidth - split, viewHeight);
+        renderer.render(scene, cam);
+      }
+      renderer.setScissorTest(false);
+    } else {
       renderer.render(scene, cam);
-      return;
     }
-    renderer.setScissorTest(true);
-    if (split < viewWidth) {
-      renderer.setScissor(split, 0, viewWidth - split, viewHeight);
-      renderer.render(scene, cam);
-    }
-    const background = scene.background, mask = cam.layers.mask;
-    const updateShadows = renderer.shadowMap.needsUpdate;
-    renderer.setScissor(0, 0, split, viewHeight);
-    scene.background = null;
-    cam.layers.set(crownLayer);
-    renderer.shadowMap.needsUpdate = false;
-    renderer.render(scene, cam);
-    scene.background = background;
-    cam.layers.mask = mask;
-    renderer.shadowMap.needsUpdate = updateShadows;
-    renderer.setScissorTest(false);
+    markers.render(renderer, cam);
   }
   function draw() {
     if (fallback) {
@@ -490,8 +484,7 @@
     planCam.up.set(0, 0, -1);
     planCam.lookAt(0, 0, 0.7618);
     planCam.updateMatrixWorld();
-    for (const cam of [camera, planCam]) cam.layers.enable(crownLayer);
-    markers = window.HeritageMarkers.create(T, scene);
+    markers = window.HeritageMarkers.create(T, scene, draw);
     controls = new T.OrbitControls(camera, $('viewport'));
     controls.enableDamping = !reducedMotion.matches;
     controls.dampingFactor = 0.14;
@@ -506,8 +499,6 @@
     hemi = new T.HemisphereLight();
     scene.add(hemi);
     sun = new T.DirectionalLight();
-    hemi.layers.enable(crownLayer);
-    sun.layers.enable(crownLayer);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.bias = -0.00026;

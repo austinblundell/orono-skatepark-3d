@@ -268,3 +268,7 @@ Copyright Binomial LLC.
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+Floating crown lighting
+Autumn Park by Sergej Majboroda, Poly Haven (CC0).
+https://polyhaven.com/a/autumn_park
