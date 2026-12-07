@@ -42,7 +42,8 @@ window.MobCrownClips = (() => {
     return {...original, entries: [...(original?.entries || []), ...clips].sort((a, b) => b.points - a.points)};
   }
   function update(section) {
-    const count = waiting.get(section.dataset.spot) || 0;
+    const ids = [section.dataset.spot, ...(section.dataset.previousSpots || '').split(' ').filter(Boolean)];
+    const count = ids.reduce((sum, id) => sum + (waiting.get(id) || 0), 0);
     section.querySelector('.crown-clip-count').textContent = count ? 'Score pending review · ' + count + (count === 1 ? ' clip' : ' clips')
       : unavailable ? 'Community scores are unavailable.' : '';
   }
@@ -68,6 +69,7 @@ window.MobCrownClips = (() => {
     const section = document.createElement('section');
     section.className = 'crown-clip-box';
     section.dataset.spot = spot.id;
+    if (spot.previousIds?.length) section.dataset.previousSpots = spot.previousIds.join(' ');
     section.innerHTML = '<p class="crown-clip-count" aria-live="polite"></p>';
     if (spot.suggested && !spot.issue) {
       section.append('Submit this spot to the shared map to open clip uploads.');
