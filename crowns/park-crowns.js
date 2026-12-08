@@ -1,7 +1,6 @@
 window.MobParkCrowns = (() => {
   const assets = new URL('.', document.currentScript.src);
   const editions = {standard: 'Spot crown', challenge: 'Challenge', defended: 'Hard to beat', royal: 'Park record crown'};
-  const podium = ['gold', 'silver', 'copper'];
   const imperial = 'realistic-imperial-coping';
   const thumbnail = (id, metal) => new URL((id === imperial ? 'imperial' : id + '-' + metal) + '.png', assets).href;
   const spots = window.OronoCrownSpots;
@@ -10,7 +9,6 @@ window.MobParkCrowns = (() => {
   const size = 1;
   const frameFill = 0.9;
   const boardOf = spot => MobCrownClips.board(spot, window.MOB_BOARDS?.[spot.id]);
-  const judged = spot => spot.judged || Boolean(boardOf(spot)?.entries.length);
   function receipt(entry) {
     if (entry.tries === 1 && entry.sessions === 1) return 'Single clip';
     return 'Taken in ' + score.format(entry.tries) + ' tries over ' + entry.sessions +
@@ -59,7 +57,7 @@ window.MobParkCrowns = (() => {
         <p class="crown-detail" hidden></p>
       </header>
       <div class="crown-body"></div>
-      <footer class="crown-foot" hidden><span>Demo standings · Fictional skaters and points</span></footer>`;
+      <footer class="crown-foot" hidden></footer>`;
     surface.after(dialog);
     const find = selector => dialog.querySelector(selector);
     const title = find('h2'), body = find('.crown-body');
@@ -326,7 +324,7 @@ window.MobParkCrowns = (() => {
       const board = boardOf(spot);
       if (!board?.entries.length) {
         const empty = document.createElement('p');
-        empty.textContent = board ? 'No landed lines recorded yet.' : 'Session standings unavailable.';
+        empty.textContent = spot.judged && !board ? 'Session standings unavailable.' : 'No scores yet.';
         body.append(empty);
         return;
       }
@@ -379,8 +377,7 @@ window.MobParkCrowns = (() => {
       upload.dataset.shared = String(Boolean(spot.issue));
       body.replaceChildren(upload);
       if (spot.suggested) {
-        if (judged(spot)) realStandings(spot);
-        else body.insertAdjacentHTML('beforeend', '<p>No scores yet.</p>');
+        realStandings(spot);
         suggestions.details(body, dialog, spot, refreshSuggestions);
         return;
       }
@@ -390,38 +387,13 @@ window.MobParkCrowns = (() => {
         note.textContent = winner.entry.skater + ' holds the park record crown for the park’s highest judged score: ' + score.format(winner.entry.points) + ' pts.';
         body.append(note);
       }
-      if (spot.crown) {
+      if (spot.crown?.goal) {
         const note = document.createElement('p');
         note.className = 'crown-condition';
-        const holder = spot.runs[0][0];
-        note.textContent = spot.crown.goal || holder + ' has defended this score ' + spot.crown.defenses + ' times.';
+        note.textContent = spot.crown.goal;
         body.append(note);
       }
-      if (judged(spot)) realStandings(spot);
-      body.insertAdjacentHTML('beforeend', '<table class="crown-standings" aria-label="Obstacle leaderboard"><thead><tr><th scope="col">Rank</th><th scope="col">Skater / best trick</th><th scope="col">Points</th></tr></thead><tbody></tbody></table>');
-      const tbody = body.querySelector('tbody');
-      if (judged(spot)) {
-        const table = tbody.parentElement;
-        table.classList.add('crown-demo');
-        table.removeAttribute('aria-label');
-        table.createCaption().textContent = 'Demo skaters';
-      }
-      spot.runs.forEach(([name, trick, points], i) => {
-        const row = tbody.insertRow();
-        row.innerHTML = '<td class="crown-rank"></td><td><strong></strong><span></span></td><td class="crown-score"></td>';
-        const rank = document.createElement('span');
-        rank.textContent = String(i + 1).padStart(2, '0');
-        row.cells[0].append(rank);
-        if (podium[i] && !judged(spot)) {
-          const img = document.createElement('img');
-          img.alt = ''; img.dataset.medal = podium[i];
-          img.src = thumbnail('f31', img.dataset.medal);
-          row.cells[0].append(img);
-        }
-        row.cells[1].firstChild.textContent = name;
-        row.cells[1].lastChild.textContent = trick;
-        row.cells[2].textContent = score.format(points);
-      });
+      realStandings(spot);
     }
     function show(view, spot, source) {
       suggestions.reset();
@@ -431,7 +403,8 @@ window.MobParkCrowns = (() => {
       activeSpot = board ? spot : null;
       back.hidden = !board && !suggesting;
 
-      medal.hidden = kicker.hidden = record.hidden = find('.crown-foot').hidden = detail.hidden = !board;
+      medal.hidden = kicker.hidden = record.hidden = detail.hidden = !board;
+      find('.crown-foot').hidden = !board || !spot.suggested;
       title.textContent = suggesting ? 'Suggest a spot' : board ? spot.name : 'Park crowns';
       if (board) {
         const previewEdition = editionOf(spot);
@@ -444,16 +417,14 @@ window.MobParkCrowns = (() => {
           defended: 'Hard-to-beat crown',
           royal: 'Park record crown'
         }[previewEdition];
-        const points = judged(spot) ? boardOf(spot)?.entries[0]?.points : spot.runs?.[0]?.[2];
+        const points = boardOf(spot)?.entries[0]?.points;
         record.hidden = points == null;
         record.querySelector('strong').textContent = points == null ? '' : score.format(points) + ' pts';
-        find('.crown-foot span').textContent = judged(spot) ? 'Demo skaters and their points are fictional.' :
-          'Demo standings · Fictional skaters and points';
         detail.textContent = spot.detail;
         if (spot.suggested) {
           kicker.textContent = spot.confirmed ? 'Confirmed spot' : 'Suggested spot';
           detail.hidden = true;
-          find('.crown-foot span').textContent = spot.detail;
+          find('.crown-foot').textContent = spot.detail;
         }
         standings(spot);
         MobCrownClips.sync();

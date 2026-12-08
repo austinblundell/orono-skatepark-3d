@@ -73,7 +73,7 @@ test('visitors propose moves for built-in and approved crowns; only the owner ca
     issues[proposal - 1].state = 'closed';
     assert.deepEqual(read().point, move.point);
     assert.deepEqual(read().moves, []);
-    assert.deepEqual(read().runs, crown.runs);
+    assert.equal(read().name, crown.name);
     assert.equal((await submit(move)).status, 400);
     await submit({...move, point: [4, 5, 6]});
     issues.at(-1).state = 'closed';

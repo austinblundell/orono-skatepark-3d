@@ -142,10 +142,6 @@ dialog.crown-dialog {
 .crown-dialog .crown-receipt { margin: 0; color: var(--ash); font-size: 12px; }
 .crown-watch { display: inline-flex; align-items: center; min-height: 44px; color: var(--gold); font-size: 13px; font-weight: 650; text-underline-offset: 3px; }
 .crown-watch:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
-.crown-demo caption { padding: 12px 0 0; border-top: 1px solid #626257; color: var(--paper); text-align: left; font-weight: 650; }
-.crown-demo th:first-child { width: 48px; }
-.crown-demo td { padding-block: 7px; }
-.crown-demo tbody tr:first-child :is(.crown-rank, strong, .crown-score) { color: inherit; }
 @media (min-height: 850px) {
   dialog.crown-dialog:has(.crown-run) { max-height: min(88dvh, 800px); }
 }

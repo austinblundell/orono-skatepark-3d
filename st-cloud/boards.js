@@ -49,15 +49,14 @@
     <div class="crown-title-row"><img class="crown-medal" src="crowns/f31-gold.png" alt="">
     <div><p class="crown-kicker"></p><h2 id="crown-title" tabindex="-1"></h2>
     <p class="crown-record">Score to beat <strong></strong></p></div></div><p class="crown-detail"></p></header>
-    <div class="crown-body"></div><footer class="crown-foot" hidden>Demo standings · Fictional skaters and points</footer>`;
+    <div class="crown-body"></div>`;
   document.body.append(lightbox);
   const find = (sel) => lightbox.querySelector(sel);
   const body = find('.crown-body'),
     title = find('h2'),
     detail = find('.crown-detail');
   const back = find('.crown-back'),
-    record = find('.crown-record'),
-    foot = find('.crown-foot');
+    record = find('.crown-record');
   const byId = (id) => spots.find((s) => s.id === canonical(id));
   const visible = (s) => (s.suggested ? s.onMap : enabled.has(s.id));
   const isPoint = (v, n) =>
@@ -139,7 +138,6 @@
             created: s.created || 0,
             onMap: s.onMap !== false,
             suggested: true,
-            runs: [],
             detail: 'Draft · Saved in this browser',
           },
         ];
@@ -420,38 +418,7 @@
       return;
     }
     if (s.crown?.goal) body.append(element('p', 'crown-condition', s.crown.goal));
-    if (!s.runs?.length) {
-      if (!s.clips.length) body.append(element('p', '', 'No reviewed clips yet.'));
-      return;
-    }
-    const table = element('table', 'crown-standings');
-    table.createCaption().textContent = 'Demo standings';
-    const tr = table.createTHead().insertRow();
-    for (const heading of ['Rank', 'Skater / best trick', 'Points']) {
-      const th = element('th', '', heading);
-      th.scope = 'col';
-      tr.append(th);
-    }
-    const tb = table.createTBody();
-    s.runs.forEach(([name, trick, score], i) => {
-      const row = tb.insertRow(),
-        rankCell = row.insertCell(),
-        skater = row.insertCell(),
-        pts = row.insertCell();
-      rankCell.className = 'crown-rank';
-      rankCell.append(element('span', '', String(i + 1).padStart(2, '0')));
-      if (i < 3 && !s.clips.length) {
-        const img = element('img');
-        img.alt = '';
-        img.dataset.medal = ['gold', 'silver', 'copper'][i];
-        img.src = 'crowns/f31-' + img.dataset.medal + '.png';
-        rankCell.append(img);
-      }
-      skater.append(element('strong', '', name), element('span', '', trick));
-      pts.className = 'crown-score';
-      pts.textContent = fmt.format(score);
-    });
-    body.append(table);
+    if (!s.clips.length) body.append(element('p', '', 'No reviewed clips yet.'));
   }
   function suggestion() {
     body.innerHTML =
@@ -482,7 +449,6 @@
     back.hidden = next === 'spots';
     find('.crown-medal').hidden = find('.crown-kicker').hidden = detail.hidden = !active;
     record.hidden = !active || !s?.clips.length;
-    foot.hidden = !active || !s.runs?.length;
     if (active) {
       showEdition(s);
       title.textContent = s.name;
