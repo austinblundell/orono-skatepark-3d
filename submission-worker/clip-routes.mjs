@@ -1,4 +1,4 @@
-import {cors, digest, fail} from './clip-http.mjs';
+import {cors, fail} from './clip-http.mjs';
 import {isOwner, sessionCookie} from './review-auth.mjs';
 import {reviewPage, reviewScript, signInPage, signInScript} from './review-page.mjs';
 
@@ -6,7 +6,6 @@ const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12
 const upload = new RegExp('^/clips/upload/' + uuid + '$');
 const media = new RegExp('^/(clips|review)/media/' + uuid + '$');
 const decision = new RegExp('^/review/decision/' + uuid + '$');
-const encoder = new TextEncoder();
 
 function reviewAsset(content, script = false) {
   return new Response(content, {headers: {
@@ -28,8 +27,7 @@ export async function clipRoute(request, env, ctx) {
   if ((method === 'PUT' || path === '/clips/tickets') && !(env.REVIEW_PASSWORD && env.RESEND_API_KEY && env.REVIEW_EMAIL)) {
     return fail(503, 'Clip uploads will open when the reviewer connects email alerts.');
   }
-  // The edge supplies CF-Connecting-IP. No caller-supplied forwarding headers
-  // reach the quota ledger. Group IPv6 clients by /64.
+  // Group IPv6 clients by /64 for short-lived edge rate limits.
   const address = request.headers.get('CF-Connecting-IP') || 'unknown';
   let network = address;
   if (address.includes(':')) {
@@ -77,15 +75,11 @@ export async function clipRoute(request, env, ctx) {
     const cached = await caches.default.match(cacheKey);
     if (cached) return cached;
   }
-  const read = method === 'GET', limiter = read ? env.CLIP_READ_LIMIT : env.VISITOR_LIMIT;
-  if (!(await limiter.limit({key: 'clips/' + network})).success ||
-      !(await (read ? env.CLIP_READ_GLOBAL : env.QUEUE_LIMIT).limit({key: 'clips'})).success) {
+  // Ticket requests, transfers and playback each have their own burst allowance.
+  const key = 'clips/' + method;
+  if (!(await env.CLIP_REQUEST_LIMIT.limit({key: key + '/' + network})).success ||
+      !(await env.CLIP_REQUEST_GLOBAL.limit({key})).success) {
     return fail(429, 'The park is busy. Try again in a minute.');
-  }
-  if (method === 'POST') {
-    const headers = new Headers(request.headers);
-    headers.set('X-Clip-Source', await digest(encoder.encode(env.REVIEW_PASSWORD + '/' + network)));
-    return stub().fetch(new Request(request, {headers}));
   }
   const response = await stub().fetch(request);
   if (path === '/clips' && response.ok) {

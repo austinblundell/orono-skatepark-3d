@@ -19,6 +19,8 @@ const community = {name: 'Community crown', queue: 'Community crown', park: 'Oro
 const chunkSize = MiB / 2;
 const ttl = 5 * 60000;
 const pending = 'Score pending review';
+const storageFullMessage = 'There is not enough clip storage for this video. Choose a smaller file or free space in the review queue.';
+class ClipStorageFull extends Error {}
 const issueAPI = 'https://api.github.com/repos/' + repo + '/issues';
 export const reviewURL = 'https://orono-crown-submissions.submission-worker.workers.dev/review';
 
@@ -44,7 +46,7 @@ export class ClipQueue {
     this.sql = ctx.storage.sql;
     this.uploadTurn = Promise.resolve();
     this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS attempts (source TEXT NOT NULL, at INTEGER NOT NULL);
+      DROP TABLE IF EXISTS attempts;
       CREATE TABLE IF NOT EXISTS clips (
         id TEXT PRIMARY KEY, spot TEXT NOT NULL, spotName TEXT NOT NULL, skater TEXT NOT NULL,
         size INTEGER NOT NULL, state TEXT NOT NULL, created INTEGER NOT NULL,
@@ -52,6 +54,7 @@ export class ClipQueue {
         submittedTrick TEXT, suggestedPoints INTEGER, trick TEXT,
         UNIQUE (spot, hash)
       );
+      CREATE INDEX IF NOT EXISTS active_clip_tickets ON clips(created) WHERE state IN ('reserved','uploading');
       CREATE TABLE IF NOT EXISTS media (id TEXT NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(id,part));
       CREATE TABLE IF NOT EXISTS review_links (hash TEXT PRIMARY KEY, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS control (id INTEGER PRIMARY KEY CHECK(id=1), paused INTEGER NOT NULL DEFAULT 0);
@@ -77,7 +80,7 @@ export class ClipQueue {
     });
   }
 
-  async reserve(data, source) {
+  async reserve(data) {
     const {spot, issue, size, skater = '', trick, suggestedPoints} = data || {};
     if (!Number.isSafeInteger(size) || size <= 0 || size > maxFile) return fail(413, 'Choose a clip up to 50 MB.');
     if (typeof skater !== 'string' || skater.length > 40 || /[\u0000-\u001f\u007f]/u.test(skater)) return fail(400, 'Use a skater name up to 40 characters.');
@@ -89,20 +92,12 @@ export class ClipQueue {
     }
     const id = crypto.randomUUID(), now = Date.now();
     const denial = this.ctx.storage.transactionSync(() => {
-      this.sql.exec('DELETE FROM attempts WHERE at <= ?', now - day);
       this.sql.exec("DELETE FROM clips WHERE state IN ('reserved','uploading') AND created <= ?", now - ttl);
       if (this.sql.exec('SELECT paused FROM control').one().paused) return fail(503, 'Clip uploads are paused.');
-      const attempts = this.sql.exec('SELECT COUNT(*) AS total, COUNT(CASE WHEN source=? THEN 1 END) AS mine FROM attempts', source).one();
-      if (attempts.mine >= 2) return fail(429, 'This network has used its two uploads for the last 24 hours.');
-      if (attempts.total >= 24) return fail(429, 'The park has reached its daily upload limit. Try tomorrow.');
-      const capacity = this.sql.exec(`SELECT COUNT(*) AS count, COALESCE(SUM(size),0) AS bytes,
-        COUNT(CASE WHEN state != 'scored' THEN 1 END) AS waiting,
-        COUNT(CASE WHEN state IN ('reserved','uploading') THEN 1 END) AS active FROM clips`).one();
-      if (capacity.active >= 2) return fail(429, 'Two uploads are in progress. Try again in a few minutes.');
-      if (capacity.waiting >= 20 || capacity.count >= 200 || capacity.bytes + size > 256 * MiB) {
-        return fail(429, 'The clip queue is full. Try again after the owner reviews it.');
-      }
-      this.sql.exec('INSERT INTO attempts VALUES (?,?)', source, now);
+      const {active, heldBytes} = this.sql.exec(`SELECT COUNT(*) AS active, COALESCE(SUM(size),0) AS heldBytes
+        FROM clips WHERE state IN ('reserved','uploading')`).one();
+      if (active >= 2) return fail(429, 'Two uploads are in progress. Try again in a few minutes.');
+      if (this.sql.databaseSize + heldBytes + size > this.storageLimit()) return fail(507, storageFullMessage);
       this.sql.exec("INSERT INTO clips (id,spot,spotName,skater,submittedTrick,suggestedPoints,size,state,created) VALUES (?,?,?,?,?,?,?,'reserved',?)",
         id, spot, known?.queue || '', skater.trim() || 'Guest skater', trick.trim(), suggestedPoints, size, now);
       return null;
@@ -126,6 +121,13 @@ export class ClipQueue {
       }
     }
     return json({id}, 201);
+  }
+
+  storageLimit() {
+    if (this.env.CLIP_STORAGE_LIMIT_BYTES === undefined) return Infinity;
+    const bytes = Number(this.env.CLIP_STORAGE_LIMIT_BYTES);
+    if (!Number.isSafeInteger(bytes) || bytes < 0) throw Error('Invalid CLIP_STORAGE_LIMIT_BYTES');
+    return bytes;
   }
 
   async upload(request, id) {
@@ -164,6 +166,9 @@ export class ClipQueue {
         }
         this.sql.exec("UPDATE clips SET state='pending',duration=?,mime=?,hash=? WHERE id=?", media.duration, media.type, hash, id);
         this.sql.exec('INSERT INTO clip_emails (id,spot) VALUES (?,?)', id, clip.spot);
+        // SQLite pages and indexes can take more space than the file itself.
+        // Throw inside the transaction so its chunks and email roll back together.
+        if (this.sql.databaseSize > this.storageLimit()) throw new ClipStorageFull();
         return json({id, status: pending}, 201);
       });
       // Schedule on the same turn as the SQLite commit. The output gate
@@ -292,8 +297,15 @@ export class ClipQueue {
 
   async fetch(request) {
     const path = new URL(request.url).pathname;
-    if (path === '/clips/tickets') return this.reserve(await readJSON(request), request.headers.get('X-Clip-Source'));
-    if (path.startsWith('/clips/upload/')) return this.upload(request, path.split('/').pop());
+    try {
+      if (path === '/clips/tickets') return await this.reserve(await readJSON(request));
+      if (path.startsWith('/clips/upload/')) return await this.upload(request, path.split('/').pop());
+    } catch (error) {
+      if (error instanceof ClipStorageFull || /SQLITE_FULL|database or disk is full/i.test(error.message)) {
+        return fail(507, storageFullMessage);
+      }
+      throw error;
+    }
     if (path === '/clips') return this.feed();
     if (path === '/review/session') return this.redeem(await readJSON(request));
     if (path === '/review/email') {

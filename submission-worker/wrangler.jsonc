@@ -4,11 +4,12 @@
   "compatibility_date": "2026-01-01",
   "workers_dev": true,
   "preview_urls": false,
+  "vars": {"CLIP_STORAGE_LIMIT_BYTES": "1000000000"},
   "durable_objects": {"bindings": [{"name": "CLIP_QUEUE", "class_name": "ClipQueue"}]},
   "migrations": [{"tag": "clip-queue-v1", "new_sqlite_classes": ["ClipQueue"]}],
   "ratelimits": [
-    {"name": "CLIP_READ_LIMIT", "namespace_id": "3103", "simple": {"limit": 120, "period": 60}},
-    {"name": "CLIP_READ_GLOBAL", "namespace_id": "3104", "simple": {"limit": 600, "period": 60}},
+    {"name": "CLIP_REQUEST_LIMIT", "namespace_id": "3103", "simple": {"limit": 120, "period": 60}},
+    {"name": "CLIP_REQUEST_GLOBAL", "namespace_id": "3104", "simple": {"limit": 600, "period": 60}},
     {"name": "VISITOR_LIMIT", "namespace_id": "3101", "simple": {"limit": 5, "period": 60}},
     {"name": "QUEUE_LIMIT", "namespace_id": "3102", "simple": {"limit": 25, "period": 60}}
   ]

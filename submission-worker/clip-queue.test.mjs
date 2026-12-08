@@ -8,22 +8,28 @@ import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {ClipQueue} from './clip-queue.mjs';
-import {day, MiB} from './clip-http.mjs';
+import {day} from './clip-http.mjs';
 import {inspectClip} from './clip-media.mjs';
 import worker from './worker.mjs';
 import {isOwner} from './review-auth.mjs';
 
 const sample = readFileSync(new URL('../crowns/manny-pad-try-1.mp4', import.meta.url));
+const config = JSON.parse(readFileSync(new URL('./wrangler.jsonc', import.meta.url)));
 function setup(t) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   let alarm = null;
   const storage = {
-    sql: {exec(query, ...params) {
-      if (!params.length && query.includes('CREATE TABLE')) { db.exec(query); return; }
-      const rows = db.prepare(query).all(...params);
-      return {toArray: () => rows, one() { assert.equal(rows.length, 1); return rows[0]; }};
-    }},
+    sql: {
+      get databaseSize() {
+        return db.prepare('SELECT (page_count - freelist_count) * page_size AS bytes FROM pragma_page_count, pragma_freelist_count, pragma_page_size').get().bytes;
+      },
+      exec(query, ...params) {
+        if (!params.length && query.includes('CREATE TABLE')) { db.exec(query); return; }
+        const rows = db.prepare(query).all(...params);
+        return {toArray: () => rows, one() { assert.equal(rows.length, 1); return rows[0]; }};
+      }
+    },
     transactionSync(fn) {
       db.exec('BEGIN');
       try { const value = fn(); db.exec('COMMIT'); return value; }
@@ -33,10 +39,10 @@ function setup(t) {
   };
   let ready;
   const ctx = {storage, blockConcurrencyWhile: fn => { ready = fn(); }};
-  const q = new ClipQueue(ctx, {GITHUB_TOKEN: 'test', REVIEW_PASSWORD: 'test-password', RESEND_API_KEY: 'test-key', REVIEW_EMAIL: 'owner@example.org'});
-  const reserve = (source, data) => q.reserve({spot: 'the-gap', size: sample.length, skater: 'Clip skater',
-    trick: 'Kickflip', suggestedPoints: 500, ...data}, source);
-  const put = (id, bytes = sample) => q.upload(new Request('https://park.test', {method: 'PUT', body: bytes}), id);
+  const q = new ClipQueue(ctx, {...config.vars, GITHUB_TOKEN: 'test', REVIEW_PASSWORD: 'test-password', RESEND_API_KEY: 'test-key', REVIEW_EMAIL: 'owner@example.org'});
+  const reserve = data => q.reserve({spot: 'the-gap', size: sample.length, skater: 'Clip skater',
+    trick: 'Kickflip', suggestedPoints: 500, ...data});
+  const put = (id, bytes = sample) => q.fetch(new Request('https://park.test/clips/upload/' + id, {method: 'PUT', body: bytes}));
   const restart = async () => {
     const queue = new ClipQueue(ctx, q.env);
     await ready;
@@ -47,14 +53,14 @@ function setup(t) {
 
 test('admit anonymously, retain privately until reviewed, publish score and ranged video, remove bytes', async t => {
   const {q, db, reserve, put} = setup(t);
-  const {id} = await (await reserve('visitor', {points: 90000, state: 'scored'})).json();
+  const {id} = await (await reserve({points: 90000, state: 'scored'})).json();
   assert.equal((await put(id)).status, 201);
   assert.equal((await put(id)).status, 200);
   assert.deepEqual(await q.feed().json(), {pending: [{spot: 'the-gap', count: 1}], scores: []});
   const get = new Request('https://park.test', {headers: {Range: 'bytes=524286-524296'}});
   assert.equal(q.video(get, id, false).status, 404);
   assert.deepEqual(Buffer.from(await q.video(get, id, true).arrayBuffer()), sample.subarray(524286, 524297));
-  const {id: other} = await (await reserve('another')).json();
+  const {id: other} = await (await reserve()).json();
   assert.equal((await put(other)).status, 409);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM clips').get().n, 1);
   assert.equal(q.review({action: 'score', points: -1}, id).status, 400);
@@ -72,13 +78,13 @@ test('admit anonymously, retain privately until reviewed, publish score and rang
 test('require a trick and whole suggested score before consuming a reservation', async t => {
   const {db, reserve} = setup(t);
   for (const trick of [undefined, null, '', '   ', 'a'.repeat(81), 'Nose\nslide', 5]) {
-    assert.equal((await reserve('visitor', {trick})).status, 400);
+    assert.equal((await reserve({trick})).status, 400);
   }
   for (const suggestedPoints of [undefined, null, '', '10', -1, 1.5, 100000000]) {
-    assert.equal((await reserve('visitor', {suggestedPoints})).status, 400);
+    assert.equal((await reserve({suggestedPoints})).status, 400);
   }
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM attempts').get().n, 0);
-  assert.equal((await reserve('visitor', {trick: 'a'.repeat(80), suggestedPoints: 99999999})).status, 201);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM clips').get().n, 0);
+  assert.equal((await reserve({trick: 'a'.repeat(80), suggestedPoints: 99999999})).status, 201);
 });
 
 test('keep submissions private and publish the reviewer’s choice of trick and score', async t => {
@@ -87,7 +93,7 @@ test('keep submissions private and publish the reviewer’s choice of trick and 
     [{points: 375}, 'Noseslide', 375], [{trick: 'Crooked grind', points: 875}, 'Crooked grind', 875]
   ]) {
     const {q, reserve, put} = setup(t);
-    const {id} = await (await reserve('visitor', {trick: '  Noseslide  ', suggestedPoints: 0})).json();
+    const {id} = await (await reserve({trick: '  Noseslide  ', suggestedPoints: 0})).json();
     await put(id);
     const list = await (await q.fetch(new Request('https://park.test/review/list'))).json();
     assert.equal(list.clips[0].submittedTrick, 'Noseslide');
@@ -111,10 +117,12 @@ test('keep submissions private and publish the reviewer’s choice of trick and 
 
 test('existing clips survive the metadata migration and can be reviewed without a suggested score', async t => {
   const {db, reserve, put, restart} = setup(t);
-  const {id} = await (await reserve('visitor')).json();
+  const {id} = await (await reserve()).json();
   await put(id);
   db.exec('ALTER TABLE clips DROP COLUMN submittedTrick; ALTER TABLE clips DROP COLUMN suggestedPoints; ALTER TABLE clips DROP COLUMN trick');
+  db.exec("CREATE TABLE attempts (source TEXT, at INTEGER); INSERT INTO attempts VALUES ('old-network', 1)");
   const upgraded = await restart();
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name='attempts'").get().n, 0);
   const {clips} = await (await upgraded.fetch(new Request('https://park.test/review/list'))).json();
   assert.equal(clips[0].state, 'pending');
   assert.equal(clips[0].submittedTrick, null);
@@ -124,35 +132,108 @@ test('existing clips survive the metadata migration and can be reviewed without 
   assert.deepEqual((await upgraded.feed().json()).scores, [{id, spot: 'the-gap', skater: 'Clip skater', trick: null, points: 75}]);
 });
 
-test('hard limits include simultaneous tickets, expired attempts, invalid media and global retained bytes', async t => {
-  const {q, db, reserve, put} = setup(t);
-  assert.equal((await reserve('a', {spot: 'made-up'})).status, 400);
-  assert.equal((await reserve('a', {size: 50_000_001})).status, 413);
-  const results = await Promise.all(['a','a','b'].map(ip => reserve(ip, {size: 8})));
-  assert.deepEqual(results.map(r => r.status), [201,201,429]);
-  const {id} = await results[0].json();
-  assert.equal((await put(id, new Uint8Array(8))).status, 422);
-  assert.equal((await reserve('a')).status, 429);
-  assert.equal((await put((await results[1].json()).id, new Uint8Array(9))).status, 400);
+test('one network can submit 201 eight-second clips through the public routes before any review', async t => {
+  const {q, db} = setup(t);
+  const dir = mkdtempSync(join(tmpdir(), 'crown-upload-batch-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const file = join(dir, 'take.mp4');
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=32x32:rate=1:duration=8',
+    '-metadata', 'comment=take-000', file]);
+  const video = readFileSync(file);
+  const marker = video.indexOf('take-000');
+  assert.ok(marker >= 0);
+  const flatground = {id: 'suggested-1-2-3-4', name: 'Flatground', mesh: 'concrete', point: [0, 0, 0]};
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url, 'https://api.github.com/repos/austinblundell/orono-skatepark-3d/issues/42');
+    return Response.json({...OronoSpotRecords.issueFields(flatground, 'suggest'), number: 42, state: 'open'});
+  });
+
+  const env = {...q.env, CLIP_QUEUE: {idFromName: () => 'orono', get: () => q}};
+  const requests = new Map();
+  for (const {name, simple} of config.ratelimits) {
+    env[name] = {limit({key}) {
+      const counter = name + '/' + key;
+      const count = (requests.get(counter) || 0) + 1;
+      requests.set(counter, count);
+      return {success: count <= simple.limit};
+    }};
+  }
+  const previousCaches = globalThis.caches;
+  globalThis.caches = {default: {delete: async () => true}};
+  t.after(() => { globalThis.caches = previousCaches; });
+  const post = (path, method, type, body) => worker.fetch(new Request('https://park.test/clips/' + path, {
+    method, headers: {'Content-Type': type, 'CF-Connecting-IP': '192.0.2.1'}, body
+  }), env, {waitUntil() {}});
+  for (let i = 0; i < 201; i++) {
+    if (i === 101) requests.clear(); // Start the second simulated minute.
+    video.write(String(i).padStart(3, '0'), marker + 5);
+    const ticket = await post('tickets', 'POST', 'application/json', JSON.stringify({
+      spot: flatground.id, issue: 42, size: video.length, trick: 'Shuvit to Nose Manual', suggestedPoints: 300
+    }));
+    assert.equal(ticket.status, 201);
+    const {id} = await ticket.json();
+    assert.equal((await post('upload/' + id, 'PUT', 'application/octet-stream', video)).status, 201);
+  }
+  assert.deepEqual((await q.feed().json()).pending, [{spot: flatground.id, count: 201}]);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM clips WHERE duration=8').get().n, 201);
+});
+
+test('parallel tickets hold bytes until failure or expiry, and intake can still be paused', async t => {
+  const {q, db, reserve, put, storage} = setup(t);
+  assert.equal((await reserve({spot: 'made-up'})).status, 400);
+  assert.equal((await reserve({size: 50_000_001})).status, 413);
+  q.env.CLIP_STORAGE_LIMIT_BYTES = storage.sql.databaseSize + 16;
+  const tickets = await Promise.all([reserve({size: 8}), reserve({size: 9}), reserve({size: 8})]);
+  assert.deepEqual(tickets.map(r => r.status), [201, 507, 201]);
+  assert.equal((await reserve({size: 1})).status, 429);
+  assert.equal((await put((await tickets[0].json()).id, new Uint8Array(8))).status, 422);
+  assert.equal((await reserve({size: 9})).status, 507);
+  assert.equal((await put((await tickets[2].json()).id, new Uint8Array(9))).status, 400);
+  assert.equal((await reserve({size: 16})).status, 201);
+  db.prepare('UPDATE clips SET created=0').run();
+  assert.equal((await reserve({size: 16})).status, 201);
   assert.deepEqual(await q.feed().json(), {pending: [], scores: []});
-  db.prepare('UPDATE attempts SET at=0').run();
-  for (let i=0; i<24; i++) {
-    const r = await reserve('visitor-' + i, {size: 1});
-    assert.equal(r.status, 201);
-    db.prepare('UPDATE clips SET created=0').run();
+  db.exec('UPDATE control SET paused=1');
+  assert.equal((await reserve({size: 1})).status, 503);
+});
+
+test('pending and published footage consume storage until removed', async t => {
+  const {q, db, reserve, put, storage} = setup(t);
+  const {id} = await (await reserve()).json();
+  assert.equal((await put(id)).status, 201);
+  q.env.CLIP_STORAGE_LIMIT_BYTES = storage.sql.databaseSize + sample.length - 1;
+  assert.equal((await reserve()).status, 507);
+  q.review({action: 'score', points: 10}, id);
+  assert.equal((await reserve()).status, 507);
+  q.review({action: 'remove'}, id);
+  const retry = await reserve();
+  assert.equal(retry.status, 201);
+  assert.equal((await put((await retry.json()).id)).status, 201);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM clips').get().n, 1);
+});
+
+test('storage exhaustion during the transfer rolls back footage, ticket and notification', async t => {
+  const {q, db, reserve, put, storage} = setup(t);
+  // The raw file fits at admission. The actual SQLite pages and indexes can exceed that budget.
+  q.env.CLIP_STORAGE_LIMIT_BYTES = storage.sql.databaseSize + sample.length;
+  const first = await reserve();
+  assert.equal(first.status, 201);
+  assert.equal((await put((await first.json()).id)).status, 507);
+  // An account or per-object provider limit can also be reached before any configured budget.
+  delete q.env.CLIP_STORAGE_LIMIT_BYTES;
+  db.exec(`CREATE TRIGGER backend_full BEFORE INSERT ON media WHEN NEW.part = 1
+    BEGIN SELECT RAISE(ABORT, 'database or disk is full: SQLITE_FULL'); END`);
+  const retry = await reserve();
+  assert.equal(retry.status, 201);
+  const response = await put((await retry.json()).id);
+  assert.equal(response.status, 507);
+  assert.match((await response.json()).message, /storage/);
+  for (const table of ['media', 'clips', 'clip_emails']) {
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ' + table).get().n, 0);
   }
-  assert.equal((await reserve('next')).status, 429);
-  db.exec("DELETE FROM attempts; DELETE FROM clips");
-  for (let i=0; i<5; i++) {
-    const r = await reserve('visitor-' + i, {size: 50_000_000});
-    assert.equal(r.status, 201);
-    db.prepare("UPDATE clips SET state='scored' WHERE id=?").run((await r.json()).id);
-  }
-  const remaining = 256 * MiB - 250_000_000;
-  assert.equal((await reserve('next', {size: remaining + 1})).status, 429);
-  assert.equal((await reserve('next', {size: remaining})).status, 201);
-  db.exec("DELETE FROM clips; UPDATE control SET paused=1");
-  assert.equal((await reserve('z')).status, 503);
+  db.exec('DROP TRIGGER backend_full');
+  const {id} = await (await reserve()).json();
+  assert.equal((await put(id)).status, 201);
 });
 
 test('send a separate email for each accepted clip, including reviewed clips and independent retries', async t => {
@@ -169,14 +250,14 @@ test('send a separate email for each accepted clip, including reviewed clips and
     mail.push({key: init.headers['Idempotency-Key'], body});
     return new Response(null, {status: mail.length === 1 ? 503 : 200});
   });
-  assert.equal((await reserve('bad', {spot:'suggested-4-3-2-1', issue:42})).status, 400);
-  const {id} = await (await reserve('1', {spot:spot.id, issue:42})).json();
+  assert.equal((await reserve({spot:'suggested-4-3-2-1', issue:42})).status, 400);
+  const {id} = await (await reserve({spot:spot.id, issue:42})).json();
   assert.equal((await put(id)).status, 201);
   await q.alarm();
   assert.equal(mail.length, 1);
   assert.ok(await storage.getAlarm() > Date.now());
   assert.equal(db.prepare('SELECT notified FROM clips WHERE id=?').get(id).notified, 0);
-  const second = await (await reserve('2', {spot:'black-ledge'})).json();
+  const second = await (await reserve({spot:'black-ledge'})).json();
   await put(second.id);
   // Scoring the second and rejecting the first must not erase either upload alert.
   q.review({action:'score', points:500}, second.id);
@@ -287,8 +368,8 @@ test('take St. Cloud clips by park-prefixed spot id and name the park in the que
     return new Response(null, {status: 200});
   });
   // A St. Cloud id is only a crown with its park prefix.
-  assert.equal((await reserve('a', {spot: 'manual-pad'})).status, 400);
-  const {id} = await (await reserve('b', {spot: 'st-cloud:manual-pad'})).json();
+  assert.equal((await reserve({spot: 'manual-pad'})).status, 400);
+  const {id} = await (await reserve({spot: 'st-cloud:manual-pad'})).json();
   assert.equal((await put(id)).status, 201);
   const list = await (await q.fetch(new Request('https://park.test/review/list'))).json();
   assert.equal(list.clips[0].spotName, 'Manual Pad (St. Cloud)');
@@ -303,7 +384,7 @@ test('take St. Cloud clips by park-prefixed spot id and name the park in the que
 test('Third Lair clips enter review and publish to their own obstacle', async t => {
   const {q, reserve, put} = setup(t);
   const spot = 'third-lair:five-stair';
-  const {id} = await (await reserve('a', {spot})).json();
+  const {id} = await (await reserve({spot})).json();
   assert.ok(id);
   assert.equal((await put(id)).status, 201);
   const {clips} = await (await q.fetch(new Request('https://park.test/review/list'))).json();

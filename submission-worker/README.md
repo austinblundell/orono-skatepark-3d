@@ -6,18 +6,20 @@ Open a crown on the park map, tap **Upload a clip** at the top of its leaderboar
 
 ## Capacity and email
 
-A single SQLite Durable Object reserves space before the visitor transfers the file. These limits apply across the park.
+A single SQLite Durable Object holds the shared clip queue for all parks. Visitors can submit successive clips from the same network for as long as the files fit.
 
 | Limit | Default |
 | --- | --- |
 | File | 30 seconds, 50 MB (50,000,000 bytes) |
-| Upload starts | 2 per network and 24 park-wide in a rolling 24 hours |
 | Concurrent reservations | 2, valid for 5 minutes |
-| Pending clips, including reservations | 20 |
-| Retained clips, including published footage and reservations | 200 clips and 256 MiB combined |
+| Storage budget | 1 GB (1,000,000,000 bytes) for the shared database |
 | Email | One alert as soon as each clip is accepted |
 
-Failed and abandoned transfers consume an upload start. Duplicate footage on the same crown consumes no additional media storage. Pending clips stay until reviewed. When capacity runs out, new reservations stop. Public submissions never start a paid judging or transcoding job.
+Before transfer, the queue checks SQLite's occupied bytes plus space held for in-flight files. Failed transfers release their reservations, and abandoned tickets expire. Publishing a score keeps the footage. Rejecting a pending clip or removing a published one frees space. If a file exceeds the remaining budget or the backend reports full storage, the form shows a storage error.
+
+`CLIP_STORAGE_LIMIT_BYTES` in `wrangler.jsonc` sets the budget in bytes for this deployment. The current value follows Cloudflare's documented Workers Free single-object limit. Set it to the storage allocation for a different deployment, or omit it to let the provider enforce its own limit. Cloudflare also enforces account-wide quotas. [Durable Objects storage limits](https://developers.cloudflare.com/durable-objects/platform/limits/#what-happens-when-a-durable-object-exceeds-its-storage-limit)
+
+Ticket requests, file transfers and playback each have a separate one-minute burst limit (120 requests per network and 600 across visitors at each edge location). Pending and published clip counts have no effect on admission.
 
 Resend sends directly to the owner's configured address. Each accepted clip gets its own email and private review link. A durable alarm retries failed deliveries individually, including when the clip has already been reviewed. The review queue shows when the provider has accepted the alert. Video stays in the queue and the email contains a link to review it.
 
