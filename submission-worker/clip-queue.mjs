@@ -1,17 +1,19 @@
 import '../crowns/crown-spots.js';
 import '../crowns/crown-records.js';
 import '../st-cloud/spots.js';
+import thirdLairSpots from '../third-lair/clip-spots.json' with {type: 'json'};
 import {MiB, day, maxFile, json, fail, readBytes, readJSON, digest} from './clip-http.mjs';
 import {sign, sessionCookie} from './review-auth.mjs';
 import {inspectClip} from './clip-media.mjs';
 
 const {repo, catalog} = globalThis.OronoSpotRecords;
-// The built-in crowns of both parks. St. Cloud's spot ids carry a park prefix, so they can never clash with
-// Orono's; its queue names say which park the clip is for.
+// Orono retains the original unprefixed IDs. Other parks use permanent park-prefixed queue IDs.
 const builtIn = new Map([
   ...globalThis.OronoCrownSpots.map(spot => [spot.id, {name: spot.name, queue: spot.name, park: 'Orono Park'}]),
   ...globalThis.StCloudCrownSpots.map(spot => ['st-cloud:' + spot.id,
-    {name: spot.name, queue: spot.name + ' (St. Cloud)', park: 'Heritage Park in St. Cloud'}])
+    {name: spot.name, queue: spot.name + ' (St. Cloud)', park: 'Heritage Park in St. Cloud'}]),
+  ...Object.entries(thirdLairSpots).map(([id, name]) =>
+    [id, {name, queue: name + ' (3rd Lair)', park: '3rd Lair in Golden Valley'}])
 ]);
 const community = {name: 'Community crown', queue: 'Community crown', park: 'Orono Park'};
 const chunkSize = MiB / 2;

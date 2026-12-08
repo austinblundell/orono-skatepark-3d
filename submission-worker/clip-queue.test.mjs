@@ -299,3 +299,16 @@ test('take St. Cloud clips by park-prefixed spot id and name the park in the que
   assert.equal(q.review({action: 'score', points: 3100}, id).status, 200);
   assert.deepEqual((await q.feed().json()).scores, [{id, spot: 'st-cloud:manual-pad', skater: 'Clip skater', trick: 'Kickflip', points: 3100}]);
 });
+
+test('Third Lair clips enter review and publish to their own obstacle', async t => {
+  const {q, reserve, put} = setup(t);
+  const spot = 'third-lair:five-stair';
+  const {id} = await (await reserve('a', {spot})).json();
+  assert.ok(id);
+  assert.equal((await put(id)).status, 201);
+  const {clips} = await (await q.fetch(new Request('https://park.test/review/list'))).json();
+  assert.equal(clips[0].spotName, 'Five Stair (3rd Lair)');
+  assert.deepEqual(await q.feed().json(), {pending: [{spot, count: 1}], scores: []});
+  assert.equal(q.review({action: 'score', points: 3100}, id).status, 200);
+  assert.deepEqual((await q.feed().json()).scores, [{id, spot, skater: 'Clip skater', trick: 'Kickflip', points: 3100}]);
+});
