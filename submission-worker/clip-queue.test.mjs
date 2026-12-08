@@ -66,7 +66,8 @@ test('admit anonymously, retain privately until reviewed, publish score and rang
   assert.equal(q.review({action: 'score', points: -1}, id).status, 400);
   assert.equal(q.review({action: 'score', points: 1234}, id).status, 200);
   assert.equal(q.review({action: 'reject'}, id).status, 400);
-  assert.deepEqual(await q.feed().json(), {pending: [], scores: [{id, spot: 'the-gap', skater: 'Clip skater', trick: 'Kickflip', points: 1234}]});
+  const {created} = db.prepare('SELECT created FROM clips WHERE id=?').get(id);
+  assert.deepEqual(await q.feed().json(), {pending: [], scores: [{id, spot: 'the-gap', skater: 'Clip skater', trick: 'Kickflip', points: 1234, provisional: 0, created}]});
   assert.equal(q.video(get, id, false).status, 206);
   const full = await q.video(new Request('https://park.test'), id, false).arrayBuffer();
   assert.deepEqual(Buffer.from(full), sample);
@@ -89,7 +90,7 @@ test('require a trick and whole suggested score before consuming a reservation',
 
 test('keep submissions private and publish the reviewer’s choice of trick and score', async t => {
   for (const [edits, expectedTrick, expectedPoints] of [
-    [{}, 'Noseslide', 0], [{trick: '  Tailslide  '}, 'Tailslide', 0],
+    [{}, 'Noseslide', 300], [{trick: '  Tailslide  '}, 'Tailslide', 300],
     [{points: 375}, 'Noseslide', 375], [{trick: 'Crooked grind', points: 875}, 'Crooked grind', 875]
   ]) {
     const {q, reserve, put} = setup(t);
@@ -107,11 +108,13 @@ test('keep submissions private and publish the reviewer’s choice of trick and 
     assert.equal(q.review(decision, id).status, 200);
     assert.equal(q.review(decision, id).status, 200);
     assert.equal(q.review({action: 'score', trick: 'Another trick', points: expectedPoints}, id).status, 409);
-    assert.deepEqual((await q.feed().json()).scores, [{id, spot: 'the-gap', skater: 'Clip skater', trick: expectedTrick, points: expectedPoints}]);
+    const provisional = Number(expectedPoints === 300);
+    assert.deepEqual((await q.feed().json()).scores, [{id, spot: 'the-gap', skater: 'Clip skater', trick: expectedTrick, points: expectedPoints, provisional, created: list.clips[0].created}]);
     assert.equal(q.review({action: 'edit', trick: 'Front board'}, id).status, 200);
+    assert.equal((await q.feed().json()).scores[0].provisional, provisional);
     assert.equal(q.review({action: 'edit', points: 250}, id).status, 200);
     const edited = (await (await q.fetch(new Request('https://park.test/review/list'))).json()).clips[0];
-    assert.deepEqual([edited.trick, edited.points, edited.submittedTrick, edited.suggestedPoints], ['Front board', 250, 'Noseslide', 0]);
+    assert.deepEqual([edited.trick, edited.points, edited.provisional, edited.submittedTrick, edited.suggestedPoints], ['Front board', 250, 0, 'Noseslide', 0]);
   }
 });
 
@@ -129,7 +132,31 @@ test('existing clips survive the metadata migration and can be reviewed without 
   assert.equal(clips[0].suggestedPoints, null);
   assert.deepEqual(Buffer.from(await upgraded.video(new Request('https://park.test'), id, true).arrayBuffer()), sample);
   assert.equal(upgraded.review({action: 'score', points: 75}, id).status, 200);
-  assert.deepEqual((await upgraded.feed().json()).scores, [{id, spot: 'the-gap', skater: 'Clip skater', trick: null, points: 75}]);
+  assert.deepEqual((await upgraded.feed().json()).scores, [{id, spot: 'the-gap', skater: 'Clip skater', trick: null, points: 75, provisional: 0, created: clips[0].created}]);
+});
+
+test('reset existing published scores once and keep upload order through later score edits', async t => {
+  const {db, restart} = setup(t);
+  db.exec('ALTER TABLE clips DROP COLUMN provisional');
+  const insert = db.prepare(`INSERT INTO clips (id,spot,spotName,skater,size,state,created,points,suggestedPoints)
+    VALUES (?, 'the-gap', 'The Gap', 'Skater', 1, ?, ?, ?, 500)`);
+  insert.run('older', 'scored', 100, 5000);
+  insert.run('newer-b', 'scored', 200, 500);
+  insert.run('newer-a', 'scored', 200, 300);
+  insert.run('unreviewed', 'pending', 300, null);
+  const queue = await restart();
+  const feed = await queue.feed().json();
+  assert.deepEqual(feed.pending, [{spot: 'the-gap', count: 1}]);
+  assert.deepEqual(feed.scores.map(clip => [clip.id, clip.created, clip.points, clip.provisional]), [
+    ['newer-a', 200, 300, 1], ['newer-b', 200, 300, 1], ['older', 100, 300, 1]
+  ]);
+  const pending = db.prepare("SELECT points,provisional,suggestedPoints FROM clips WHERE id='unreviewed'").get();
+  assert.deepEqual({...pending}, {points: null, provisional: 0, suggestedPoints: 500});
+  assert.equal(queue.review({action: 'edit', points: 900}, 'older').status, 200);
+  const persisted = await (await restart()).feed().json();
+  assert.deepEqual(persisted.scores.map(clip => [clip.id, clip.points, clip.provisional]), [
+    ['newer-a', 300, 1], ['newer-b', 300, 1], ['older', 900, 0]
+  ]);
 });
 
 test('one network can submit 201 eight-second clips through the public routes before any review', async t => {
@@ -378,7 +405,7 @@ test('take St. Cloud clips by park-prefixed spot id and name the park in the que
   assert.equal(mail[0].subject, 'New crown clip · Manual Pad (St. Cloud)');
   assert.match(mail[0].text, /^A new clip was submitted to Manual Pad at Heritage Park in St\. Cloud\./);
   assert.equal(q.review({action: 'score', points: 3100}, id).status, 200);
-  assert.deepEqual((await q.feed().json()).scores, [{id, spot: 'st-cloud:manual-pad', skater: 'Clip skater', trick: 'Kickflip', points: 3100}]);
+  assert.deepEqual((await q.feed().json()).scores, [{id, spot: 'st-cloud:manual-pad', skater: 'Clip skater', trick: 'Kickflip', points: 3100, provisional: 0, created: list.clips[0].created}]);
 });
 
 test('Third Lair clips enter review and publish to their own obstacle', async t => {
@@ -391,5 +418,5 @@ test('Third Lair clips enter review and publish to their own obstacle', async t 
   assert.equal(clips[0].spotName, 'Five Stair (3rd Lair)');
   assert.deepEqual(await q.feed().json(), {pending: [{spot, count: 1}], scores: []});
   assert.equal(q.review({action: 'score', points: 3100}, id).status, 200);
-  assert.deepEqual((await q.feed().json()).scores, [{id, spot, skater: 'Clip skater', trick: 'Kickflip', points: 3100}]);
+  assert.deepEqual((await q.feed().json()).scores, [{id, spot, skater: 'Clip skater', trick: 'Kickflip', points: 3100, provisional: 0, created: clips[0].created}]);
 });

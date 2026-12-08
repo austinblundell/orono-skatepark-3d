@@ -1,3 +1,5 @@
+import {provisionalPoints} from './clip-http.mjs';
+
 export const reviewPage = `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Crown clip review · Orono Park</title>
@@ -33,6 +35,7 @@ export const reviewScript = `(() => {
     item.querySelector('small').textContent = [new Date(clip.created).toLocaleString(), clip.duration.toFixed(1) + ' s',
       clip.state === 'pending' ? 'Score pending review' : clip.trick,
       clip.state === 'scored' ? clip.points.toLocaleString() + ' pts' : '',
+      clip.provisional ? 'Provisional score, awaiting votes' : '',
       clip.state === 'pending' ? (clip.notified ? 'Email sent' : 'Email queued') : ''].filter(Boolean).join(' · ');
     item.querySelector('video').src = '/review/media/' + clip.id;
     const form = item.querySelector('form');
@@ -42,7 +45,7 @@ export const reviewScript = `(() => {
     form.innerHTML = '<label>Trick name<input name="trick" type="text" maxlength="80"></label><label>Score (pts)<input name="points" type="number" inputmode="numeric" required min="0" step="1" max="99999999"></label><button type="submit"></button><button type="button"></button>';
     form.elements.trick.value = (pending ? clip.submittedTrick : clip.trick) ?? '';
     form.elements.trick.required = clip.submittedTrick != null || clip.trick != null;
-    form.elements.points.value = (pending ? clip.suggestedPoints : clip.points) ?? '';
+    form.elements.points.value = pending ? ${provisionalPoints} : clip.points;
     form.querySelector('[type=submit]').textContent = pending ? 'Publish score & clip' : 'Save changes';
     form.querySelector('[type=button]').textContent = pending ? 'Reject clip' : 'Remove published clip';
     async function decide(data) {

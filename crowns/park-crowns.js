@@ -53,7 +53,7 @@ window.MobParkCrowns = (() => {
           <button type="button" class="crown-close" aria-label="Close park crowns">×</button></div>
         <div class="crown-title-row"><img class="crown-medal" alt="" hidden>
           <div><p class="crown-kicker" hidden></p><h2 id="crown-title" tabindex="-1">Park crowns</h2>
-            <p class="crown-record" hidden>Score to beat <strong></strong></p></div></div>
+            <p class="crown-record" hidden>Newest clip <strong></strong></p></div></div>
         <p class="crown-detail" hidden></p>
       </header>
       <div class="crown-body"></div>
@@ -172,11 +172,13 @@ window.MobParkCrowns = (() => {
     function updateRecords() {
       winner = null;
       for (const {spot} of pins) for (const entry of boardOf(spot)?.entries || []) {
-        if (Number.isFinite(entry.points) && (!winner || entry.points > winner.entry.points)) winner = {spot, entry};
+        if (Number.isFinite(entry.points) && (!winner || entry.points > winner.entry.points ||
+            (entry.points === winner.entry.points && MobCrownClips.newestFirst(entry, winner.entry) < 0))) winner = {spot, entry};
       }
       paintFamily();
       for (const {spot, button} of pins) {
-        const leader = boardOf(spot)?.entries[0], edition = editionOf(spot);
+        const edition = editionOf(spot);
+        const leader = edition === 'royal' ? winner.entry : boardOf(spot)?.entries[0];
         let name = spot.name + (edition === 'standard' ? '' : ' · ' + editions[edition]);
         if (spot.suggested) name = spot.name + ' · ' + spot.detail.split(' · ')[0];
         if (leader) name = spot.name + (edition === 'royal' ? ' · Park record' : '') + ' · ' + score.format(leader.points) + ' pts';
@@ -336,7 +338,7 @@ window.MobParkCrowns = (() => {
           <span class="crown-run-points"></span></div>
           <p class="crown-line"></p><p class="crown-receipt"></p>`;
         card.querySelector('strong').textContent = '#' + (i + 1) + ' ' + entry.skater;
-        card.querySelector('.crown-run-points').textContent = score.format(entry.points) + ' pts';
+        MobCrownClips.showScore(card, entry);
         card.querySelector('.crown-line').textContent = entry.tricks.map(t =>
           (t.held == null ? t.name : t.name + ' ' + t.held + ' s') + (t.sure === false ? '?' : '')).join(' › ');
         card.querySelector('.crown-receipt').textContent = receipt(entry);
@@ -382,7 +384,7 @@ window.MobParkCrowns = (() => {
         return;
       }
       suggestions.details(body, dialog, spot, refreshSuggestions);
-      if (editionOf(spot) === 'royal') {
+      if (editionOf(spot) === 'royal' && !winner.entry.provisional) {
         const note = document.createElement('p'); note.className = 'crown-condition';
         note.textContent = winner.entry.skater + ' holds the park record crown for the park’s highest judged score: ' + score.format(winner.entry.points) + ' pts.';
         body.append(note);

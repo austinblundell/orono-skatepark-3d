@@ -1,5 +1,6 @@
 export const MiB = 1024 * 1024;
 export const maxFile = 50_000_000;
+export const provisionalPoints = 300;
 export const day = 24 * 60 * 60 * 1000;
 export const cors = {
   'Access-Control-Allow-Origin': '*',

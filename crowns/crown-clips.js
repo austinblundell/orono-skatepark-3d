@@ -22,7 +22,8 @@ window.MobCrownClips = (() => {
       const scores = new Map();
       for (const clip of data.scores) {
         if (!scores.has(clip.spot)) scores.set(clip.spot, []);
-        scores.get(clip.spot).push({clipId: clip.id, skater: clip.skater, trick: clip.trick, points: clip.points});
+        scores.get(clip.spot).push({clipId: clip.id, skater: clip.skater, trick: clip.trick, points: clip.points,
+          created: clip.created, provisional: clip.provisional});
       }
       entries = scores;
       unavailable = false;
@@ -36,10 +37,13 @@ window.MobCrownClips = (() => {
     });
     return loading;
   }
+  function newestFirst(a, b) {
+    return (b.created ?? 0) - (a.created ?? 0) || (a.clipId || '').localeCompare(b.clipId || '');
+  }
   function board(spot, original) {
     const clips = entries.get(spot.id);
     if (!clips?.length) return original;
-    return {...original, entries: [...(original?.entries || []), ...clips].sort((a, b) => b.points - a.points)};
+    return {...original, entries: [...(original?.entries || []), ...clips].sort(newestFirst)};
   }
   function update(section) {
     const ids = [section.dataset.spot, ...(section.dataset.previousSpots || '').split(' ').filter(Boolean)];
@@ -147,12 +151,21 @@ window.MobCrownClips = (() => {
     update(section);
     return section;
   }
+  function showScore(card, entry) {
+    card.querySelector('.crown-run-points').textContent = entry.points.toLocaleString('en-US') + ' pts';
+    if (entry.provisional) {
+      const note = document.createElement('p');
+      note.className = 'crown-score-status';
+      note.textContent = 'Provisional score, awaiting votes';
+      card.querySelector('.crown-run-head').after(note);
+    }
+  }
   function card(entry, rank) {
     const el = document.createElement('article');
     el.className = 'crown-run';
     el.innerHTML = '<div class="crown-run-head"><strong></strong><span class="crown-real">Reviewed</span><span class="crown-run-points"></span></div><video controls playsinline preload="none"></video>';
     el.querySelector('strong').textContent = '#' + rank + ' ' + entry.skater;
-    el.querySelector('.crown-run-points').textContent = entry.points.toLocaleString('en-US') + ' pts';
+    showScore(el, entry);
     const player = el.querySelector('video');
     if (entry.trick) {
       const line = document.createElement('p');
@@ -164,5 +177,5 @@ window.MobCrownClips = (() => {
     player.setAttribute('aria-label', 'Reviewed clip by ' + entry.skater);
     return el;
   }
-  return {board, form, card, sync};
+  return {board, form, card, sync, showScore, newestFirst};
 })();

@@ -48,7 +48,7 @@
     <button class="crown-close" type="button" aria-label="Close park crowns">×</button></div>
     <div class="crown-title-row"><img class="crown-medal" src="crowns/f31-gold.png" alt="">
     <div><p class="crown-kicker"></p><h2 id="crown-title" tabindex="-1"></h2>
-    <p class="crown-record">Score to beat <strong></strong></p></div></div><p class="crown-detail"></p></header>
+    <p class="crown-record">Newest clip <strong></strong></p></div></div><p class="crown-detail"></p></header>
     <div class="crown-body"></div>`;
   document.body.append(lightbox);
   const find = (sel) => lightbox.querySelector(sel);
@@ -98,7 +98,7 @@
     if (!clipStore || spot.suggested) return [];
     return [queueId(spot.id), ...queueAliases(spot.id)]
       .flatMap((id) => clipStore.board({ id }, { entries: [] }).entries)
-      .sort((a, b) => b.points - a.points);
+      .sort(clipStore.newestFirst);
   }
   // The old SVG and the survey orthophoto share 1,020 image matches.
   // Keep old saved moves and draft points in their geographic locations.
@@ -191,13 +191,14 @@
       'corner-quarter',
       'wedge',
     ];
-    let winner, high = -Infinity;
+    let winner, best;
     for (const s of spots) {
       s.clips = clips(s);
       for (const entry of s.clips) {
-        if (Number.isFinite(entry.points) && entry.points > high) {
+        if (Number.isFinite(entry.points) && (!best || entry.points > best.points ||
+            (entry.points === best.points && clipStore.newestFirst(entry, best) < 0))) {
           winner = s;
-          high = entry.points;
+          best = entry;
         }
       }
     }
@@ -207,7 +208,7 @@
       const label = [s.name];
       if (s.edition === 'royal') label.push('Park record');
       else if (!s.clips.length && s.edition !== 'standard') label.push(editions[s.edition]);
-      if (s.clips.length) label.push(fmt.format(s.clips[0].points) + ' pts');
+      if (s.clips.length) label.push(fmt.format(s === winner ? best.points : s.clips[0].points) + ' pts');
       s.target.dataset.name = label.join(' · ');
       s.target.setAttribute('aria-label', s.target.dataset.name + ' leaderboard');
     }

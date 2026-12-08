@@ -139,7 +139,7 @@ dialog.crown-dialog {
 .crown-real { padding: 1px 7px; border: 1px solid #7f754b; border-radius: 4px; color: var(--gold); font-size: 11px; font-weight: 650; }
 .crown-run-points { margin-left: auto; color: var(--gold); font: 650 14px/1.4 ui-monospace, Menlo, monospace; }
 .crown-dialog .crown-line { margin: 7px 0 2px; font-size: 14px; }
-.crown-dialog .crown-receipt { margin: 0; color: var(--ash); font-size: 12px; }
+.crown-dialog .crown-receipt, .crown-dialog .crown-score-status { margin: 0; color: var(--ash); font-size: 12px; }
 .crown-watch { display: inline-flex; align-items: center; min-height: 44px; color: var(--gold); font-size: 13px; font-weight: 650; text-underline-offset: 3px; }
 .crown-watch:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 @media (min-height: 850px) {

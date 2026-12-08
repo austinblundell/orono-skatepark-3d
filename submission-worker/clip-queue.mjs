@@ -2,7 +2,7 @@ import '../crowns/crown-spots.js';
 import '../crowns/crown-records.js';
 import '../st-cloud/spots.js';
 import thirdLairSpots from '../third-lair/clip-spots.json' with {type: 'json'};
-import {MiB, day, maxFile, json, fail, readBytes, readJSON, digest} from './clip-http.mjs';
+import {MiB, day, maxFile, provisionalPoints, json, fail, readBytes, readJSON, digest} from './clip-http.mjs';
 import {sign, sessionCookie} from './review-auth.mjs';
 import {inspectClip} from './clip-media.mjs';
 
@@ -51,7 +51,7 @@ export class ClipQueue {
         id TEXT PRIMARY KEY, spot TEXT NOT NULL, spotName TEXT NOT NULL, skater TEXT NOT NULL,
         size INTEGER NOT NULL, state TEXT NOT NULL, created INTEGER NOT NULL,
         duration REAL, mime TEXT, hash TEXT, points INTEGER, notified INTEGER NOT NULL DEFAULT 0,
-        submittedTrick TEXT, suggestedPoints INTEGER, trick TEXT,
+        submittedTrick TEXT, suggestedPoints INTEGER, trick TEXT, provisional INTEGER NOT NULL DEFAULT 0,
         UNIQUE (spot, hash)
       );
       CREATE INDEX IF NOT EXISTS active_clip_tickets ON clips(created) WHERE state IN ('reserved','uploading');
@@ -65,11 +65,19 @@ export class ClipQueue {
       INSERT OR IGNORE INTO clip_emails (id,spot) SELECT id,spot FROM clips WHERE state='pending' AND notified=0;
     `);
     // Older submissions can still be reviewed with their original footage.
-    if (!this.sql.exec('PRAGMA table_info(clips)').toArray().some(column => column.name === 'submittedTrick')) {
+    const columns = this.sql.exec('PRAGMA table_info(clips)').toArray().map(column => column.name);
+    if (!columns.includes('submittedTrick')) {
       ctx.storage.transactionSync(() => {
         this.sql.exec('ALTER TABLE clips ADD COLUMN submittedTrick TEXT');
         this.sql.exec('ALTER TABLE clips ADD COLUMN suggestedPoints INTEGER');
         this.sql.exec('ALTER TABLE clips ADD COLUMN trick TEXT');
+      });
+    }
+    // Reset published scores once. Later decisions must survive every restart.
+    if (!columns.includes('provisional')) {
+      ctx.storage.transactionSync(() => {
+        this.sql.exec('ALTER TABLE clips ADD COLUMN provisional INTEGER NOT NULL DEFAULT 0');
+        this.sql.exec("UPDATE clips SET points=?, provisional=1 WHERE state='scored'", provisionalPoints);
       });
     }
     // Bring pending submissions forward from the previous six-hour schedule.
@@ -235,23 +243,24 @@ export class ClipQueue {
 
   feed() {
     const pending = this.sql.exec("SELECT spot,COUNT(*) AS count FROM clips WHERE state='pending' GROUP BY spot").toArray();
-    const scores = this.sql.exec("SELECT id,spot,skater,trick,points FROM clips WHERE state='scored' ORDER BY points DESC,created,id").toArray();
+    const scores = this.sql.exec("SELECT id,spot,skater,trick,points,provisional,created FROM clips WHERE state='scored' ORDER BY created DESC,id").toArray();
     return json({pending, scores});
   }
 
   review(data, id) {
-    const clip = this.sql.exec('SELECT state,submittedTrick,suggestedPoints,trick,points FROM clips WHERE id=?', id).toArray()[0];
+    const clip = this.sql.exec('SELECT state,submittedTrick,suggestedPoints,trick,points,provisional FROM clips WHERE id=?', id).toArray()[0];
     if (!clip) return fail(404, 'This clip is no longer in the queue.');
     if (data?.action === 'score' || data?.action === 'edit') {
       const editing = data.action === 'edit';
       if (editing && clip.state !== 'scored') return fail(409, 'This clip has not been published.');
       if (data.trick !== undefined && !validTrick(data.trick)) return fail(400, 'Enter a trick name up to 80 characters.');
       const trick = data.trick === undefined ? (editing ? clip.trick : clip.submittedTrick) : data.trick.trim();
-      const points = data.points === undefined ? (editing ? clip.points : clip.suggestedPoints) : data.points;
+      const points = data.points === undefined ? (editing ? clip.points : provisionalPoints) : data.points;
       if (!validPoints(points)) return fail(400, 'Enter a score from 0 to 99,999,999 in whole points.');
       if (clip.state === 'scored' && clip.points === points && clip.trick === trick) return json({status: 'Scored'});
       if (!editing && clip.state !== 'pending') return fail(409, 'This clip has already been reviewed.');
-      this.sql.exec("UPDATE clips SET state='scored', trick=?, points=? WHERE id=?", trick, points, id);
+      const provisional = editing ? clip.provisional && points === clip.points : points === provisionalPoints;
+      this.sql.exec("UPDATE clips SET state='scored', trick=?, points=?, provisional=? WHERE id=?", trick, points, Number(provisional), id);
       return json({status: 'Scored'});
     }
     if ((data?.action === 'reject' && clip.state === 'pending') || (data?.action === 'remove' && clip.state === 'scored')) {
@@ -315,8 +324,8 @@ export class ClipQueue {
     }
     if (path === '/review/list') {
       return json({paused: Boolean(this.sql.exec('SELECT paused FROM control').one().paused),
-        clips: this.sql.exec(`SELECT id,spotName,skater,size,duration,submittedTrick,suggestedPoints,trick,points,state,created,notified FROM clips
-          WHERE state IN ('pending','scored') ORDER BY state,created DESC`).toArray()});
+        clips: this.sql.exec(`SELECT id,spotName,skater,size,duration,submittedTrick,suggestedPoints,trick,points,provisional,state,created,notified FROM clips
+          WHERE state IN ('pending','scored') ORDER BY state,created DESC,id`).toArray()});
     }
     if (path === '/review/intake') {
       const data = await readJSON(request);
