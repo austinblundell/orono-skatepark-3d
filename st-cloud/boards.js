@@ -388,7 +388,11 @@
       if (upload) body.append(upload);
     }
     if (!s.suggested && !upload) body.append(element('p', '', 'Clip uploads are unavailable.'));
-    for (const [i, entry] of s.clips.entries()) body.append(clipStore.card(entry, i + 1));
+    for (const [i, entry] of s.clips.entries()) {
+      const heading = clipStore.needsVotes?.(s.clips, i);
+      if (heading) body.append(heading);
+      body.append(clipStore.card(entry, i + 1));
+    }
     const actions = element('div', 'crown-review-actions');
     actions.append(
       action('Find on map', () => {

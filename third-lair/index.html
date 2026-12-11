@@ -4459,7 +4459,8 @@ window.MobCrownClips = (() => {
 .crown-vote-status a{color:inherit;font-weight:650;text-underline-offset:2px}
 .crown-vote-math{margin:6px 0 0;font-size:12px;line-height:1.45;opacity:.85}
 .crown-vote-math summary{cursor:pointer;font-weight:600}.crown-vote-math p{margin:4px 0}
-.crown-vote-math code{font:12px/1.4 ui-monospace,Menlo,monospace}`;
+.crown-vote-math code{font:12px/1.4 ui-monospace,Menlo,monospace}
+.crown-needs-votes{margin:16px 0 6px;font-size:13px;font-weight:650;letter-spacing:.02em;opacity:.75}`;
     document.head.append(style);
   }
   async function request(path, options) {
@@ -4476,7 +4477,9 @@ window.MobCrownClips = (() => {
     checked = Date.now();
     const standings = fetch(votesEndpoint + '/board', {credentials: 'omit', cache: 'no-store'})
       .then(response => response.ok ? response.json() : null).catch(() => null);
-    loading = Promise.all([request('', {cache: 'no-store'}), standings]).then(([data, board]) => {
+    loading = Promise.all([request('', {cache: 'no-store'}), standings]).then(([data, reply]) => {
+      // Standings from an older vote service have no score threshold and are ignored.
+      const board = reply?.rules?.scoredAt ? reply : null;
       rules = board?.rules || null;
       const next = JSON.stringify([data.scores, board?.clips]);
       waiting = new Map(data.pending.map(p => [p.spot, p.count]));
@@ -4484,10 +4487,10 @@ window.MobCrownClips = (() => {
       for (const clip of data.scores) {
         if (!scores.has(clip.spot)) scores.set(clip.spot, []);
         const standing = board?.clips?.[clip.id];
-        // A clip has no score until one of its matchups settles.
+        // A clip has no score until it has enough votes.
         scores.get(clip.spot).push({clipId: clip.id, skater: clip.skater, trick: clip.trick,
-          points: standing ? (standing.rounds ? standing.points : null) : clip.points, created: clip.created,
-          provisional: standing ? !standing.rounds : clip.provisional, standing});
+          points: standing ? standing.points : clip.points, created: clip.created,
+          provisional: standing ? !standing.scored : clip.provisional, standing});
       }
       entries = scores;
       unavailable = false;
@@ -4623,7 +4626,17 @@ window.MobCrownClips = (() => {
     update(section);
     return section;
   }
-  const pointsText = entry => entry?.points == null ? 'Unscored' : entry.points.toLocaleString('en-US') + ' pts';
+  // A score still settling wears a ~, a settled one is a plain number.
+  const pointsText = entry => entry?.points == null ? 'Unscored'
+    : (entry.standing?.scored && !entry.standing.settled ? '~' : '') + entry.points.toLocaleString('en-US') + ' pts';
+  // Clips without a score sit under a "Needs votes" heading below the ranked ones.
+  function needsVotes(entries, i) {
+    if (entries.findIndex(entry => entry.standing && !entry.standing.rank) !== i) return null;
+    const head = document.createElement('h4');
+    head.className = 'crown-needs-votes';
+    head.textContent = 'Needs votes';
+    return head;
+  }
   function showScore(card, entry) {
     card.querySelector('.crown-run-points').textContent = pointsText(entry);
     if (entry.provisional && !entry.standing) {
@@ -4634,43 +4647,45 @@ window.MobCrownClips = (() => {
     }
   }
   const pct = value => Math.round(value * 100) + '%';
-  const signed = value => (value >= 0 ? '+' : '−') + Math.abs(value).toFixed(1);
-  const votesWord = n => n + (n === 1 ? ' vote' : ' votes');
+  const fmt = value => value.toLocaleString('en-US');
+  const votesWord = n => fmt(n) + (n === 1 ? ' vote' : ' votes');
+  const more = n => fmt(n) + ' more ' + (n === 1 ? 'vote' : 'votes');
   function voteStatus(entry) {
     const s = entry.standing, line = document.createElement('p');
     line.className = 'crown-vote-status';
-    const add = (...parts) => line.append(...parts);
-    const open = s.matchups || [], m = open.reduce((best, x) => !best || x.needed < best.needed ? x : best, null);
-    if (m) add(m.needed + ' more ' + (m.needed === 1 ? 'vote' : 'votes') + ' needed');
-    else add('Waiting for another clip to vote against');
+    if (s.waiting) line.textContent = 'Waiting for another clip to vote against';
+    else if (!s.scored) line.textContent = more(s.needed) + ' needed';
+    else line.textContent = 'Still settling · ' + more(s.toSettle);
     return line;
   }
   function voteMath(entry) {
     const s = entry.standing, box = document.createElement('details');
     box.className = 'crown-vote-math';
-    box.innerHTML = '<summary>How these points were worked out</summary>';
+    box.innerHTML = '<summary></summary>';
+    box.querySelector('summary').textContent = s.scored ? 'How these points were worked out' : 'How this clip gets a score';
     const para = (...parts) => { const p = document.createElement('p'); p.append(...parts); box.append(p); };
     const code = text => { const c = document.createElement('code'); c.textContent = text; return c; };
-    const start = rules?.startPoints ?? 300, seats = rules?.seats ?? 5;
-    if (!s.math.length) para('No matchup has settled yet, so this clip is unscored. It enters the math at ' + start + ' points.');
-    for (const m of s.math) {
-      const step = m.k * (m.votes / seats) * (m.share - m.expected);
-      para(new Date(m.closed).toLocaleDateString(undefined, {month: 'short', day: 'numeric'}) + ', vs ' + m.opponent.trick +
-        ' by ' + m.opponent.skater + (m.opponent.sameSpot ? '' : ' (' + m.opponent.spot + ')') + ': ' + (m.votesFor > m.votesAgainst ? 'won ' : m.votesFor < m.votesAgainst ? 'lost ' : 'split ') +
-        m.votesFor + '–' + m.votesAgainst + ' (' + pct(m.share) + ' of ' + votesWord(m.votes) +
-        (m.testVotes ? ', ' + m.testVotes + ' from test profiles' : '') + '). Expected ' + pct(m.expected) + ' (' +
-        m.pointsBefore.toLocaleString('en-US') + ' vs ' + m.opponentPoints.toLocaleString('en-US') + ' pts). ',
-        code(m.k + ' × ' + m.votes + '/' + seats + ' × (' + pct(m.share) + ' − ' + pct(m.expected) + ') = ' + signed(step)),
-        ', rating ' + m.ratingBefore.toFixed(1) + ' → ' + m.ratingAfter.toFixed(1) + ' = ' + m.pointsAfter.toLocaleString('en-US') + ' pts.');
+    const scoredAt = rules?.scoredAt ?? 15, settledAt = rules?.settledAt ?? 30;
+    if (s.scored) para(fmt(s.points) + ' pts from ' + votesWord(s.votes) + '. Likely range ' + fmt(s.low) + '–' + fmt(s.high) +
+      ' pts: with many more votes, the score lands in this range 8 times in 10.');
+    else para(votesWord(s.votes) + ' so far. The score shows at ' + scoredAt + ' votes.');
+    const start = s.start;
+    para(start.from === 'reviewer' ? 'Starts from the reviewer’s score, ' + fmt(start.points) + ' pts.'
+      : start.from === 'trick' ? 'Starts from ' + fmt(start.points) + ' pts, the average of ' + start.clips + ' other ' + start.trick +
+        (start.clips === 1 ? ' clip' : ' clips') + ', pulled toward the site average.'
+      : 'Starts from ' + fmt(start.points) + ' pts, the site average, since no other clip has this trick yet.');
+    for (const p of s.pairs) {
+      const o = p.opponent;
+      para('vs ' + (o.trick || 'unnamed trick') + ' by ' + o.skater + (o.sameSpot ? '' : ' (' + o.spot + ')') + ': ' +
+        (p.votesFor > p.votesAgainst ? 'won ' : p.votesFor < p.votesAgainst ? 'lost ' : 'split ') + p.votesFor + '–' + p.votesAgainst +
+        (p.testVotes ? ' (' + p.testVotes + ' from test profiles)' : '') +
+        (p.expected == null ? '.' : '. At ' + fmt(s.points) + ' vs ' + fmt(o.points) + ' pts, it’s expected to win ' + pct(p.expected) + ' of votes.'));
     }
-    para('Every clip starts at ' + start + ' points. Points come from a rating: ',
-      code('points = 100 × 10^((rating − 200) / 400)'), ', so ' + start + ' points is rating ' + (rules ? rules.startRating.toFixed(1) : '390.8') + '.');
-    para('Every clip is matched against other clips on the site, same spot first. A matchup settles at ' + seats + ' votes, or after ' +
-      (rules?.hours ?? 48) + ' hours if it has at least one vote. Ratings then move by ',
-      code('K × (votes ÷ ' + seats + ') × (vote share − expected share)'),
-      '. K is ' + (rules?.kNew ?? 80) + ' for a clip’s first two matchups and ' + (rules?.kSettled ?? 40) +
-      ' after. Expected share comes from both clips’ points before the vote: ', code('mine ÷ (mine + theirs)'),
-      '. The crown goes to the best-scoring clip at each spot, and a clip alone at its spot keeps the crown whatever it scores.');
+    para('Chance A beats B = ', code('A² ÷ (A² + B²)'), ' with each clip’s points, so twice the points wins 4 votes in 5. Every vote counts right away: one fit of all ' +
+      votesWord(rules?.votes ?? 0) + ' on the site finds the points that best explain every result, starting each clip from its trick’s average. ' +
+      'A score shows at ' + scoredAt + ' votes and settles at ' + settledAt + '. No one casts more than ' + (rules?.votesPerClipEach ?? 5) +
+      ' votes on any one clip, so every score comes from at least 3 people. 300 pts is the site average.');
+    para('The crown goes to the best scored clip at each spot. A clip alone at its spot keeps the crown.');
     return box;
   }
   function card(entry, rank) {
@@ -4689,12 +4704,12 @@ window.MobCrownClips = (() => {
       line.textContent = entry.trick;
       player.before(line);
     }
-    if (s) player.before(...(s.rounds ? [] : [voteStatus(entry)]), voteMath(entry));
+    if (s) player.before(...(s.settled ? [] : [voteStatus(entry)]), voteMath(entry));
     player.src = endpoint + '/media/' + entry.clipId;
     player.setAttribute('aria-label', 'Reviewed clip by ' + entry.skater);
     return el;
   }
-  return {board, form, card, sync, showScore, pointsText, newestFirst, standingOrder, profiles, votesEndpoint, voteURL};
+  return {board, form, card, sync, showScore, pointsText, needsVotes, newestFirst, standingOrder, profiles, votesEndpoint, voteURL};
 })();
 
 // Orono's one-metre crown meshes and screen-space tether, in the surveyed park's metre coordinates.
@@ -4907,7 +4922,7 @@ window.HeritageMarkers = (() => {
     if(!activeBoardSpot)return;
     const entries=MobCrownClips.board(activeBoardSpot)?.entries||[];
     const clips=$("reviewed-clips"), record=board.querySelector(".crown-record");
-    clips.replaceChildren(...entries.map((entry,i)=>MobCrownClips.card(entry,i+1)));
+    clips.replaceChildren(...entries.flatMap((entry,i)=>[MobCrownClips.needsVotes(entries,i),MobCrownClips.card(entry,i+1)].filter(Boolean)));
     if(!entries.length)clips.textContent="No scores yet.";
     record.hidden=!entries.length;
     record.querySelector("strong").textContent=entries.length?MobCrownClips.pointsText(entries[0]):"";

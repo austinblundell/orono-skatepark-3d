@@ -78,7 +78,7 @@
   <section id="empty" hidden></section>
   <p id="status" role="status" aria-live="polite"></p>
 </main>
-<script src="crowns/crown-clips.js?v=votes5"></script>
+<script src="crowns/crown-clips.js?v=votes9"></script>
 <script>
 (() => {
   const clips = window.MobCrownClips, profiles = clips.profiles, api = clips.votesEndpoint;
@@ -203,10 +203,12 @@
     $('empty').hidden = Boolean(current);
     if (!current) {
       const c = data.counts, lines = [];
-      lines.push(c.open ? 'You’re caught up. No matchups are waiting for your vote.' : 'No matchups are open right now.');
-      if (c.voted) lines.push('You’ve voted in ' + c.voted + (c.voted === 1 ? ' open matchup' : ' open matchups') + '.');
-      if (c.own) lines.push(c.own + (c.own === 1 ? ' open matchup has' : ' open matchups have') + ' your own clip, so you can’t vote in ' + (c.own === 1 ? 'it' : 'them') + '.');
-      lines.push('Every published clip gets matched against others until it has met them all. New clips open new matchups.');
+      lines.push(c.voted || c.left || c.own || c.capped ? 'You’re caught up. You’ve voted in every matchup you can.' : 'No matchups yet. Voting opens once two clips are published.');
+      if (c.voted) lines.push('You’ve voted in ' + c.voted + (c.voted === 1 ? ' matchup' : ' matchups') + '.');
+      if (c.own) lines.push(c.own + (c.own === 1 ? ' matchup has' : ' matchups have') + ' your own clip, so you can’t vote in ' + (c.own === 1 ? 'it' : 'them') + '.');
+      if (c.capped) lines.push(c.capped + (c.capped === 1 ? ' matchup has' : ' matchups have') + ' a clip you’ve already voted on ' + data.perClip +
+        ' times. Other voters decide ' + (c.capped === 1 ? 'it' : 'those') + ', so no one person sets a clip’s score.');
+      lines.push('New clips open new matchups.');
       if (skipped.length) lines.push('You skipped ' + skipped.length + '.');
       $('empty').replaceChildren(...lines.map(text => { const p = document.createElement('p'); p.textContent = text; return p; }));
       if (skipped.length) {
@@ -221,9 +223,9 @@
     const [left, right] = current.sides;
     $('where').textContent = current.sameSpot ? left.park + ' · ' + left.spot : 'Two different spots';
     $('pair').replaceChildren(side('A', left, !current.sameSpot), side('B', right, !current.sameSpot));
-    const hoursLeft = Math.max(0, Math.ceil((current.deadline - Date.now()) / 3600000));
-    $('needed').textContent = current.needed + (current.needed === 1 ? ' more vote settles' : ' more votes settle') +
-      ' this matchup' + (current.votes ? ', or it settles in about ' + hoursLeft + ' h.' : '.');
+    const done = data.counts.voted;
+    $('needed').textContent = (done ? 'You’ve voted in ' + done + (done === 1 ? ' matchup' : ' matchups') + '. ' : '') +
+      'Each vote counts right away. Stop anytime.';
   }
 
   async function load() {

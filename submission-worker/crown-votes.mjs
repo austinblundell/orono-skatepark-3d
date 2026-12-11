@@ -1,24 +1,40 @@
-// Crown voting. Every published clip on the site is scored by head-to-head
-// matchups: skaters pick A or B, and a matchup settles at five votes, or after
-// 48 hours when it has at least one vote. Any two clips can meet, same spot
-// first. Each spot's crown is its highest-scoring clip; a clip alone at its
-// spot keeps the crown whatever it scores.
-// Ratings follow the crown scoring rules: points = 100 × 10^((rating − 200)/400).
+// Crown voting. Skaters pick the better of two published clips from anywhere on
+// the site, and every vote counts right away: one fit of all the votes finds the
+// scores that best explain who beat whom, starting each clip from its trick's
+// average. A clip shows a score after 15 votes and settles at 30. Each spot's
+// crown is its best scored clip; a clip alone at its spot keeps the crown.
+//
+// One person casts at most 5 votes on any one clip, so a score always comes from at
+// least 3 people. Each voter sees a clip at most twice in any 5 matchups in a row,
+// and never twice in a row, unless every pair they have left breaks that.
+//
+// Points are half as steep as vote odds. Chance A beats B = A² / (A² + B²), so a
+// clip with twice the points is expected to win 4 votes in 5. Inside, that is a
+// Bradley–Terry rating: points = 300 × 10^((rating − 390.8) / 800).
 import {json, fail, readJSON, digest, provisionalPoints} from './clip-http.mjs';
 
-export const seats = 5;
-export const hours = 48;
-export const kNew = 80, kSettled = 40;
-export const openPerClip = 5;
-// Owner-requested restarts of all voting. Add a new tag to wipe votes again.
-const resetTags = ['2026-12-11'];
-const windowMs = hours * 3600000;
+export const scoredAt = 15, settledAt = 30;
+// The most votes one person casts on any one clip.
+export const votesPerClipEach = 5;
+// A clip shows at most recentMost times in any recentWindow matchups in a row for one voter.
+const recentWindow = 5, recentMost = 2;
+// How far apart trick averages usually sit, and clips of one trick, in rating units.
+export const trickSpread = 200, clipSpread = 120;
+export const startRating = 200 + 400 * Math.log10(3);
+const logit = Math.LN10 / 400;
+// Pairs at the same spot decide crowns, so they are asked a little sooner.
+const sameSpotBoost = 1.25;
+// The likely range holds the score that unlimited votes would give 8 times in 10.
+const likely = 1.2816;
+// One-time changes, applied the first time the server starts with each tag:
+// 'wipe' deletes every vote; 'rescore' keeps the votes and rescores every clip.
+// 'fit-2026-12-11' started every score over when one fit of all votes replaced matchup steps.
+const upgrades = [['2026-12-11', 'wipe'], ['fit-2026-12-11', 'wipe']];
 export const siteURL = 'https://austinblundell.github.io/orono-skatepark-3d/';
 
-export const ratingOf = points => 200 + 400 * Math.log10(Math.max(points, 1) / 100);
-export const pointsOf = rating => Math.round(100 * 10 ** ((rating - 200) / 400));
-export const expectedShare = (mine, theirs) => 1 / (1 + 10 ** ((theirs - mine) / 400));
-const kFor = rounds => rounds < 2 ? kNew : kSettled;
+export const ratingOf = points => startRating + 800 * Math.log10(Math.max(points, 1) / provisionalPoints);
+export const pointsOf = rating => Math.round(provisionalPoints * 10 ** ((rating - startRating) / 800));
+export const winChance = (mine, theirs) => 1 / (1 + 10 ** ((theirs - mine) / 400));
 
 export function parkOf(spot) {
   if (spot.startsWith('st-cloud:')) return 'Heritage Park · St. Cloud';
@@ -26,24 +42,138 @@ export function parkOf(spot) {
   return 'Orono Park · Elk River';
 }
 const spotLabel = name => name.replace(/ \((St\. Cloud|3rd Lair)\)$/, '');
+const trickName = clip => clip.trick?.trim().replace(/\s+/g, ' ') || '';
+const trickKey = clip => trickName(clip) ? 'trick:' + trickName(clip).toLowerCase() : 'clip:' + clip.id;
 
-// Compares two sort keys item by item.
-function before(x, y) {
-  const i = x.findIndex((value, k) => value !== y[k]);
-  return i >= 0 && x[i] < y[i];
-}
 function hex(bytes) { return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join(''); }
 const hashToken = async token => digest(new TextEncoder().encode('voter/' + token));
 function validName(value) {
   return typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 40 &&
     !/[\u0000-\u001f\u007f-\u009f]/u.test(value);
 }
+// A small fixed number per voter and pair, so equally useful pairs reach different voters.
+function jitter(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return (h >>> 0) / 2 ** 32;
+}
+
+function cholesky(a, n) {
+  const l = new Float64Array(n * n);
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j <= i; j++) {
+      let s = a[i * n + j];
+      for (let k = 0; k < j; k++) s -= l[i * n + k] * l[j * n + k];
+      l[i * n + j] = i === j ? Math.sqrt(Math.max(s, 1e-12)) : s / l[j * n + j];
+    }
+  }
+  return l;
+}
+function solve(l, n, b) {
+  const y = new Float64Array(n), x = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    let s = b[i];
+    for (let k = 0; k < i; k++) s -= l[i * n + k] * y[k];
+    y[i] = s / l[i * n + i];
+  }
+  for (let i = n - 1; i >= 0; i--) {
+    let s = y[i];
+    for (let k = i + 1; k < n; k++) s -= l[k * n + i] * x[k];
+    x[i] = s / l[i * n + i];
+  }
+  return x;
+}
+function invert(l, n) {
+  const inverse = new Float64Array(n * n);
+  for (let j = 0; j < n; j++) {
+    const unit = new Float64Array(n);
+    unit[j] = 1;
+    solve(l, n, unit).forEach((value, i) => { inverse[i * n + j] = value; });
+  }
+  return inverse;
+}
+const softplus = x => x > 0 ? x + Math.log1p(Math.exp(-x)) : Math.log1p(Math.exp(x));
+
+// Clips without a reviewer's start, grouped by trick name.
+function trickGroups(clips) {
+  const groups = new Map();
+  clips.forEach((clip, i) => {
+    if (clip.start != null) return;
+    const key = trickKey(clip);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(i);
+  });
+  return groups;
+}
+
+// The ratings that best explain every vote, and how sure each one is. Votes
+// follow Bradley–Terry odds. Before votes, clips of one trick share a trick
+// average that sits about trickSpread from the site average, and each clip sits
+// about clipSpread from its trick's average. A score typed by the reviewer
+// replaces the trick average for that clip.
+export function fitRatings(clips, results, warm = new Map()) {
+  const n = clips.length, at = new Map(clips.map((clip, i) => [clip.id, i]));
+  const precision = new Float64Array(n * n), mean = new Float64Array(n).fill(startRating);
+  for (const members of trickGroups(clips).values()) {
+    const share = trickSpread ** 2 / (clipSpread ** 2 + members.length * trickSpread ** 2);
+    for (const i of members) for (const j of members) precision[i * n + j] = (Number(i === j) - share) / clipSpread ** 2;
+  }
+  clips.forEach((clip, i) => {
+    if (clip.start == null) return;
+    precision[i * n + i] = clipSpread ** -2;
+    mean[i] = clip.start;
+  });
+  const pairs = results.map(r => [at.get(r.a), at.get(r.b), r.aWins, r.bWins])
+    .filter(([i, j, x, y]) => i !== undefined && j !== undefined && x + y > 0);
+  const cost = theta => {
+    let total = 0;
+    for (const [i, j, x, y] of pairs) {
+      const gap = logit * (theta[i] - theta[j]);
+      total += x * softplus(-gap) + y * softplus(gap);
+    }
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) total += (theta[i] - mean[i]) * precision[i * n + j] * (theta[j] - mean[j]) / 2;
+    }
+    return total;
+  };
+  const slope = theta => {
+    const grad = new Float64Array(n), hess = Float64Array.from(precision);
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) grad[i] += precision[i * n + j] * (theta[j] - mean[j]);
+    for (const [i, j, x, y] of pairs) {
+      const p = 1 / (1 + Math.exp(-logit * (theta[i] - theta[j])));
+      const g = logit * ((x + y) * p - x), h = logit ** 2 * (x + y) * p * (1 - p);
+      grad[i] += g; grad[j] -= g;
+      hess[i * n + i] += h; hess[j * n + j] += h; hess[i * n + j] -= h; hess[j * n + i] -= h;
+    }
+    return {grad, hess};
+  };
+  // Newton steps, halved whenever a full step would fit the votes worse.
+  let theta = Float64Array.from(clips, (clip, i) => warm.get(clip.id) ?? mean[i]), fit = cost(theta);
+  for (let round = 0; round < 100 && n; round++) {
+    const {grad, hess} = slope(theta);
+    const move = solve(cholesky(hess, n), n, grad);
+    let scale = 1, next, after;
+    for (;;) {
+      next = theta.map((value, i) => value - scale * move[i]);
+      after = cost(next);
+      if (after <= fit || scale < 1e-6) break;
+      scale /= 2;
+    }
+    theta = next;
+    fit = after;
+    if (move.reduce((most, value) => Math.max(most, Math.abs(value)), 0) * scale < 1e-7) break;
+  }
+  return {theta, cov: n ? invert(cholesky(slope(theta).hess, n), n) : new Float64Array(0), mean};
+}
 
 export class CrownVotes {
   constructor(ctx, sql) {
     this.ctx = ctx;
     this.sql = sql;
+    this.model = null;
     const tables = new Set(sql.exec("SELECT name FROM sqlite_master WHERE type='table'").toArray().map(row => row.name));
+    // A matchup is a pair of clips. Its votes keep counting, and each voter votes once per pair.
+    // The columns after 'closed' hold results from the old one-off matchups and are no longer written.
     sql.exec(`
       CREATE TABLE IF NOT EXISTS voters (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, token TEXT UNIQUE NOT NULL, tester INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL
@@ -59,15 +189,17 @@ export class CrownVotes {
       );
     `);
     const columns = sql.exec('PRAGMA table_info(clips)').toArray().map(column => column.name);
-    if (!columns.includes('rating')) {
-      ctx.storage.transactionSync(() => {
+    ctx.storage.transactionSync(() => {
+      if (!columns.includes('rating')) {
         sql.exec('ALTER TABLE clips ADD COLUMN rating REAL');
         sql.exec('ALTER TABLE clips ADD COLUMN rounds INTEGER NOT NULL DEFAULT 0');
         sql.exec('ALTER TABLE clips ADD COLUMN voter TEXT');
-      });
-    }
+      }
+      // A score the reviewer types becomes where that clip starts, as a rating.
+      if (!columns.includes('start')) sql.exec('ALTER TABLE clips ADD COLUMN start REAL');
+    });
     // Same-spot challenges were replaced by site-wide matchups. Their votes are
-    // discarded once and every clip starts over at the provisional score.
+    // discarded once and every clip starts over.
     if (tables.has('challenges')) {
       ctx.storage.transactionSync(() => {
         sql.exec('DROP TABLE IF EXISTS ballots');
@@ -75,14 +207,15 @@ export class CrownVotes {
         sql.exec("UPDATE clips SET rating=NULL, rounds=0, points=?, provisional=1 WHERE state='scored'", provisionalPoints);
       });
     }
-    // Each tag wipes every vote and matchup once, the first time the server starts with it.
     sql.exec('CREATE TABLE IF NOT EXISTS vote_resets (tag TEXT PRIMARY KEY, at INTEGER NOT NULL)');
-    for (const tag of resetTags) {
+    for (const [tag, kind] of upgrades) {
       if (sql.exec('SELECT 1 FROM vote_resets WHERE tag=?', tag).toArray().length) continue;
       ctx.storage.transactionSync(() => {
-        sql.exec('DELETE FROM matchup_votes');
-        sql.exec('DELETE FROM matchups');
-        sql.exec("UPDATE clips SET rating=NULL, rounds=0, points=?, provisional=1 WHERE state='scored'", provisionalPoints);
+        if (kind === 'wipe') {
+          sql.exec('DELETE FROM matchup_votes');
+          sql.exec('DELETE FROM matchups');
+        }
+        sql.exec("UPDATE clips SET rating=NULL, start=NULL, rounds=0, points=?, provisional=1 WHERE state='scored'", provisionalPoints);
         sql.exec('INSERT INTO vote_resets (tag, at) VALUES (?, ?)', tag, Date.now());
       });
     }
@@ -107,182 +240,197 @@ export class CrownVotes {
     return {...voter, token};
   }
 
-  scored() {
-    return this.sql.exec(`SELECT id,spot,spotName,skater,trick,points,provisional,created,rating,rounds,voter
-      FROM clips WHERE state='scored' ORDER BY created,id`).toArray();
-  }
-
-  // An owner who edits a score on the review page sets the rating that score implies.
-  rating(clip) {
-    if (clip.rating === null || pointsOf(clip.rating) !== clip.points) return ratingOf(clip.points);
-    return clip.rating;
-  }
-
-  // The crown goes to the best voted clip at the spot. Until one has votes, the first clip holds it.
-  holderOf(clips) {
-    const ranked = clips.filter(clip => clip.rounds > 0);
-    if (!ranked.length) return clips[0] || null;
-    return ranked.reduce((best, clip) => this.rating(clip) > this.rating(best) ? clip : best);
-  }
-
-  // Opens matchups between clips that have not met, up to a few per clip at a
-  // time, so one voter can keep voting. Clips with the fewest votes go first,
-  // same spot before other spots, then the closest score. A matchup settles on
-  // the scores both clips have when it closes.
-  schedule(now) {
-    const clips = this.scored();
-    const load = new Map();
-    for (const row of this.sql.exec('SELECT a,b FROM matchups WHERE closed IS NULL').toArray()) {
-      for (const id of [row.a, row.b]) load.set(id, (load.get(id) || 0) + 1);
-    }
-    const met = new Set(this.sql.exec('SELECT a,b FROM matchups').toArray().map(row => row.a + '/' + row.b));
-    const pairs = [];
-    for (let i = 0; i < clips.length; i++) {
-      for (let j = i + 1; j < clips.length; j++) {
-        const [a, b] = clips[i].id < clips[j].id ? [clips[i], clips[j]] : [clips[j], clips[i]];
-        if (met.has(a.id + '/' + b.id)) continue;
-        pairs.push({a, b, key: [Math.min(a.rounds, b.rounds), Math.max(a.rounds, b.rounds), a.spot === b.spot ? 0 : 1,
-          Math.abs(this.rating(a) - this.rating(b)), Math.max(a.created, b.created)]});
-      }
-    }
-    // Fill the clips with the fewest open matchups first, so new clips are never starved.
-    const loadOf = clip => load.get(clip.id) || 0;
-    for (;;) {
-      let best = null, bestKey = null;
-      for (const pair of pairs) {
-        if (pair.used || loadOf(pair.a) >= openPerClip || loadOf(pair.b) >= openPerClip) continue;
-        const key = [Math.max(loadOf(pair.a), loadOf(pair.b)), loadOf(pair.a) + loadOf(pair.b), ...pair.key];
-        if (!bestKey || before(key, bestKey)) { best = pair; bestKey = key; }
-      }
-      if (!best) return;
-      best.used = true;
-      this.sql.exec('INSERT INTO matchups (a,b,opened) VALUES (?,?,?)', best.a.id, best.b.id, now);
-      load.set(best.a.id, loadOf(best.a) + 1);
-      load.set(best.b.id, loadOf(best.b) + 1);
-    }
-  }
-
-  // Settles finished matchups and opens new ones. Runs before every read.
-  sync(now = Date.now()) {
-    this.ctx.storage.transactionSync(() => {
-      for (const clip of this.sql.exec("SELECT id,points,rating FROM clips WHERE state='scored' AND rating IS NOT NULL").toArray()) {
-        if (pointsOf(clip.rating) !== clip.points) this.sql.exec('UPDATE clips SET rating=? WHERE id=?', ratingOf(clip.points), clip.id);
-      }
-      const open = this.sql.exec(`SELECT m.*, (SELECT COUNT(*) FROM matchup_votes v WHERE v.matchup=m.id) AS votes,
-        (SELECT COUNT(*) FROM clips c WHERE c.state='scored' AND c.id IN (m.a, m.b)) AS alive
-        FROM matchups m WHERE closed IS NULL`).toArray();
-      for (const matchup of open) {
-        if (matchup.alive < 2) {
-          this.sql.exec('DELETE FROM matchup_votes WHERE matchup=?', matchup.id);
-          this.sql.exec('DELETE FROM matchups WHERE id=?', matchup.id);
-        } else if (matchup.votes >= seats || (matchup.votes > 0 && now - matchup.opened >= windowMs)) {
-          this.settle(matchup.id, now);
+  // Scores every published clip from all the votes and saves the scores to the
+  // clips table. Runs before every read and after every vote; the fit is reused
+  // until a vote, a clip or a trick name changes.
+  sync() {
+    return this.ctx.storage.transactionSync(() => {
+      const clips = this.sql.exec(`SELECT id,spot,spotName,skater,trick,points,provisional,created,rating,start,voter
+        FROM clips WHERE state='scored' ORDER BY created,id`).toArray();
+      for (const clip of clips) {
+        // Saved scores always match their ratings, so a mismatch is a score the reviewer typed.
+        if (clip.rating === null ? !clip.provisional : pointsOf(clip.rating) !== clip.points) {
+          clip.start = ratingOf(clip.points);
+          this.sql.exec('UPDATE clips SET start=? WHERE id=?', clip.start, clip.id);
         }
       }
-      this.schedule(now);
+      const results = this.sql.exec(`SELECT m.id, m.a, m.b, COUNT(*) FILTER (WHERE v.pick='a') AS aWins,
+          COUNT(*) FILTER (WHERE v.pick='b') AS bWins, COUNT(*) FILTER (WHERE t.tester=1) AS tests
+        FROM matchups m JOIN matchup_votes v ON v.matchup=m.id LEFT JOIN voters t ON t.id=v.voter GROUP BY m.id ORDER BY m.id`).toArray();
+      const key = JSON.stringify([clips.map(clip => [clip.id, trickKey(clip), clip.start]), results.map(r => [r.id, r.aWins, r.bWins, r.tests])]);
+      if (this.model?.key !== key) this.model = this.score(clips, results, key);
+      const model = this.model;
+      model.clips = clips;
+      clips.forEach((clip, i) => {
+        const rating = model.theta[i], points = pointsOf(rating), provisional = Number(model.votes[i] < scoredAt);
+        if (clip.rating === rating && clip.points === points && clip.provisional === provisional) return;
+        this.sql.exec('UPDATE clips SET rating=?, points=?, provisional=? WHERE id=?', rating, points, provisional, clip.id);
+        Object.assign(clip, {rating, points, provisional});
+      });
+      return model;
     });
   }
 
-  settle(id, now) {
-    const matchup = this.sql.exec('SELECT * FROM matchups WHERE id=?', id).one();
-    const clip = clipId => this.sql.exec('SELECT id,skater,trick,spot,spotName,points,rating,rounds FROM clips WHERE id=?', clipId).one();
-    const a = clip(matchup.a), b = clip(matchup.b);
-    const tally = this.sql.exec(`SELECT COUNT(*) FILTER (WHERE pick='a') AS a, COUNT(*) FILTER (WHERE pick='b') AS b,
-      COUNT(*) FILTER (WHERE v.tester=1) AS tests FROM matchup_votes m LEFT JOIN voters v ON v.id=m.voter WHERE m.matchup=?`, id).one();
-    const votes = tally.a + tally.b;
-    const before = [this.rating(a), this.rating(b)];
-    const shift = (votes / seats) * (tally.a / votes - expectedShare(before[0], before[1]));
-    const k = [kFor(a.rounds), kFor(b.rounds)];
-    const after = [before[0] + k[0] * shift, before[1] - k[1] * shift];
-    for (const [row, rating] of [[a, after[0]], [b, after[1]]]) {
-      this.sql.exec('UPDATE clips SET rating=?, points=?, provisional=0, rounds=rounds+1 WHERE id=?', rating, pointsOf(rating), row.id);
+  score(clips, results, key) {
+    const previous = this.model;
+    const warm = new Map(previous ? previous.clips.map((clip, i) => [clip.id, previous.theta[i]])
+      : clips.filter(clip => clip.rating !== null).map(clip => [clip.id, clip.rating]));
+    const {theta, cov} = fitRatings(clips, results, warm);
+    const n = clips.length, at = new Map(clips.map((clip, i) => [clip.id, i]));
+    const votes = new Array(n).fill(0);
+    for (const r of results) {
+      const i = at.get(r.a), j = at.get(r.b);
+      if (i === undefined || j === undefined) continue;
+      votes[i] += r.aWins + r.bWins;
+      votes[j] += r.aWins + r.bWins;
     }
-    this.sql.exec(`UPDATE matchups SET closed=?, aVotes=?, bVotes=?, testVotes=?, aBefore=?, bBefore=?, aAfter=?, bAfter=?, aK=?, bK=?,
-      aTrick=?, bTrick=?, aSkater=?, bSkater=?, aSpot=?, bSpot=? WHERE id=?`, now, tally.a, tally.b, tally.tests, ...before, ...after, ...k,
-      a.trick, b.trick, a.skater, b.skater, spotLabel(a.spotName), spotLabel(b.spotName), id);
+    // Votes only show how clips compare, and 300 points is the site average, so
+    // each score's spread is measured against the site average.
+    const rowMean = Array.from({length: n}, (_, i) => cov.subarray(i * n, i * n + n).reduce((s, v) => s + v, 0) / n);
+    const grand = rowMean.reduce((s, v) => s + v, 0) / (n || 1);
+    const spread = rowMean.map((r, i) => Math.sqrt(Math.max(0, cov[i * n + i] - 2 * r + grand)));
+    return {key, clips, at, theta, cov, votes, spread, results, gains: null};
   }
 
-  // Public standings: every published clip's place at its spot, its open matchup and the arithmetic behind its points.
-  board() {
-    const clips = this.scored();
-    const byId = new Map(clips.map(clip => [clip.id, clip]));
-    const open = new Map();
-    for (const row of this.sql.exec(`SELECT m.id, m.a, m.b, m.opened,
-        (SELECT COUNT(*) FROM matchup_votes v WHERE v.matchup=m.id) AS votes FROM matchups m WHERE closed IS NULL
-        ORDER BY votes DESC, m.id`).toArray()) {
-      for (const id of [row.a, row.b]) {
-        if (!open.has(id)) open.set(id, []);
-        open.get(id).push(row);
+  // One more vote on the pair u = e(a) − e(b) shrinks the total spread of the
+  // scores, measured against the site average, by w·uᵀMu / (1 + w·uᵀΣu), where
+  // w is the vote's information and M = (CΣ)ᵀ(CΣ). Returns M.
+  gains(model) {
+    if (model.gains) return model.gains;
+    const n = model.clips.length, centred = Float64Array.from(model.cov);
+    for (let j = 0; j < n; j++) {
+      let s = 0;
+      for (let i = 0; i < n; i++) s += centred[i * n + j];
+      for (let i = 0; i < n; i++) centred[i * n + j] -= s / n;
+    }
+    const m = new Float64Array(n * n);
+    for (let i = 0; i < n; i++) {
+      for (let j = i; j < n; j++) {
+        let s = 0;
+        for (let k = 0; k < n; k++) s += centred[k * n + i] * centred[k * n + j];
+        m[i * n + j] = m[j * n + i] = s;
       }
     }
-    const history = new Map();
-    for (const m of this.sql.exec('SELECT * FROM matchups WHERE closed IS NOT NULL ORDER BY closed, id').toArray()) {
-      for (const side of ['a', 'b']) {
-        const other = side === 'a' ? 'b' : 'a';
-        const votes = m.aVotes + m.bVotes, mine = m[side + 'Before'], theirs = m[other + 'Before'];
-        const entry = {
-          matchup: m.id, closed: m.closed,
-          opponent: {trick: m[other + 'Trick'], skater: m[other + 'Skater'], spot: m[other + 'Spot'], sameSpot: m.aSpot === m.bSpot},
-          votesFor: m[side + 'Votes'], votesAgainst: m[other + 'Votes'], votes, testVotes: m.testVotes,
-          expected: expectedShare(mine, theirs), share: m[side + 'Votes'] / votes, k: m[side + 'K'],
-          ratingBefore: mine, ratingAfter: m[side + 'After'], pointsBefore: pointsOf(mine), pointsAfter: pointsOf(m[side + 'After']),
-          opponentPoints: pointsOf(theirs)
-        };
-        if (!history.has(m[side])) history.set(m[side], []);
-        history.get(m[side]).push(entry);
-      }
-    }
+    return model.gains = m;
+  }
+
+  // Where a clip's score starts before its own votes: the reviewer's score, or the
+  // average of the other clips of its trick pulled toward the site average.
+  startOf(model, i) {
+    const clip = model.clips[i];
+    if (clip.start != null) return {from: 'reviewer', points: pointsOf(clip.start)};
+    const others = [];
+    model.clips.forEach((other, j) => { if (j !== i && other.start == null && trickKey(other) === trickKey(clip)) others.push(j); });
+    if (!others.length) return {from: 'site', points: provisionalPoints};
+    const share = trickSpread ** 2 / (clipSpread ** 2 + others.length * trickSpread ** 2);
+    const rating = startRating + share * others.reduce((s, j) => s + model.theta[j] - startRating, 0);
+    return {from: 'trick', points: pointsOf(rating), clips: others.length, trick: trickName(clip)};
+  }
+
+  // Public standings: every clip's place at its spot, its score once it has enough
+  // votes, and the record behind it.
+  board(model) {
+    const {clips, theta, votes, spread} = model, n = clips.length;
+    const scored = i => votes[i] >= scoredAt;
     const bySpot = new Map();
-    for (const clip of clips) {
+    clips.forEach((clip, i) => {
       if (!bySpot.has(clip.spot)) bySpot.set(clip.spot, []);
-      bySpot.get(clip.spot).push(clip);
+      bySpot.get(clip.spot).push(i);
+    });
+    const pairsOf = new Map(clips.map(clip => [clip.id, []]));
+    for (const r of model.results) {
+      const i = model.at.get(r.a), j = model.at.get(r.b);
+      if (i === undefined || j === undefined) continue;
+      for (const [mine, other, won, lost] of [[i, j, r.aWins, r.bWins], [j, i, r.bWins, r.aWins]]) {
+        const o = clips[other];
+        pairsOf.get(clips[mine].id).push({
+          opponent: {trick: o.trick, skater: o.skater, spot: spotLabel(o.spotName), sameSpot: o.spot === clips[mine].spot,
+            points: scored(other) ? pointsOf(theta[other]) : null},
+          votesFor: won, votesAgainst: lost, testVotes: r.tests,
+          expected: scored(mine) && scored(other) ? winChance(theta[mine], theta[other]) : null
+        });
+      }
     }
     const result = {};
-    for (const spotClips of bySpot.values()) {
-      const holder = this.holderOf(spotClips);
-      const ranked = spotClips.filter(clip => clip.rounds > 0 || clip.id === holder.id)
-        .sort((a, b) => (b.id === holder.id) - (a.id === holder.id) || this.rating(b) - this.rating(a) || a.created - b.created);
-      for (const clip of spotClips) {
-        const rank = ranked.indexOf(clip) + 1;
-        const info = {status: rank === 1 ? 'crown' : rank ? 'ranked' : 'unranked', rank: rank || null,
-          rating: this.rating(clip), points: pointsOf(this.rating(clip)), rounds: clip.rounds,
-          alone: spotClips.length === 1, byDefault: clip.id === holder.id && clip.rounds === 0, math: history.get(clip.id) || []};
-        info.matchups = (open.get(clip.id) || []).map(m => {
-          const other = byId.get(m.a === clip.id ? m.b : m.a);
-          return {id: m.id, votes: m.votes, needed: seats - m.votes, deadline: m.opened + windowMs,
-            opponent: {trick: other.trick, spot: spotLabel(other.spotName), sameSpot: other.spot === clip.spot}};
-        });
-        result[clip.id] = info;
+    for (const members of bySpot.values()) {
+      // The crown goes to the best scored clip at the spot. Until one has a score, the first clip holds it.
+      const ranked = members.filter(scored).sort((x, y) => theta[y] - theta[x] || clips[x].created - clips[y].created);
+      if (!ranked.length) ranked.push(members[0]);
+      for (const i of members) {
+        const rank = ranked.indexOf(i) + 1, has = scored(i);
+        const pairs = pairsOf.get(clips[i].id).sort((x, y) => y.votesFor + y.votesAgainst - x.votesFor - x.votesAgainst);
+        result[clips[i].id] = {
+          status: rank === 1 ? 'crown' : rank ? 'ranked' : 'unscored', rank: rank || null,
+          alone: members.length === 1, byDefault: rank === 1 && !has,
+          votes: votes[i], scored: has, settled: votes[i] >= settledAt, waiting: n < 2,
+          needed: Math.max(0, scoredAt - votes[i]), toSettle: Math.max(0, settledAt - votes[i]),
+          points: has ? pointsOf(theta[i]) : null,
+          low: has ? pointsOf(theta[i] - likely * spread[i]) : null,
+          high: has ? pointsOf(theta[i] + likely * spread[i]) : null,
+          start: this.startOf(model, i), pairs
+        };
       }
     }
-    return {clips: result, rules: {seats, hours, kNew, kSettled, startPoints: provisionalPoints, startRating: ratingOf(provisionalPoints)}};
+    const total = votes.reduce((s, v) => s + v, 0) / 2;
+    return {clips: result, rules: {startPoints: provisionalPoints, scoredAt, settledAt, votesPerClipEach, votes: total, clips: n}};
   }
 
-  async next(data) {
+  // The next pair for this voter: the one whose vote would sharpen the scores
+  // most, never with the voter's own clip, a pair they already voted on, or a clip
+  // they have already voted on 5 times. A pair that would show a clip twice in a
+  // row, or a third time in 5 matchups, waits until no other pair is left.
+  async next(data, model) {
     const voter = await this.voter(data?.token);
     if (!voter) return fail(401, 'Set up your skater name to vote.');
-    const skipped = Array.isArray(data.skip) ? data.skip.filter(Number.isSafeInteger).slice(0, 200) : [];
-    const rows = this.sql.exec(`SELECT m.id, m.a, m.b, m.opened,
-        (SELECT COUNT(*) FROM matchup_votes v WHERE v.matchup=m.id) AS votes,
-        a.trick AS aTrick, b.trick AS bTrick, a.spot AS aSpot, b.spot AS bSpot, a.spotName AS aSpotName, b.spotName AS bSpotName,
-        a.voter AS aOwner, b.voter AS bOwner,
-        EXISTS (SELECT 1 FROM matchup_votes v WHERE v.matchup=m.id AND v.voter=?) AS voted
-      FROM matchups m JOIN clips a ON a.id=m.a JOIN clips b ON b.id=m.b
-      WHERE m.closed IS NULL ORDER BY votes DESC, m.opened, m.id`, voter.id).toArray();
-    const own = row => row.aOwner === voter.id || row.bOwner === voter.id;
-    const eligible = rows.filter(row => !row.voted && !own(row));
-    const fresh = eligible.filter(row => !skipped.includes(row.id));
-    const counts = {open: rows.length, voted: rows.filter(row => row.voted).length, own: rows.filter(own).length, waiting: fresh.length};
+    const skipped = new Set(Array.isArray(data.skip) ? data.skip.filter(Number.isSafeInteger).slice(0, 500) : []);
+    const ids = new Map(this.sql.exec('SELECT id,a,b FROM matchups').toArray().map(row => [row.a + '/' + row.b, row.id]));
+    // This voter's ballots, newest first.
+    const mine = this.sql.exec(`SELECT m.a, m.b FROM matchup_votes v JOIN matchups m ON m.id=v.matchup
+      WHERE v.voter=? ORDER BY v.created DESC, v.rowid DESC`, voter.id).toArray();
+    const voted = new Set(mine.map(row => row.a + '/' + row.b));
+    const appearances = rows => {
+      const count = new Map();
+      for (const row of rows) for (const clip of [row.a, row.b]) count.set(clip, (count.get(clip) || 0) + 1);
+      return clip => count.get(clip) || 0;
+    };
+    const each = appearances(mine), recent = appearances(mine.slice(0, recentWindow - 1));
+    const last = new Set(mine.length ? [mine[0].a, mine[0].b] : []);
+    // 0: fine; 1: the clip was in the voter's last matchup; 2: it would be a third showing in recentWindow matchups.
+    const repeatOf = clip => recent(clip) >= recentMost ? 2 : last.has(clip) ? 1 : 0;
+    const {clips, theta, cov} = model, n = clips.length, m = this.gains(model);
+    const counts = {voted: 0, left: 0, own: 0, capped: 0};
+    let best = null, bestGain = -1, bestRepeat = 3, preferred = null;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const [x, y] = clips[i].id < clips[j].id ? [i, j] : [j, i];
+        const key = clips[x].id + '/' + clips[y].id;
+        if (voted.has(key)) { counts.voted++; continue; }
+        if (clips[x].voter === voter.id || clips[y].voter === voter.id) { counts.own++; continue; }
+        if (each(clips[x].id) >= votesPerClipEach || each(clips[y].id) >= votesPerClipEach) { counts.capped++; continue; }
+        counts.left++;
+        const id = ids.get(key);
+        if (skipped.has(id)) continue;
+        if (id !== undefined && id === data.prefer) preferred = [x, y];
+        const p = 1 / (1 + Math.exp(-logit * (theta[x] - theta[y]))), w = logit ** 2 * p * (1 - p);
+        const shrink = m[x * n + x] + m[y * n + y] - 2 * m[x * n + y];
+        const spread = cov[x * n + x] + cov[y * n + y] - 2 * cov[x * n + y];
+        const gain = w * shrink / (1 + w * spread) * (clips[x].spot === clips[y].spot ? sameSpotBoost : 1) *
+          (1 + 1e-6 * jitter(voter.id + key));
+        const repeat = Math.max(repeatOf(clips[x].id), repeatOf(clips[y].id));
+        if (repeat < bestRepeat || (repeat === bestRepeat && gain > bestGain)) { best = [x, y]; bestGain = gain; bestRepeat = repeat; }
+      }
+    }
     const profile = {id: voter.id, name: voter.name, tester: Boolean(voter.tester)};
-    // Matchups closest to settling come first, so votes finish scores instead of spreading thin.
-    const row = (Number.isSafeInteger(data.prefer) && fresh.find(r => r.id === data.prefer)) || fresh[0];
-    if (!row) return json({voter: profile, counts, matchup: null});
-    const side = key => ({clip: row[key], trick: row[key + 'Trick'], spot: spotLabel(row[key + 'SpotName']), park: parkOf(row[key + 'Spot'])});
-    const sides = [side('a'), side('b')];
+    const pick = preferred || best;
+    if (!pick) return json({voter: profile, counts, perClip: votesPerClipEach, matchup: null});
+    const [a, b] = pick.map(i => clips[i]);
+    this.sql.exec('INSERT OR IGNORE INTO matchups (a,b,opened) VALUES (?,?,?)', a.id, b.id, Date.now());
+    const id = this.sql.exec('SELECT id FROM matchups WHERE a=? AND b=?', a.id, b.id).one().id;
+    const side = clip => ({clip: clip.id, trick: clip.trick, spot: spotLabel(clip.spotName), park: parkOf(clip.spot)});
+    const sides = [side(a), side(b)];
     // Each voter sees a fixed but independent A/B order.
-    if (parseInt((await digest(new TextEncoder().encode(row.id + '/' + voter.id))).slice(0, 2), 16) & 1) sides.reverse();
-    return json({voter: profile, counts, matchup: {id: row.id, votes: row.votes, needed: seats - row.votes,
-      deadline: row.opened + windowMs, sameSpot: row.aSpot === row.bSpot, sides}});
+    if (parseInt((await digest(new TextEncoder().encode(id + '/' + voter.id))).slice(0, 2), 16) & 1) sides.reverse();
+    return json({voter: profile, counts, perClip: votesPerClipEach, matchup: {id, sameSpot: a.spot === b.spot, sides}});
   }
 
   async ballot(data) {
@@ -290,14 +438,20 @@ export class CrownVotes {
     if (!voter) return fail(401, 'Set up your skater name to vote.');
     if (!Number.isSafeInteger(data.matchup) || typeof data.clip !== 'string') return fail(400, 'Choose clip A or clip B.');
     const result = this.ctx.storage.transactionSync(() => {
-      const matchup = this.sql.exec('SELECT * FROM matchups WHERE id=?', data.matchup).toArray()[0];
-      if (!matchup || matchup.closed !== null) return fail(409, 'That matchup has already been decided. Load the next one.');
+      const matchup = this.sql.exec('SELECT id,a,b FROM matchups WHERE id=?', data.matchup).toArray()[0];
+      const live = matchup ? this.sql.exec("SELECT voter FROM clips WHERE state='scored' AND id IN (?,?)", matchup.a, matchup.b).toArray() : [];
+      if (live.length < 2) return fail(409, 'One of those clips was removed. Load the next matchup.');
       const pick = data.clip === matchup.a ? 'a' : data.clip === matchup.b ? 'b' : null;
       if (!pick) return fail(400, 'That clip is not in this matchup.');
-      const owners = this.sql.exec('SELECT voter FROM clips WHERE id IN (?,?)', matchup.a, matchup.b).toArray();
-      if (owners.some(row => row.voter === voter.id)) return fail(403, 'You cannot vote on a matchup with your own clip.');
+      if (live.some(row => row.voter === voter.id)) return fail(403, 'You cannot vote on a matchup with your own clip.');
       const prior = this.sql.exec('SELECT pick FROM matchup_votes WHERE matchup=? AND voter=?', matchup.id, voter.id).toArray()[0];
       if (prior) return prior.pick === pick ? json({recorded: true}) : fail(409, 'You already voted in this matchup.');
+      const used = this.sql.exec(`SELECT COUNT(*) FILTER (WHERE m.a=? OR m.b=?) AS a, COUNT(*) FILTER (WHERE m.a=? OR m.b=?) AS b
+        FROM matchup_votes v JOIN matchups m ON m.id=v.matchup WHERE v.voter=?`,
+        matchup.a, matchup.a, matchup.b, matchup.b, voter.id).one();
+      if (Math.max(used.a, used.b) >= votesPerClipEach) {
+        return fail(409, 'You’ve already cast ' + votesPerClipEach + ' votes on one of these clips, so other voters decide the rest.');
+      }
       this.sql.exec('INSERT INTO matchup_votes (matchup,voter,pick,created) VALUES (?,?,?,?)', matchup.id, voter.id, pick, Date.now());
       return json({recorded: true});
     });
@@ -305,19 +459,26 @@ export class CrownVotes {
     return result;
   }
 
-  ownerList() {
-    const matchups = this.sql.exec(`SELECT m.*, a.trick AS aTrickNow, b.trick AS bTrickNow, a.skater AS aSkaterNow, b.skater AS bSkaterNow,
-        a.spotName AS aSpotNow, b.spotName AS bSpotNow
-      FROM matchups m LEFT JOIN clips a ON a.id=m.a LEFT JOIN clips b ON b.id=m.b ORDER BY (m.closed IS NULL) DESC, m.id DESC`).toArray();
-    const votes = this.sql.exec(`SELECT m.matchup, m.pick, m.created, v.name, v.tester FROM matchup_votes m
+  ownerList(model) {
+    const {clips, theta, votes, spread} = model;
+    const scores = clips.map((clip, i) => ({id: clip.id, trick: clip.trick, skater: clip.skater, spot: spotLabel(clip.spotName),
+      park: parkOf(clip.spot), votes: votes[i], points: pointsOf(theta[i]), low: pointsOf(theta[i] - likely * spread[i]),
+      high: pointsOf(theta[i] + likely * spread[i]), start: this.startOf(model, i)}));
+    const matchups = this.sql.exec(`SELECT m.id, m.a, m.b, m.aTrick, m.bTrick, m.aSkater, m.bSkater, m.aSpot, m.bSpot,
+        a.trick AS aTrickNow, b.trick AS bTrickNow, a.skater AS aSkaterNow, b.skater AS bSkaterNow,
+        a.spotName AS aSpotNow, b.spotName AS bSpotNow, (SELECT MAX(created) FROM matchup_votes v WHERE v.matchup=m.id) AS latest
+      FROM matchups m LEFT JOIN clips a ON a.id=m.a LEFT JOIN clips b ON b.id=m.b
+      WHERE EXISTS (SELECT 1 FROM matchup_votes v WHERE v.matchup=m.id) ORDER BY latest DESC LIMIT 300`).toArray();
+    const ballots = this.sql.exec(`SELECT m.matchup, m.pick, m.created, v.name, v.tester FROM matchup_votes m
       LEFT JOIN voters v ON v.id=m.voter ORDER BY m.created`).toArray();
     const voters = this.sql.exec(`SELECT v.id, v.name, v.tester, v.created, (SELECT COUNT(*) FROM matchup_votes m WHERE m.voter=v.id) AS ballots
       FROM voters v ORDER BY v.created DESC LIMIT 200`).toArray();
-    return {matchups: matchups.map(m => ({...m, ballots: votes.filter(v => v.matchup === m.id)})), voters};
+    return {clips: scores, matchups: matchups.map(m => ({...m, ballots: ballots.filter(b => b.matchup === m.id)})), voters,
+      rules: {scoredAt, settledAt, votesPerClipEach, startPoints: provisionalPoints}};
   }
 
   async owner(request, path) {
-    if (path === '/review/voting/list') { this.sync(); return json(this.ownerList()); }
+    if (path === '/review/voting/list') return json(this.ownerList(this.sync()));
     const data = await readJSON(request);
     if (path === '/review/voting/testers') {
       const count = data?.count;
@@ -334,7 +495,6 @@ export class CrownVotes {
       this.ctx.storage.transactionSync(() => {
         this.sql.exec('DELETE FROM matchup_votes');
         this.sql.exec('DELETE FROM matchups');
-        this.sql.exec("UPDATE clips SET rating=NULL, rounds=0, points=?, provisional=1 WHERE state='scored'", provisionalPoints);
       });
       this.sync();
       return json({reset: true});
@@ -345,8 +505,8 @@ export class CrownVotes {
   async fetch(request) {
     const path = new URL(request.url).pathname;
     if (path.startsWith('/review/voting/')) return this.owner(request, path);
-    this.sync();
-    if (path === '/votes/board') return json(this.board());
+    const model = this.sync();
+    if (path === '/votes/board') return json(this.board(model));
     const data = await readJSON(request);
     if (path === '/votes/profile') {
       if (data?.token !== undefined) {
@@ -357,7 +517,7 @@ export class CrownVotes {
       const {id, name, token} = await this.createVoter(data.name);
       return json({voter: {id, name, tester: false}, token}, 201);
     }
-    if (path === '/votes/next') return this.next(data);
+    if (path === '/votes/next') return this.next(data, model);
     if (path === '/votes/ballot') return this.ballot(data);
     return fail(404, 'Unknown route.');
   }

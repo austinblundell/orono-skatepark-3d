@@ -331,6 +331,8 @@ window.MobParkCrowns = (() => {
         return;
       }
       for (const [i, entry] of board.entries.entries()) {
+        const heading = MobCrownClips.needsVotes(board.entries, i);
+        if (heading) body.append(heading);
         if (entry.clipId) { body.append(MobCrownClips.card(entry, i + 1)); continue; }
         const card = document.createElement('article');
         card.className = 'crown-run';

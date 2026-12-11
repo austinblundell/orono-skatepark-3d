@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {DatabaseSync} from 'node:sqlite';
 import {ClipQueue} from './clip-queue.mjs';
-import {ratingOf, pointsOf, seats} from './crown-votes.mjs';
+import {ratingOf, pointsOf, winChance, fitRatings, startRating, scoredAt, settledAt, trickSpread, clipSpread, votesPerClipEach} from './crown-votes.mjs';
 
 function setup(t, before) {
   const db = new DatabaseSync(':memory:');
@@ -39,122 +39,217 @@ function setup(t, before) {
     return {status: response.status, data: await response.json()};
   };
   const profile = async name => (await call('/votes/profile', {name})).data;
-  const board = async () => (await call('/votes/board')).data.clips;
-  async function vote(picks) {
-    for (const [i, clip] of picks.entries()) {
-      const voter = await profile('Voter ' + Math.random());
-      const next = (await call('/votes/next', {token: voter.token})).data.matchup;
-      assert.equal((await call('/votes/ballot', {token: voter.token, matchup: next.id, clip})).status, 200, 'vote ' + i);
+  const board = async () => (await call('/votes/board')).data;
+  const pairId = (x, y) => {
+    const [a, b] = x < y ? [x, y] : [y, x];
+    db.prepare('INSERT OR IGNORE INTO matchups (a,b,opened) VALUES (?,?,0)').run(a, b);
+    return db.prepare('SELECT id FROM matchups WHERE a=? AND b=?').get(a, b).id;
+  };
+  let voters = 0;
+  // Each vote comes from a new voter, through the public ballot route.
+  async function votes(winner, loser, count = 1) {
+    for (let i = 0; i < count; i++) {
+      const voter = await profile('Voter ' + ++voters);
+      const reply = await call('/votes/ballot', {token: voter.token, matchup: pairId(winner, loser), clip: winner});
+      assert.equal(reply.status, 200, reply.data.message);
     }
   }
+  const stored = id => ({...db.prepare('SELECT rating,points,provisional,start FROM clips WHERE id=?').get(id)});
   const restart = () => new ClipQueue({storage, blockConcurrencyWhile: () => {}}, {});
-  return {q, db, publish, call, profile, board, vote, restart};
+  return {q, db, publish, call, profile, board, votes, pairId, stored, restart};
 }
 
-test('a lone clip holds its crown, and clips at different spots are matched against each other', async t => {
-  const {publish, board} = setup(t);
-  const henry = publish('henry-spot', 'Ollie', 'Henry');
-  let clips = await board();
-  assert.deepEqual([clips[henry].status, clips[henry].byDefault, clips[henry].matchups], ['crown', true, []]);
-  const brandon = publish('st-cloud:bank-ledge', 'Ollie', 'Brandon');
-  clips = await board();
-  assert.equal(clips[henry].matchups[0].id, clips[brandon].matchups[0].id);
-  assert.equal(clips[henry].matchups[0].opponent.sameSpot, false);
-  assert.equal(clips[brandon].status, 'crown');
+test('points are half as steep as vote odds', () => {
+  assert.equal(ratingOf(300), startRating);
+  for (const points of [1, 75, 300, 1000, 99_999]) assert.equal(pointsOf(ratingOf(points)), points);
+  // Chance A beats B = A² / (A² + B²): twice the points wins 4 votes in 5.
+  assert.ok(Math.abs(winChance(ratingOf(600), ratingOf(300)) - 0.8) < 1e-12);
+  // A clip that wins 99 votes in 100 has about 10 times the points.
+  assert.equal(pointsOf(startRating + 400 * Math.log10(99)), Math.round(300 * Math.sqrt(99)));
 });
 
-test('every pair opens at once with same-spot pairs first, so one voter can vote in all of them', async t => {
+test('the fit finds the ratings that best explain the votes, pulled toward the start', () => {
+  const clips = [{id: 'a', trick: 'Kickflip'}, {id: 'b', trick: 'Ollie'}];
+  const {theta} = fitRatings(clips, [{a: 'a', b: 'b', aWins: 8, bWins: 2}]);
+  const gap = theta[0] - theta[1];
+  // Votes alone would put 8–2 at 400·log10(4) ≈ 241 apart; the start pulls the gap in a little.
+  assert.ok(gap > 150 && gap < 400 * Math.log10(4));
+  assert.ok(Math.abs(theta[0] - startRating + (theta[1] - startRating)) < 1e-9, 'equal starts move equally');
+  // With different tricks, each clip starts at the site average with spread √(trick² + clip²), and the slope is flat at the fit.
+  const p = winChance(theta[0], theta[1]);
+  const slope = (theta[0] - startRating) / (trickSpread ** 2 + clipSpread ** 2) + Math.LN10 / 400 * (10 * p - 8);
+  assert.ok(Math.abs(slope) < 1e-9);
+});
+
+test('a lone clip holds its crown unscored, and any second clip on the site can be voted against it', async t => {
   const {publish, board, profile, call} = setup(t);
-  const first = publish('manny-pad', 'Nose Manual', 'Austin');
-  const other = publish('black-ledge', 'Kickflip', 'Tom');
-  const second = publish('manny-pad', 'Manual', 'Austin');
-  const clips = await board();
-  assert.deepEqual([clips[first].matchups.length, clips[other].matchups.length, clips[second].matchups.length], [2, 2, 2]);
+  const henry = publish('henry-spot', 'Ollie', 'Henry');
+  let clips = (await board()).clips;
+  const h = clips[henry];
+  assert.deepEqual([h.status, h.byDefault, h.scored, h.waiting, h.needed, h.points], ['crown', true, false, true, scoredAt, null]);
+  const brandon = publish('st-cloud:bank-ledge', 'Ollie', 'Brandon');
+  clips = (await board()).clips;
+  assert.deepEqual([clips[henry].waiting, clips[brandon].status], [false, 'crown']);
+  const voter = await profile('First voter');
+  const next = (await call('/votes/next', {token: voter.token})).data.matchup;
+  assert.deepEqual([next.sides.map(side => side.clip).sort(), next.sameSpot], [[henry, brandon].sort(), false]);
+});
+
+test('every vote counts right away and moves both clips', async t => {
+  const {publish, votes, stored, board} = setup(t);
+  const a = publish('manny-pad', 'Manual', 'Ana');
+  const b = publish('manny-pad', 'Kickflip', 'Ben');
+  await votes(b, a);
+  const clips = (await board()).clips;
+  assert.deepEqual([clips[a].votes, clips[b].votes], [1, 1]);
+  assert.ok(stored(b).points > 300 && stored(a).points < 300);
+  assert.deepEqual([stored(a).provisional, stored(b).provisional], [1, 1]);
+});
+
+test('a clip shows a score at 15 votes and settles at 30', async t => {
+  const {publish, votes, board, stored} = setup(t);
+  const a = publish('manny-pad', 'Kickflip', 'Ana');
+  const b = publish('black-ledge', 'Ollie', 'Ben');
+  await votes(a, b, 10);
+  await votes(b, a, scoredAt - 11);
+  let s = (await board()).clips[a];
+  assert.deepEqual([s.scored, s.needed, s.points, s.low, s.status, s.byDefault], [false, 1, null, null, 'crown', true]);
+  await votes(b, a);
+  s = (await board()).clips[a];
+  assert.deepEqual([s.scored, s.settled, s.needed, s.toSettle, s.byDefault], [true, false, 0, settledAt - scoredAt, false]);
+  assert.ok(s.low < s.points && s.points < s.high);
+  assert.deepEqual([s.points, stored(a).provisional], [stored(a).points, 0]);
+  assert.deepEqual([s.pairs[0].votesFor, s.pairs[0].votesAgainst], [10, 5]);
+  assert.ok(Math.abs(s.pairs[0].expected - winChance(stored(a).rating, stored(b).rating)) < 1e-12);
+  await votes(a, b, settledAt - scoredAt);
+  assert.equal((await board()).clips[a].settled, true);
+});
+
+test('a new clip starts from its trick’s average, and an unknown trick from the site average', async t => {
+  const {publish, votes, board, stored} = setup(t);
+  const k1 = publish('a', 'Kickflip', 'A'), k2 = publish('b', ' kickflip ', 'B'), ollie = publish('c', 'Ollie', 'C');
+  await votes(k1, ollie, 10);
+  await votes(k2, ollie, 10);
+  const k3 = publish('d', 'KICKFLIP', 'D'), heel = publish('e', 'Heelflip', 'E');
+  const clips = (await board()).clips;
+  assert.deepEqual([clips[k3].start.from, clips[k3].start.clips, clips[heel].start.from, clips[heel].start.points], ['trick', 2, 'site', 300]);
+  assert.ok(clips[k3].start.points > 300);
+  // With no votes of its own, a clip sits at its start.
+  assert.deepEqual([stored(k3).points, stored(heel).points], [clips[k3].start.points, 300]);
+});
+
+test('the next matchup goes to the clip whose score is least certain', async t => {
+  const {publish, votes, profile, call} = setup(t);
+  const [a, b, c] = [publish('s1', 'One', 'A'), publish('s2', 'Two', 'B'), publish('s3', 'Three', 'C')];
+  await votes(a, b, 6);
+  await votes(b, c, 6);
+  await votes(c, a, 6);
+  const fresh = publish('s4', 'Four', 'D');
+  const voter = await profile('Next voter');
+  const next = (await call('/votes/next', {token: voter.token})).data.matchup;
+  assert.ok(next.sides.some(side => side.clip === fresh));
+});
+
+test('a voter votes once per pair, never on their own clip, until every pair is done', async t => {
+  const {publish, profile, call, pairId} = setup(t);
+  const owner = await profile('Ben');
+  const mine = publish('manny-pad', 'Tre flip', 'Ben', owner.voter.id);
+  const a = publish('manny-pad', 'Nose Manual', 'Austin'), b = publish('black-ledge', 'Kickflip', 'Tom');
+  let reply = (await call('/votes/next', {token: owner.token})).data;
+  assert.deepEqual([reply.counts, reply.matchup.sides.map(side => side.clip).sort()], [{voted: 0, left: 1, own: 2, capped: 0}, [a, b].sort()]);
+  assert.equal((await call('/votes/ballot', {token: owner.token, matchup: pairId(mine, a), clip: mine})).status, 403);
+  assert.equal((await call('/votes/ballot', {token: owner.token, matchup: reply.matchup.id, clip: a})).status, 200);
+  reply = (await call('/votes/next', {token: owner.token})).data;
+  assert.deepEqual([reply.matchup, reply.counts], [null, {voted: 1, left: 0, own: 2, capped: 0}]);
   const voter = await profile('Busy voter');
-  const seen = [];
+  const seen = new Set();
   for (;;) {
     const next = (await call('/votes/next', {token: voter.token})).data.matchup;
     if (!next) break;
-    seen.push(next.sameSpot);
-    await call('/votes/ballot', {token: voter.token, matchup: next.id, clip: next.sides[0].clip});
+    assert.ok(!seen.has(next.id));
+    seen.add(next.id);
+    const clip = next.sides[0].clip;
+    assert.equal((await call('/votes/ballot', {token: voter.token, matchup: next.id, clip})).status, 200);
+    assert.equal((await call('/votes/ballot', {token: voter.token, matchup: next.id, clip})).status, 200, 'the same vote again is fine');
+    assert.equal((await call('/votes/ballot', {token: voter.token, matchup: next.id, clip: next.sides[1].clip})).status, 409);
   }
-  assert.deepEqual(seen, [true, false, false]);
+  assert.equal(seen.size, 3);
 });
 
-test('each clip is in at most five open matchups at a time', async t => {
-  const {publish, board} = setup(t);
-  const ids = Array.from({length: 8}, (_, i) => publish('spot-' + i, 'Trick ' + i, 'Skater ' + i));
-  const clips = await board();
-  assert.ok(ids.every(id => clips[id].matchups.length <= 5 && clips[id].matchups.length >= 4));
-});
-
-test('five votes settle a matchup with the published Elo math, and the best clip at a spot holds the crown', async t => {
-  const {publish, board, vote, profile, call} = setup(t);
-  const holder = publish('manny-pad', 'Nose Manual', 'Austin');
-  const owner = await profile('Ben');
-  const newer = publish('manny-pad', 'Tre flip', 'Ben', owner.voter.id);
-  assert.equal((await call('/votes/next', {token: owner.token})).data.matchup, null, 'owners skip their own matchup');
-  assert.equal((await call('/votes/ballot', {token: owner.token, matchup: 1, clip: newer})).status, 403);
-  await vote([newer, newer, newer, newer, holder]);
-  const clips = await board();
-  const start = ratingOf(300);
-  // Equal ratings expect 50%. 80% of 5 votes: 80 × 5/5 × (0.8 − 0.5) = +24 rating.
-  assert.ok(Math.abs(clips[newer].rating - (start + 24)) < 1e-9);
-  assert.ok(Math.abs(clips[holder].rating - (start - 24)) < 1e-9);
-  assert.equal(clips[newer].points, pointsOf(start + 24));
-  assert.deepEqual([clips[newer].status, clips[holder].status, clips[holder].rank], ['crown', 'ranked', 2]);
-  assert.deepEqual([clips[newer].math[0].votesFor, clips[newer].math[0].votesAgainst, clips[newer].math[0].expected, clips[newer].math[0].k], [4, 1, 0.5, 80]);
-});
-
-test('a clip alone at its spot keeps the crown even after losing votes', async t => {
-  const {publish, board, vote} = setup(t);
-  const henry = publish('henry-spot', 'Ollie', 'Henry');
-  const tom = publish('black-ledge', 'Kickflip', 'Tom');
-  await vote([tom, tom, tom, tom, tom]);
-  const clips = await board();
-  assert.ok(clips[henry].points < 300);
-  assert.deepEqual([clips[henry].status, clips[henry].rank, clips[henry].alone], ['crown', 1, true]);
-});
-
-test('after 48 hours a matchup settles on the votes it has, scaled by votes over five', async t => {
-  const {q, db, publish, call, profile, board} = setup(t);
-  publish('manny-pad', 'Kickflip', 'Ana');
-  const later = publish('manny-pad', 'Heelflip', 'Ben');
-  const opened = Date.now();
-  q.votes.sync(opened);
-  const voter = await profile('Only voter');
-  await call('/votes/ballot', {token: voter.token, matchup: 1, clip: later});
-  q.votes.sync(opened + 47 * 3600000);
-  assert.equal(db.prepare('SELECT closed FROM matchups').get().closed, null);
-  q.votes.sync(opened + 48 * 3600000 + 1000);
-  // One vote of five: 80 × 1/5 × (1 − 0.5) = +8 rating.
-  assert.ok(Math.abs((await board())[later].rating - (ratingOf(300) + 8)) < 1e-9);
-});
-
-test('a matchup with no votes stays open past 48 hours', async t => {
-  const {q, db, publish} = setup(t);
-  publish('manny-pad', 'Kickflip', 'Ana');
-  publish('manny-pad', 'Heelflip', 'Ben');
-  q.votes.sync(0);
-  q.votes.sync(100 * 3600000);
-  assert.equal(db.prepare('SELECT closed FROM matchups').get().closed, null);
-});
-
-test('every pair meets once, so voting continues until all clips have met', async t => {
-  const {publish, vote, db, board} = setup(t);
-  const ids = [publish('a', 'One', 'A'), publish('b', 'Two', 'B'), publish('c', 'Three', 'C')];
-  for (let round = 0; round < 3; round++) {
-    await board();
-    const open = db.prepare('SELECT a,b FROM matchups WHERE closed IS NULL').get();
-    await vote(Array(seats).fill(open.a));
+test('one person casts at most 5 votes on any one clip', async t => {
+  const {publish, profile, call, pairId} = setup(t);
+  const clips = Array.from({length: 8}, (_, i) => publish('spot-' + i, 'Trick ' + i, 'Skater ' + i));
+  const voter = await profile('Keen voter');
+  const per = new Map(), done = new Set();
+  let reply;
+  for (;;) {
+    reply = (await call('/votes/next', {token: voter.token})).data;
+    if (!reply.matchup) break;
+    const {id, sides} = reply.matchup;
+    for (const side of sides) per.set(side.clip, (per.get(side.clip) || 0) + 1);
+    done.add(id);
+    assert.equal((await call('/votes/ballot', {token: voter.token, matchup: id, clip: sides[0].clip})).status, 200);
   }
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM matchups').get().n, 3);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM matchups WHERE closed IS NULL').get().n, 0);
-  assert.ok(ids.every(id => db.prepare('SELECT rounds FROM clips WHERE id=?').get(id).rounds === 2));
+  // Eight clips have 7 opponents each, so the voter runs into the limit before running out of pairs.
+  assert.equal(Math.max(...per.values()), votesPerClipEach);
+  assert.deepEqual([reply.counts.left, reply.counts.capped > 0, reply.perClip], [0, true, votesPerClipEach]);
+  // A sixth vote on a full clip is refused even when asked for directly.
+  const full = [...per].find(([, count]) => count === votesPerClipEach)[0];
+  const other = clips.find(clip => clip !== full && !done.has(pairId(full, clip)));
+  assert.equal((await call('/votes/ballot', {token: voter.token, matchup: pairId(full, other), clip: full})).status, 409);
 });
 
-test('test profiles are marked and a reset restores provisional scores', async t => {
-  const {q, db, publish, call, board} = setup(t);
+test('a voter sees a clip at most twice in any 5 matchups, and never twice in a row', async t => {
+  const {publish, votes, profile, call} = setup(t);
+  const old = Array.from({length: 13}, (_, i) => publish('spot-' + i, 'Trick ' + i, 'Skater ' + i));
+  for (let i = 0; i < old.length; i++) await votes(old[i], old[(i + 1) % old.length], 3);
+  // A new clip is the least certain, so without the rule it would fill nearly every matchup.
+  const fresh = publish('spot-new', 'New trick', 'Newcomer');
+  const voter = await profile('Keen voter');
+  const shown = [];
+  for (let k = 0; k < 15; k++) {
+    const {matchup} = (await call('/votes/next', {token: voter.token})).data;
+    shown.push(matchup.sides.map(side => side.clip));
+    assert.equal((await call('/votes/ballot', {token: voter.token, matchup: matchup.id, clip: matchup.sides[0].clip})).status, 200);
+  }
+  assert.ok(shown[0].includes(fresh));
+  for (let k = 1; k < shown.length; k++) assert.ok(!shown[k].some(clip => shown[k - 1].includes(clip)), 'a clip twice in a row');
+  for (let k = 0; k + 5 <= shown.length; k++) {
+    const window = shown.slice(k, k + 5).flat();
+    for (const clip of new Set(window)) assert.ok(window.filter(c => c === clip).length <= 2, 'a clip three times in 5 matchups');
+  }
+});
+
+test('on a board of a few clips the variety rule gives way, so every pair can still be voted', async t => {
+  const {publish, profile, call} = setup(t);
+  for (let i = 0; i < 4; i++) publish('spot-' + i, 'Trick ' + i, 'Skater ' + i);
+  const voter = await profile('Keen voter');
+  let count = 0;
+  for (;;) {
+    const {matchup} = (await call('/votes/next', {token: voter.token})).data;
+    if (!matchup) break;
+    assert.equal((await call('/votes/ballot', {token: voter.token, matchup: matchup.id, clip: matchup.sides[0].clip})).status, 200);
+    count++;
+  }
+  assert.equal(count, 6);
+});
+
+test('the crown goes to the best scored clip at the spot, never an unscored one', async t => {
+  const {publish, votes, board} = setup(t);
+  const older = publish('manny-pad', 'Manual', 'Ana');
+  const scoredClip = publish('manny-pad', 'Kickflip', 'Ben');
+  const other = publish('black-ledge', 'Ollie', 'Cal');
+  await votes(scoredClip, other, 12);
+  await votes(other, scoredClip, 3);
+  await votes(older, scoredClip, 10);
+  const clips = (await board()).clips;
+  assert.deepEqual([clips[scoredClip].status, clips[scoredClip].rank, clips[older].status, clips[older].rank, clips[older].scored],
+    ['crown', 1, 'unscored', null, false]);
+  assert.deepEqual([clips[other].status, clips[other].alone, clips[other].byDefault], ['crown', true, false]);
+});
+
+test('test profiles are marked, and a reset clears every vote', async t => {
+  const {q, db, publish, call, board, stored} = setup(t);
   publish('manny-pad', 'Kickflip', 'Ana');
   const later = publish('manny-pad', 'Heelflip', 'Ben');
   const owner = (path, body) => q.fetch(new Request('https://park.test' + path, body ? {method: 'POST',
@@ -167,21 +262,74 @@ test('test profiles are marked and a reset restores provisional scores', async t
     assert.equal(next.voter.tester, true);
     await call('/votes/ballot', {token: tester.token, matchup: next.matchup.id, clip: later});
   }
-  assert.equal((await board())[later].math[0].testVotes, 5);
-  assert.equal((await owner('/review/voting/list')).matchups.find(m => m.closed).ballots.length, 5);
+  const standings = await board();
+  assert.deepEqual([standings.clips[later].pairs[0].testVotes, standings.rules.votes], [5, 5]);
+  const list = await owner('/review/voting/list');
+  assert.deepEqual([list.matchups[0].ballots.length, list.clips.find(c => c.id === later).votes], [5, 5]);
+  assert.ok(stored(later).points > 300);
   await owner('/review/voting/reset', {confirm: 'reset'});
-  assert.deepEqual({...db.prepare('SELECT points,provisional,rounds FROM clips WHERE id=?').get(later)}, {points: 300, provisional: 1, rounds: 0});
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM matchup_votes').get().n, 0);
+  assert.deepEqual([stored(later).points, stored(later).provisional, (await board()).clips[later].votes], [300, 1, 0]);
 });
 
-test('an owner score edit sets the rating that score implies', async t => {
-  const {q, db, publish, board} = setup(t);
+test('a score the reviewer types becomes where the clip starts', async t => {
+  const {q, db, publish, votes, board, stored} = setup(t);
   const clip = publish('manny-pad', 'Kickflip', 'Ana');
-  db.prepare('UPDATE clips SET rating=?, rounds=1 WHERE id=?').run(ratingOf(300), clip);
+  const rival = publish('manny-pad', 'Ollie', 'Ben');
+  await board();
   q.review({action: 'edit', points: 1000}, clip);
-  const clips = await board();
-  assert.equal(clips[clip].points, 1000);
-  assert.ok(Math.abs(clips[clip].rating - 600) < 1e-9);
+  let clips = (await board()).clips;
+  assert.deepEqual([clips[clip].start, stored(clip).points], [{from: 'reviewer', points: 1000}, 1000]);
+  await votes(rival, clip, 3);
+  clips = (await board()).clips;
+  assert.ok(stored(clip).points < 1000 && stored(clip).points > 300);
+  assert.deepEqual(clips[clip].start, {from: 'reviewer', points: 1000}, 'the start stays after votes');
+  // A score typed when publishing sets the start the same way.
+  const typed = publish('black-ledge', 'Tre flip', 'Cal');
+  db.prepare('UPDATE clips SET points=2000, provisional=0 WHERE id=?').run(typed);
+  assert.deepEqual((await board()).clips[typed].start, {from: 'reviewer', points: 2000});
+  assert.equal(stored(typed).points, 2000);
+});
+
+test('a removed clip’s votes stop counting', async t => {
+  const {q, publish, votes, board, call, profile, pairId} = setup(t);
+  const a = publish('manny-pad', 'Kickflip', 'Ana'), b = publish('manny-pad', 'Ollie', 'Ben'), c = publish('black-ledge', 'Manual', 'Cal');
+  await votes(a, b, 4);
+  await votes(a, c, 2);
+  q.review({action: 'remove'}, b);
+  const clips = (await board()).clips;
+  assert.deepEqual([clips[a].votes, clips[b]], [2, undefined]);
+  const voter = await profile('Late voter');
+  assert.equal((await call('/votes/ballot', {token: voter.token, matchup: pairId(a, b), clip: a})).status, 409);
+});
+
+test('the switch to one fit deletes every vote and starts every score over, once', async t => {
+  const oldPoints = rating => Math.round(100 * 10 ** ((rating - 200) / 400));
+  const {db, board, stored} = setup(t, db => {
+    db.exec(`CREATE TABLE clips (id TEXT PRIMARY KEY, spot TEXT NOT NULL, spotName TEXT NOT NULL, skater TEXT NOT NULL,
+      size INTEGER NOT NULL, state TEXT NOT NULL, created INTEGER NOT NULL, duration REAL, mime TEXT, hash TEXT, points INTEGER,
+      notified INTEGER NOT NULL DEFAULT 0, submittedTrick TEXT, suggestedPoints INTEGER, trick TEXT, provisional INTEGER NOT NULL DEFAULT 0,
+      rating REAL, rounds INTEGER NOT NULL DEFAULT 0, voter TEXT, UNIQUE (spot, hash));
+      CREATE TABLE voters (id TEXT PRIMARY KEY, name TEXT NOT NULL, token TEXT UNIQUE NOT NULL, tester INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
+      CREATE TABLE matchups (id INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT NOT NULL, b TEXT NOT NULL, opened INTEGER NOT NULL, closed INTEGER,
+        aVotes INTEGER, bVotes INTEGER, testVotes INTEGER, aBefore REAL, bBefore REAL, aAfter REAL, bAfter REAL, aK INTEGER, bK INTEGER,
+        aTrick TEXT, bTrick TEXT, aSkater TEXT, bSkater TEXT, aSpot TEXT, bSpot TEXT, CHECK (a < b), UNIQUE (a, b));
+      CREATE TABLE matchup_votes (matchup INTEGER NOT NULL, voter TEXT NOT NULL, pick TEXT NOT NULL CHECK(pick IN ('a','b')),
+        created INTEGER NOT NULL, PRIMARY KEY(matchup, voter));
+      CREATE TABLE vote_resets (tag TEXT PRIMARY KEY, at INTEGER NOT NULL);
+      INSERT INTO vote_resets VALUES ('2026-12-11', 1);
+      INSERT INTO clips (id,spot,spotName,skater,size,state,created,trick,points,provisional,rating,rounds)
+        VALUES ('x','s','S','A',1,'scored',1,'Kickflip',${oldPoints(424)},0,424,1), ('y','s','S','B',1,'scored',2,'Ollie',${oldPoints(357.7)},0,357.7,1);
+      INSERT INTO voters VALUES ('v1','One','t1',0,1), ('v2','Two','t2',0,1), ('v3','Three','t3',0,1), ('v4','Four','t4',0,1), ('v5','Five','t5',0,1);
+      INSERT INTO matchups (id,a,b,opened,closed,aVotes,bVotes) VALUES (1,'x','y',1,2,4,1);
+      INSERT INTO matchup_votes VALUES (1,'v1','a',1), (1,'v2','a',1), (1,'v3','a',1), (1,'v4','a',1), (1,'v5','b',1);`);
+  });
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM matchup_votes').get().n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM matchups').get().n, 0);
+  assert.deepEqual([stored('x'), stored('y')], [{rating: null, points: 300, provisional: 1, start: null}, {rating: null, points: 300, provisional: 1, start: null}]);
+  const clips = (await board()).clips;
+  assert.deepEqual([clips.x.votes, clips.x.scored, stored('x').points, stored('x').start], [0, false, 300, null]);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vote_resets').get().n, 2);
 });
 
 test('the old same-spot challenge votes are discarded once and scores start over', async t => {
@@ -191,18 +339,19 @@ test('the old same-spot challenge votes are discarded once and scores start over
       notified INTEGER NOT NULL DEFAULT 0, submittedTrick TEXT, suggestedPoints INTEGER, trick TEXT, provisional INTEGER NOT NULL DEFAULT 0,
       rating REAL, rounds INTEGER NOT NULL DEFAULT 0, voter TEXT, UNIQUE (spot, hash));
       CREATE TABLE challenges (id INTEGER PRIMARY KEY); CREATE TABLE ballots (challenge INTEGER);
-      INSERT INTO clips (id,spot,spotName,skater,size,state,created,points,provisional,rating,rounds) VALUES ('x','s','S','A',1,'scored',1,314,0,${ratingOf(314)},1);`);
+      INSERT INTO clips (id,spot,spotName,skater,size,state,created,points,provisional,rating,rounds) VALUES ('x','s','S','A',1,'scored',1,314,0,400,1);`);
   });
   assert.deepEqual({...db.prepare("SELECT points,provisional,rating,rounds FROM clips WHERE id='x'").get()}, {points: 300, provisional: 1, rating: null, rounds: 0});
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('challenges','ballots')").get().n, 0);
 });
 
-test('a reset tag wipes votes once, and votes cast after it survive restarts', async t => {
-  const {db, publish, vote, restart} = setup(t);
+test('upgrade tags run once, and votes cast after them survive restarts', async t => {
+  const {db, publish, votes, restart, board} = setup(t);
   const a = publish('manny-pad', 'Kickflip', 'Ana');
-  publish('manny-pad', 'Heelflip', 'Ben');
-  await vote(Array(seats).fill(a));
+  const b = publish('manny-pad', 'Heelflip', 'Ben');
+  await votes(a, b, 3);
   restart();
-  assert.equal(db.prepare('SELECT rounds FROM clips WHERE id=?').get(a).rounds, 1);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vote_resets').get().n, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM matchup_votes').get().n, 3);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vote_resets').get().n, 2);
+  assert.equal((await board()).clips[a].votes, 3);
 });
