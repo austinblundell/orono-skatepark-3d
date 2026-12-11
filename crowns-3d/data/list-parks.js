@@ -160002,5 +160002,31 @@ window.MOB_PARKS.parks.push(...[
    "lng": -108.850062
   },
   "ground": 1917.8
- }
+ },
+{
+ "listNo": 1169,
+ "kind": "outdoor",
+ "mapsQuery": "Pecos Park, Thornton, Colorado",
+ "id": "co-thornton-pecos-park-skatepark",
+ "name": "Pecos Park Skatepark",
+ "town": "Thornton, Colorado",
+ "clipPrefix": "co-thornton-pecos-park-skatepark:",
+ "aliases": {},
+ "photos": [],
+ "localClips": {},
+ "check": "no crowns",
+ "note": "Added by hand: not on the OpenStreetMap list. A public air photo shows a small skate slab west of the playground; not checked on site. No crowns placed here yet; you can add crowns by hand.",
+ "centre": {
+  "lat": 39.87067,
+  "lng": -105.0049
+ },
+ "ground": 1638.7,
+ "view": {
+  "range": 110,
+  "tilt": 56,
+  "heading": 30,
+  "close": 30
+ },
+ "crowns": []
+}
 ]);
