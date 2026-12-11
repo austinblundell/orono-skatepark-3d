@@ -4,9 +4,10 @@ import {DatabaseSync} from 'node:sqlite';
 import {ClipQueue} from './clip-queue.mjs';
 import {ratingOf, pointsOf, seats} from './crown-votes.mjs';
 
-function setup(t) {
+function setup(t, before) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
+  before?.(db);
   const storage = {
     sql: {
       databaseSize: 0,
@@ -29,7 +30,7 @@ function setup(t) {
   const publish = (spot, trick, skater, voter = null) => {
     const id = crypto.randomUUID();
     db.prepare(`INSERT INTO clips (id,spot,spotName,skater,size,state,created,trick,points,provisional,voter)
-      VALUES (?,?,?,?,1,'scored',?,?,300,1,?)`).run(id, spot, 'Shop Ledge (3rd Lair)', skater, clock++, trick, voter);
+      VALUES (?,?,?,?,1,'scored',?,?,300,1,?)`).run(id, spot, spot + ' name', skater, clock++, trick, voter);
     return id;
   };
   const call = async (path, body) => {
@@ -38,110 +39,144 @@ function setup(t) {
     return {status: response.status, data: await response.json()};
   };
   const profile = async name => (await call('/votes/profile', {name})).data;
-  return {q, db, publish, call, profile};
+  const board = async () => (await call('/votes/board')).data.clips;
+  async function vote(picks) {
+    for (const [i, clip] of picks.entries()) {
+      const voter = await profile('Voter ' + Math.random());
+      const next = (await call('/votes/next', {token: voter.token})).data.matchup;
+      assert.equal((await call('/votes/ballot', {token: voter.token, matchup: next.id, clip})).status, 200, 'vote ' + i);
+    }
+  }
+  return {q, db, publish, call, profile, board, vote};
 }
 
-test('the first clip holds the crown by default and a second clip opens a challenge', async t => {
-  const {publish, call} = setup(t);
-  const first = publish('third-lair:shop-ledge', 'Kickflip', 'Ana');
-  let board = (await call('/votes/board')).data;
-  assert.equal(board.clips[first].status, 'crown');
-  assert.equal(board.clips[first].byDefault, true);
-  assert.equal(board.clips[first].points, 300);
-  const second = publish('third-lair:shop-ledge', 'Heelflip', 'Ben');
-  board = (await call('/votes/board')).data;
-  assert.equal(board.clips[second].status, 'challenging');
-  assert.deepEqual([board.clips[second].challenge.votes, board.clips[second].challenge.needed], [0, seats]);
-  assert.equal(board.clips[first].challenge.role, 'holder');
+test('a lone clip holds its crown, and clips at different spots are matched against each other', async t => {
+  const {publish, board} = setup(t);
+  const henry = publish('henry-spot', 'Ollie', 'Henry');
+  let clips = await board();
+  assert.deepEqual([clips[henry].status, clips[henry].byDefault, clips[henry].matchup], ['crown', true, undefined]);
+  const brandon = publish('st-cloud:bank-ledge', 'Ollie', 'Brandon');
+  clips = await board();
+  assert.equal(clips[henry].matchup.id, clips[brandon].matchup.id);
+  assert.equal(clips[henry].matchup.opponent.sameSpot, false);
+  assert.equal(clips[brandon].status, 'crown');
 });
 
-test('five votes settle a challenge with the published Elo math, and the winner takes the crown', async t => {
-  const {publish, call, profile} = setup(t);
-  const holder = publish('third-lair:shop-ledge', 'Kickflip', 'Ana');
+test('same-spot pairs come first, and open matchups never share a clip', async t => {
+  const {publish, board} = setup(t);
+  const first = publish('manny-pad', 'Nose Manual', 'Austin');
+  const other = publish('black-ledge', 'Kickflip', 'Tom');
+  const second = publish('manny-pad', 'Manual', 'Austin');
+  const clips = await board();
+  assert.equal(clips[first].matchup.id, clips[second].matchup.id);
+  assert.equal(clips[other].matchup, undefined);
+});
+
+test('five votes settle a matchup with the published Elo math, and the best clip at a spot holds the crown', async t => {
+  const {publish, board, vote, profile, call} = setup(t);
+  const holder = publish('manny-pad', 'Nose Manual', 'Austin');
   const owner = await profile('Ben');
-  const challenger = publish('third-lair:shop-ledge', 'Tre flip', 'Ben', owner.voter.id);
-  const third = publish('third-lair:shop-ledge', 'Ollie', 'Cy');
-  assert.equal((await call('/votes/next', {token: owner.token})).data.challenge, null, 'owners skip their own challenge');
-  const ownVote = await call('/votes/ballot', {token: owner.token, challenge: 1, clip: challenger});
-  assert.equal(ownVote.status, 403);
-  const picks = [challenger, challenger, challenger, challenger, holder];
-  for (const [i, clip] of picks.entries()) {
-    const voter = await profile('Voter ' + i);
-    const next = (await call('/votes/next', {token: voter.token})).data.challenge;
-    assert.deepEqual(next.sides.map(side => side.trick).sort(), ['Kickflip', 'Tre flip']);
-    assert.equal(next.needed, seats - i);
-    assert.equal((await call('/votes/ballot', {token: voter.token, challenge: next.id, clip})).status, 200);
-  }
-  const board = (await call('/votes/board')).data;
+  const newer = publish('manny-pad', 'Tre flip', 'Ben', owner.voter.id);
+  assert.equal((await call('/votes/next', {token: owner.token})).data.matchup, null, 'owners skip their own matchup');
+  assert.equal((await call('/votes/ballot', {token: owner.token, matchup: 1, clip: newer})).status, 403);
+  await vote([newer, newer, newer, newer, holder]);
+  const clips = await board();
   const start = ratingOf(300);
-  // Equal ratings expect 50%. Challenger got 80%: 80 × (0.8 − 0.5) = +24 rating.
-  assert.ok(Math.abs(board.clips[challenger].rating - (start + 24)) < 1e-9);
-  assert.ok(Math.abs(board.clips[holder].rating - (start - 24)) < 1e-9);
-  assert.equal(board.clips[challenger].points, pointsOf(start + 24));
-  assert.equal(board.clips[challenger].status, 'crown');
-  assert.equal(board.clips[holder].rank, 2);
-  const [math] = board.clips[challenger].math;
-  assert.deepEqual([math.votesFor, math.votesAgainst, math.expected, math.k], [4, 1, 0.5, 80]);
-  // The next clip in line now challenges the new holder.
-  assert.equal(board.clips[third].challenge.role, 'challenger');
-  assert.equal((await call('/votes/board')).data.clips[challenger].challenge.role, 'holder');
+  // Equal ratings expect 50%. 80% of 5 votes: 80 × 5/5 × (0.8 − 0.5) = +24 rating.
+  assert.ok(Math.abs(clips[newer].rating - (start + 24)) < 1e-9);
+  assert.ok(Math.abs(clips[holder].rating - (start - 24)) < 1e-9);
+  assert.equal(clips[newer].points, pointsOf(start + 24));
+  assert.deepEqual([clips[newer].status, clips[holder].status, clips[holder].rank], ['crown', 'ranked', 2]);
+  assert.deepEqual([clips[newer].math[0].votesFor, clips[newer].math[0].votesAgainst, clips[newer].math[0].expected, clips[newer].math[0].k], [4, 1, 0.5, 80]);
 });
 
-test('after 48 hours a challenge settles on the votes it has, scaled by votes over five', async t => {
-  const {q, db, publish, call, profile} = setup(t);
-  const holder = publish('third-lair:shop-ledge', 'Kickflip', 'Ana');
-  const challenger = publish('third-lair:shop-ledge', 'Heelflip', 'Ben');
+test('a clip alone at its spot keeps the crown even after losing votes', async t => {
+  const {publish, board, vote} = setup(t);
+  const henry = publish('henry-spot', 'Ollie', 'Henry');
+  const tom = publish('black-ledge', 'Kickflip', 'Tom');
+  await vote([tom, tom, tom, tom, tom]);
+  const clips = await board();
+  assert.ok(clips[henry].points < 300);
+  assert.deepEqual([clips[henry].status, clips[henry].rank, clips[henry].alone], ['crown', 1, true]);
+});
+
+test('after 48 hours a matchup settles on the votes it has, scaled by votes over five', async t => {
+  const {q, db, publish, call, profile, board} = setup(t);
+  publish('manny-pad', 'Kickflip', 'Ana');
+  const later = publish('manny-pad', 'Heelflip', 'Ben');
   const opened = Date.now();
   q.votes.sync(opened);
   const voter = await profile('Only voter');
-  await call('/votes/ballot', {token: voter.token, challenge: 1, clip: challenger});
+  await call('/votes/ballot', {token: voter.token, matchup: 1, clip: later});
   q.votes.sync(opened + 47 * 3600000);
-  assert.equal(db.prepare('SELECT closed FROM challenges').get().closed, null);
+  assert.equal(db.prepare('SELECT closed FROM matchups').get().closed, null);
   q.votes.sync(opened + 48 * 3600000 + 1000);
-  const board = (await call('/votes/board')).data;
   // One vote of five: 80 × 1/5 × (1 − 0.5) = +8 rating.
-  assert.ok(Math.abs(board.clips[challenger].rating - (ratingOf(300) + 8)) < 1e-9);
-  assert.equal(board.clips[holder].status, 'ranked');
+  assert.ok(Math.abs((await board())[later].rating - (ratingOf(300) + 8)) < 1e-9);
 });
 
-test('a challenge with no votes stays open past 48 hours', async t => {
+test('a matchup with no votes stays open past 48 hours', async t => {
   const {q, db, publish} = setup(t);
-  publish('third-lair:shop-ledge', 'Kickflip', 'Ana');
-  publish('third-lair:shop-ledge', 'Heelflip', 'Ben');
+  publish('manny-pad', 'Kickflip', 'Ana');
+  publish('manny-pad', 'Heelflip', 'Ben');
   q.votes.sync(0);
   q.votes.sync(100 * 3600000);
-  assert.equal(db.prepare('SELECT closed FROM challenges').get().closed, null);
+  assert.equal(db.prepare('SELECT closed FROM matchups').get().closed, null);
+});
+
+test('every pair meets once, so voting continues until all clips have met', async t => {
+  const {publish, vote, db, board} = setup(t);
+  const ids = [publish('a', 'One', 'A'), publish('b', 'Two', 'B'), publish('c', 'Three', 'C')];
+  for (let round = 0; round < 3; round++) {
+    await board();
+    const open = db.prepare('SELECT a,b FROM matchups WHERE closed IS NULL').get();
+    await vote(Array(seats).fill(open.a));
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM matchups').get().n, 3);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM matchups WHERE closed IS NULL').get().n, 0);
+  assert.ok(ids.every(id => db.prepare('SELECT rounds FROM clips WHERE id=?').get(id).rounds === 2));
 });
 
 test('test profiles are marked and a reset restores provisional scores', async t => {
-  const {q, db, publish, call} = setup(t);
-  publish('third-lair:shop-ledge', 'Kickflip', 'Ana');
-  const challenger = publish('third-lair:shop-ledge', 'Heelflip', 'Ben');
+  const {q, db, publish, call, board} = setup(t);
+  publish('manny-pad', 'Kickflip', 'Ana');
+  const later = publish('manny-pad', 'Heelflip', 'Ben');
   const owner = (path, body) => q.fetch(new Request('https://park.test' + path, body ? {method: 'POST',
     headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)} : {})).then(r => r.json());
   const made = await owner('/review/voting/testers', {count: 5});
   const packed = made.link.split('#testers=')[1].replace(/-/g, '+').replace(/_/g, '/');
   const testers = JSON.parse(atob(packed + '='.repeat((4 - packed.length % 4) % 4)));
-  assert.equal(testers.length, 5);
   for (const tester of testers) {
     const next = (await call('/votes/next', {token: tester.token})).data;
     assert.equal(next.voter.tester, true);
-    await call('/votes/ballot', {token: tester.token, challenge: next.challenge.id, clip: challenger});
+    await call('/votes/ballot', {token: tester.token, matchup: next.matchup.id, clip: later});
   }
-  const board = (await call('/votes/board')).data;
-  assert.equal(board.clips[challenger].math[0].testVotes, 5);
-  assert.equal((await owner('/review/voting/list')).challenges[0].ballots.length, 5);
+  assert.equal((await board())[later].math[0].testVotes, 5);
+  assert.equal((await owner('/review/voting/list')).matchups.find(m => m.closed).ballots.length, 5);
   await owner('/review/voting/reset', {confirm: 'reset'});
-  assert.deepEqual({...db.prepare("SELECT points,provisional,rounds FROM clips WHERE id=?").get(challenger)}, {points: 300, provisional: 1, rounds: 0});
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ballots').get().n, 0);
+  assert.deepEqual({...db.prepare('SELECT points,provisional,rounds FROM clips WHERE id=?').get(later)}, {points: 300, provisional: 1, rounds: 0});
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM matchup_votes').get().n, 0);
 });
 
 test('an owner score edit sets the rating that score implies', async t => {
-  const {q, db, publish, call} = setup(t);
-  const clip = publish('third-lair:shop-ledge', 'Kickflip', 'Ana');
+  const {q, db, publish, board} = setup(t);
+  const clip = publish('manny-pad', 'Kickflip', 'Ana');
   db.prepare('UPDATE clips SET rating=?, rounds=1 WHERE id=?').run(ratingOf(300), clip);
   q.review({action: 'edit', points: 1000}, clip);
-  const board = (await call('/votes/board')).data;
-  assert.equal(board.clips[clip].points, 1000);
-  assert.ok(Math.abs(board.clips[clip].rating - 600) < 1e-9);
+  const clips = await board();
+  assert.equal(clips[clip].points, 1000);
+  assert.ok(Math.abs(clips[clip].rating - 600) < 1e-9);
+});
+
+test('the old same-spot challenge votes are discarded once and scores start over', async t => {
+  const {db} = setup(t, db => {
+    db.exec(`CREATE TABLE clips (id TEXT PRIMARY KEY, spot TEXT NOT NULL, spotName TEXT NOT NULL, skater TEXT NOT NULL,
+      size INTEGER NOT NULL, state TEXT NOT NULL, created INTEGER NOT NULL, duration REAL, mime TEXT, hash TEXT, points INTEGER,
+      notified INTEGER NOT NULL DEFAULT 0, submittedTrick TEXT, suggestedPoints INTEGER, trick TEXT, provisional INTEGER NOT NULL DEFAULT 0,
+      rating REAL, rounds INTEGER NOT NULL DEFAULT 0, voter TEXT, UNIQUE (spot, hash));
+      CREATE TABLE challenges (id INTEGER PRIMARY KEY); CREATE TABLE ballots (challenge INTEGER);
+      INSERT INTO clips (id,spot,spotName,skater,size,state,created,points,provisional,rating,rounds) VALUES ('x','s','S','A',1,'scored',1,314,0,${ratingOf(314)},1);`);
+  });
+  assert.deepEqual({...db.prepare("SELECT points,provisional,rating,rounds FROM clips WHERE id='x'").get()}, {points: 300, provisional: 1, rating: null, rounds: 0});
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('challenges','ballots')").get().n, 0);
 });

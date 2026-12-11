@@ -210,9 +210,9 @@ window.MobCrownClips = (() => {
   const pct = value => Math.round(value * 100) + '%';
   const signed = value => (value >= 0 ? '+' : '−') + Math.abs(value).toFixed(1);
   const votesWord = n => n + (n === 1 ? ' vote' : ' votes');
-  function voteLink(challenge, text) {
+  function voteLink(matchup, text) {
     const link = document.createElement('a');
-    link.href = voteURL + '#challenge=' + challenge.id;
+    link.href = voteURL + '#matchup=' + matchup.id;
     link.textContent = text;
     return link;
   }
@@ -220,17 +220,18 @@ window.MobCrownClips = (() => {
     const s = entry.standing, line = document.createElement('p');
     line.className = 'crown-vote-status';
     const add = (...parts) => line.append(...parts);
-    const ch = s.challenge;
+    const m = s.matchup;
     if (s.status === 'crown') {
-      add(s.byDefault ? 'Holds the crown as the first clip here.' : 'Holds the crown by vote.');
-      if (ch) add(' Defending now: ' + votesWord(ch.needed) + ' still needed. ', voteLink(ch, 'Vote'));
-      else if (s.byDefault) add(' No challengers yet.');
+      add(s.byDefault ? 'Holds the crown as the first clip here.' : s.alone ? 'Holds the crown as the only clip here.' : 'Holds the crown with the best score here.');
     } else if (s.status === 'ranked') {
       add('Ranked by vote.');
-    } else if (s.status === 'challenging') {
-      add('Challenging the crown: ' + ch.needed + ' more ' + (ch.needed === 1 ? 'vote' : 'votes') + ' needed to rank. ', voteLink(ch, 'Vote'));
-    } else {
-      add(s.ahead > 0 ? 'Waiting to challenge the crown, ' + s.ahead + ' ahead in line.' : 'Next in line to challenge the crown.');
+    }
+    if (m) {
+      const against = ' vs ' + m.opponent.trick + (m.opponent.sameSpot ? '' : ' at ' + m.opponent.spot);
+      add((line.childNodes.length ? ' ' : '') + (s.rounds ? 'In a matchup now' : 'In its first matchup') + against + ': ' +
+        m.needed + ' more ' + (m.needed === 1 ? 'vote' : 'votes') + ' needed' + (s.rounds ? '.' : ' to score it.') + ' ', voteLink(m, 'Vote'));
+    } else if (!s.rounds) {
+      add((line.childNodes.length ? ' ' : '') + 'Waiting for another clip to be matched against.');
     }
     return line;
   }
@@ -245,7 +246,7 @@ window.MobCrownClips = (() => {
     for (const m of s.math) {
       const step = m.k * (m.votes / seats) * (m.share - m.expected);
       para(new Date(m.closed).toLocaleDateString(undefined, {month: 'short', day: 'numeric'}) + ', vs ' + m.opponent.trick +
-        ' by ' + m.opponent.skater + ': ' + (m.votesFor > m.votesAgainst ? 'won ' : m.votesFor < m.votesAgainst ? 'lost ' : 'split ') +
+        ' by ' + m.opponent.skater + (m.opponent.sameSpot ? '' : ' (' + m.opponent.spot + ')') + ': ' + (m.votesFor > m.votesAgainst ? 'won ' : m.votesFor < m.votesAgainst ? 'lost ' : 'split ') +
         m.votesFor + '–' + m.votesAgainst + ' (' + pct(m.share) + ' of ' + votesWord(m.votes) +
         (m.testVotes ? ', ' + m.testVotes + ' from test profiles' : '') + '). Expected ' + pct(m.expected) + ' (' +
         m.pointsBefore.toLocaleString('en-US') + ' vs ' + m.opponentPoints.toLocaleString('en-US') + ' pts). ',
@@ -254,11 +255,12 @@ window.MobCrownClips = (() => {
     }
     para('Every clip starts at ' + start + ' points. Points come from a rating: ',
       code('points = 100 × 10^((rating − 200) / 400)'), ', so ' + start + ' points is rating ' + (rules ? rules.startRating.toFixed(1) : '390.8') + '.');
-    para('A challenge is the crown holder vs a new clip at the same spot. It settles at ' + seats + ' votes, or after ' +
+    para('Every clip is matched against other clips on the site, same spot first. A matchup settles at ' + seats + ' votes, or after ' +
       (rules?.hours ?? 48) + ' hours if it has at least one vote. Ratings then move by ',
       code('K × (votes ÷ ' + seats + ') × (vote share − expected share)'),
-      '. K is ' + (rules?.kNew ?? 80) + ' for a clip’s first two challenges and ' + (rules?.kSettled ?? 40) +
-      ' after. Expected share comes from both clips’ points before the vote: ', code('mine ÷ (mine + theirs)'), '.');
+      '. K is ' + (rules?.kNew ?? 80) + ' for a clip’s first two matchups and ' + (rules?.kSettled ?? 40) +
+      ' after. Expected share comes from both clips’ points before the vote: ', code('mine ÷ (mine + theirs)'),
+      '. The crown goes to the best-scoring clip at each spot, and a clip alone at its spot keeps the crown whatever it scores.');
     return box;
   }
   function card(entry, rank) {

@@ -12,7 +12,7 @@ article{border-top:1px solid #50554a;padding:.7rem 0}article h3{margin:0;font-si
 ol{margin:.3rem 0 .3rem 1.2rem;padding:0}code{font:13px ui-monospace,Menlo,monospace;color:#f6cd64}
 .tag{display:inline-block;font-size:12px;padding:0 .45rem;border-radius:99px;background:#3a3e33;margin-left:.3rem}
 #status{color:#f6cd64;min-height:1.5em}a{color:#f6cd64}
-</style><main><h1>Crown voting</h1><p class="muted">Only you can see this page. Voters never see tallies until a challenge settles.
+</style><main><h1>Crown voting</h1><p class="muted">Only you can see this page. Voters never see tallies until a matchup settles.
 <a href="/review">Back to clip review</a></p>
 <section class="tools"><strong>Test profiles</strong>
 <p class="muted" style="margin:0">Makes profiles you can switch between on the public vote page. Their votes count like real votes and are marked “test” in the math.</p>
@@ -20,9 +20,9 @@ ol{margin:.3rem 0 .3rem 1.2rem;padding:0}code{font:13px ui-monospace,Menlo,monos
 <div id="made" hidden><p style="margin:0">Open this link on your phone. It adds the profiles to that phone only, so don’t share it.</p>
 <input id="link" readonly><div class="row"><button id="copy">Copy link</button><a id="open" target="_blank" rel="noopener">Open vote page</a></div></div>
 <strong style="margin-top:.6rem">Reset</strong>
-<p class="muted" style="margin:0">Deletes every ballot and challenge, then puts every published clip back to 300 provisional points. Profiles stay.</p>
+<p class="muted" style="margin:0">Deletes every vote and matchup, then puts every published clip back to 300 provisional points. Profiles stay.</p>
 <div class="row"><button class="danger" id="reset">Reset all votes</button></div></section>
-<p id="status" role="status"></p><h2>Challenges</h2><div id="challenges"></div><h2>Voting profiles</h2><div id="voters"></div></main>
+<p id="status" role="status"></p><h2>Matchups</h2><div id="matchups"></div><h2>Voting profiles</h2><div id="voters"></div></main>
 <script src="/review/voting.js"></script></html>`;
 
 export const votingScript = `(() => {
@@ -37,25 +37,25 @@ export const votingScript = `(() => {
   function item(text) { const li = document.createElement('li'); li.textContent = text; return li; }
   async function load() {
     const data = await request('list');
-    const list = $('challenges');
+    const list = $('matchups');
     list.replaceChildren();
-    if (!data.challenges.length) list.textContent = 'No challenges yet. A challenge opens when a second clip is published at a spot.';
-    for (const ch of data.challenges) {
+    if (!data.matchups.length) list.textContent = 'No matchups yet. Matchups open once two clips are published.';
+    for (const m of data.matchups) {
       const el = document.createElement('article');
-      const holder = (ch.holderTrick || ch.holderTrickNow || 'removed clip') + ' · ' + (ch.holderSkater || ch.holderSkaterNow || '');
-      const challenger = (ch.challengerTrick || ch.challengerTrickNow || 'removed clip') + ' · ' + (ch.challengerSkater || ch.challengerSkaterNow || '');
+      const side = k => (m[k + 'Trick'] || m[k + 'TrickNow'] || 'removed clip') + ' · ' + (m[k + 'Skater'] || m[k + 'SkaterNow'] || '') +
+        ' · ' + (m[k + 'Spot'] || m[k + 'SpotNow'] || '');
       el.innerHTML = '<h3></h3><small></small><ol></ol><p class="math"></p>';
-      el.querySelector('h3').textContent = (ch.spotName || ch.spot) + (ch.closed ? ' · settled' : ' · open');
-      el.querySelector('small').textContent = 'Holder: ' + holder + ' — Challenger: ' + challenger + ' — opened ' + new Date(ch.opened).toLocaleString();
+      el.querySelector('h3').textContent = 'Matchup ' + m.id + (m.closed ? ' · settled' : ' · open, ' + m.ballots.length + ' of 5 votes');
+      el.querySelector('small').textContent = 'A: ' + side('a') + ' — B: ' + side('b') + ' — opened ' + new Date(m.opened).toLocaleString();
       const ballots = el.querySelector('ol');
-      for (const b of ch.ballots) ballots.append(item((b.name || 'deleted profile') + (b.tester ? ' (test)' : '') + ' → ' + b.pick + ' · ' + new Date(b.created).toLocaleTimeString()));
-      if (!ch.ballots.length) ballots.append(item('No votes yet'));
-      if (ch.closed) {
-        const exp = 1 / (1 + 10 ** ((ch.holderBefore - ch.challengerBefore) / 400));
-        const votes = ch.holderVotes + ch.challengerVotes;
-        el.querySelector('.math').textContent = 'Challenger ' + ch.challengerVotes + ' of ' + votes + ' votes (' + Math.round(100 * ch.challengerVotes / votes) +
-          '%), expected ' + Math.round(100 * exp) + '%. Holder ' + points(ch.holderBefore) + ' → ' + points(ch.holderAfter) +
-          ' pts (K ' + ch.holderK + '), challenger ' + points(ch.challengerBefore) + ' → ' + points(ch.challengerAfter) + ' pts (K ' + ch.challengerK + ').';
+      for (const b of m.ballots) ballots.append(item((b.name || 'deleted profile') + (b.tester ? ' (test)' : '') + ' → ' + b.pick.toUpperCase() + ' · ' + new Date(b.created).toLocaleTimeString()));
+      if (!m.ballots.length) ballots.append(item('No votes yet'));
+      if (m.closed) {
+        const exp = 1 / (1 + 10 ** ((m.bBefore - m.aBefore) / 400));
+        const votes = m.aVotes + m.bVotes;
+        el.querySelector('.math').textContent = 'A got ' + m.aVotes + ' of ' + votes + ' votes (' + Math.round(100 * m.aVotes / votes) +
+          '%), expected ' + Math.round(100 * exp) + '%. A ' + points(m.aBefore) + ' → ' + points(m.aAfter) +
+          ' pts (K ' + m.aK + '), B ' + points(m.bBefore) + ' → ' + points(m.bAfter) + ' pts (K ' + m.bK + ').';
       }
       list.append(el);
     }
@@ -83,7 +83,7 @@ export const votingScript = `(() => {
     catch { $('link').select(); $('status').textContent = 'Select the link and copy it.'; }
   };
   $('reset').onclick = async () => {
-    if (!confirm('Delete every ballot and challenge and put all clips back to 300 provisional points?')) return;
+    if (!confirm('Delete every vote and matchup and put all clips back to 300 provisional points?')) return;
     try { await request('reset', {confirm: 'reset'}); $('status').textContent = 'All votes reset.'; await load(); }
     catch (error) { $('status').textContent = error.message; }
   };

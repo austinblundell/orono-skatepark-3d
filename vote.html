@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Crown Challenges</title>
+<title>Crown Voting</title>
 <style>
   :root { --bg:#141513; --card:#1d1f1b; --fg:#f4f2e9; --ash:#afafa6; --seam:#3c3d39; --gold:#f9d375; --ink:#241c07; --bad:#ffb4a1; }
   @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) {
@@ -34,6 +34,7 @@
   .side .label { display: flex; align-items: baseline; gap: 10px; }
   .side .letter { font: 800 22px/1 ui-monospace, Menlo, monospace; color: var(--gold); }
   .side .trick { font-size: 19px; font-weight: 700; overflow-wrap: anywhere; }
+  .side .spot { margin: -6px 0 0; color: var(--ash); font-size: 13px; }
   .side video { width: 100%; aspect-ratio: 9 / 16; max-height: 62vh; background: #000; border-radius: 8px; object-fit: contain; }
   .side button { width: 100%; padding: 12px; font-size: 16px; }
   .after { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 14px; }
@@ -53,9 +54,9 @@
 </head>
 <body>
 <header>
-  <h1>Crown challenges</h1>
+  <h1>Crown voting</h1>
   <select id="parkPick" aria-label="Park" autocomplete="off">
-    <option value="vote.html" selected>Vote on challenges</option>
+    <option value="vote.html" selected>Vote on crown clips</option>
     <option value="./">Orono Park · Elk River</option>
     <option value="st-cloud.html">Heritage Park · St. Cloud</option>
     <option value="third-lair/">3rd Lair · Golden Valley</option>
@@ -77,7 +78,7 @@
   <section id="empty" hidden></section>
   <p id="status" role="status" aria-live="polite"></p>
 </main>
-<script src="crowns/crown-clips.js?v=votes1"></script>
+<script src="crowns/crown-clips.js?v=votes3"></script>
 <script>
 (() => {
   const clips = window.MobCrownClips, profiles = clips.profiles, api = clips.votesEndpoint;
@@ -100,7 +101,8 @@
       }
     } catch {}
   }
-  if (/^\d+$/.test(hash.get('challenge') || '')) prefer = Number(hash.get('challenge'));
+  const wanted = hash.get('matchup') || hash.get('challenge') || '';
+  if (/^\d+$/.test(wanted)) prefer = Number(wanted);
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
 
   function say(text, kind = '') { $('status').textContent = text; $('status').dataset.kind = kind; }
@@ -124,7 +126,7 @@
       const note = document.createElement('p');
       note.className = 'muted';
       note.style.margin = '0';
-      note.textContent = 'Your name stays on this phone and lets you vote once per challenge. You never vote on challenges with your own clips.';
+      note.textContent = 'Your name stays on this phone and lets you vote once per matchup. You never vote on matchups with your own clips.';
       form.onsubmit = async event => {
         event.preventDefault();
         const button = form.querySelector('button');
@@ -177,13 +179,15 @@
     }
   }
 
-  function side(letter, entry) {
+  function side(letter, entry, showSpot) {
     const el = document.createElement('article');
     el.className = 'side';
     el.innerHTML = '<div class="label"><span class="letter"></span><span class="trick"></span></div>' +
+      (showSpot ? '<p class="spot"></p>' : '') +
       '<video controls playsinline loop preload="metadata"></video><button class="primary" type="button"></button>';
     el.querySelector('.letter').textContent = letter;
     el.querySelector('.trick').textContent = entry.trick || 'Unnamed trick';
+    if (showSpot) el.querySelector('.spot').textContent = entry.spot + ' · ' + entry.park.split(' · ')[0];
     const video = el.querySelector('video');
     video.src = media(entry.clip);
     video.setAttribute('aria-label', 'Clip ' + letter + ': ' + (entry.trick || 'unnamed trick'));
@@ -194,31 +198,32 @@
   }
 
   function show(data) {
-    current = data.challenge;
+    current = data.matchup;
     $('ballot').hidden = !current;
     $('empty').hidden = Boolean(current);
     if (!current) {
       const c = data.counts, lines = [];
-      lines.push(c.open ? 'You’re caught up. No challenges are waiting for your vote.' : 'No crown challenges are open right now.');
-      if (c.voted) lines.push('You’ve voted in ' + c.voted + (c.voted === 1 ? ' open challenge' : ' open challenges') + '.');
-      if (c.own) lines.push(c.own + (c.own === 1 ? ' open challenge has' : ' open challenges have') + ' your own clip, so you can’t vote in ' + (c.own === 1 ? 'it' : 'them') + '.');
-      lines.push('A challenge opens when a new clip is published at a spot that already has a crown.');
+      lines.push(c.open ? 'You’re caught up. No matchups are waiting for your vote.' : 'No matchups are open right now.');
+      if (c.voted) lines.push('You’ve voted in ' + c.voted + (c.voted === 1 ? ' open matchup' : ' open matchups') + '.');
+      if (c.own) lines.push(c.own + (c.own === 1 ? ' open matchup has' : ' open matchups have') + ' your own clip, so you can’t vote in ' + (c.own === 1 ? 'it' : 'them') + '.');
+      lines.push('Every published clip gets matched against others until it has met them all. New clips open new matchups.');
       if (skipped.length) lines.push('You skipped ' + skipped.length + '.');
       $('empty').replaceChildren(...lines.map(text => { const p = document.createElement('p'); p.textContent = text; return p; }));
       if (skipped.length) {
         const again = document.createElement('button');
         again.type = 'button';
-        again.textContent = 'Show skipped challenges';
+        again.textContent = 'Show skipped matchups';
         again.onclick = () => { skipped.length = 0; load(); };
         $('empty').append(again);
       }
       return;
     }
-    $('where').textContent = current.park + ' · ' + current.spotName;
-    $('pair').replaceChildren(side('A', current.sides[0]), side('B', current.sides[1]));
-    const left = Math.max(0, Math.ceil((current.deadline - Date.now()) / 3600000));
+    const [left, right] = current.sides;
+    $('where').textContent = current.sameSpot ? left.park + ' · ' + left.spot : 'Two different spots';
+    $('pair').replaceChildren(side('A', left, !current.sameSpot), side('B', right, !current.sameSpot));
+    const hoursLeft = Math.max(0, Math.ceil((current.deadline - Date.now()) / 3600000));
     $('needed').textContent = current.needed + (current.needed === 1 ? ' more vote settles' : ' more votes settle') +
-      ' this challenge' + (current.votes ? ', or it settles in about ' + left + ' h.' : '.');
+      ' this matchup' + (current.votes ? ', or it settles in about ' + hoursLeft + ' h.' : '.');
   }
 
   async function load() {
@@ -245,7 +250,7 @@
     document.querySelectorAll('.side button, #skip').forEach(b => { b.disabled = true; });
     document.querySelectorAll('.side video').forEach(v => v.pause());
     try {
-      await post('/ballot', {token: profiles.active().token, challenge: current.id, clip});
+      await post('/ballot', {token: profiles.active().token, matchup: current.id, clip});
       say('Vote counted: ' + letter + '.');
       await load();
     } catch (error) {
