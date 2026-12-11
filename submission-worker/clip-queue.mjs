@@ -5,6 +5,7 @@ import thirdLairSpots from '../third-lair/clip-spots.json' with {type: 'json'};
 import {MiB, day, maxFile, provisionalPoints, json, fail, readBytes, readJSON, digest} from './clip-http.mjs';
 import {sign, sessionCookie} from './review-auth.mjs';
 import {inspectClip} from './clip-media.mjs';
+import {CrownVotes} from './crown-votes.mjs';
 
 const {repo, catalog} = globalThis.OronoSpotRecords;
 // Orono retains the original unprefixed IDs. Other parks use permanent park-prefixed queue IDs.
@@ -80,6 +81,7 @@ export class ClipQueue {
         this.sql.exec("UPDATE clips SET points=?, provisional=1 WHERE state='scored'", provisionalPoints);
       });
     }
+    this.votes = new CrownVotes(ctx, this.sql);
     // Bring pending submissions forward from the previous six-hour schedule.
     const {due} = this.sql.exec('SELECT MIN(retryAt) AS due FROM clip_emails').one();
     if (due !== null) ctx.blockConcurrencyWhile(async () => {
@@ -128,6 +130,7 @@ export class ClipQueue {
         return fail(503, 'Could not verify the community crown. Try again later.');
       }
     }
+    await this.votes.claim(id, data.voter);
     return json({id}, 201);
   }
 
@@ -315,6 +318,7 @@ export class ClipQueue {
       }
       throw error;
     }
+    if (path.startsWith('/votes/') || path.startsWith('/review/voting/')) return this.votes.fetch(request);
     if (path === '/clips') return this.feed();
     if (path === '/review/session') return this.redeem(await readJSON(request));
     if (path === '/review/email') {

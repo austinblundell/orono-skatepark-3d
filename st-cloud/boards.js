@@ -98,7 +98,7 @@
     if (!clipStore || spot.suggested) return [];
     return [queueId(spot.id), ...queueAliases(spot.id)]
       .flatMap((id) => clipStore.board({ id }, { entries: [] }).entries)
-      .sort(clipStore.newestFirst);
+      .sort(clipStore.standingOrder || clipStore.newestFirst);
   }
   // The old SVG and the survey orthophoto share 1,020 image matches.
   // Keep old saved moves and draft points in their geographic locations.

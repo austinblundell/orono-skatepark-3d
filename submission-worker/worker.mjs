@@ -2,6 +2,7 @@ import '../crowns/crown-spots.js';
 import '../crowns/crown-records.js';
 import {clipRoute} from './clip-routes.mjs';
 import {crownRoute} from './crown-board.mjs';
+import {votesRoute} from './votes-route.mjs';
 export {ClipQueue} from './clip-queue.mjs';
 export {CrownBoard} from './crown-board.mjs';
 
@@ -31,6 +32,7 @@ async function readSubmission(request) {
 export default {
   async fetch(request, env, ctx) {
     if (/^\/(crowns(\/|$)|review\/crowns)/.test(new URL(request.url).pathname)) return crownRoute(request, env);
+    if (/^\/(votes\/|review\/voting(\/|\.js$|$))/.test(new URL(request.url).pathname)) return votesRoute(request, env, ctx);
     if (/^\/(clips|review)(\/|$)/.test(new URL(request.url).pathname)) return clipRoute(request, env, ctx);
     if (new URL(request.url).pathname !== '/submissions') return reply(404, 'Unknown route.');
     if (request.method === 'OPTIONS') return new Response(null, {status: 204, headers: cors});
