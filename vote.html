@@ -25,7 +25,6 @@
   #profile { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 18px; }
   #profile form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   #profile strong { font-weight: 700; }
-  .tester-tag { font-size: 12px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--gold); color: var(--gold); }
   .where { margin: 0; color: var(--ash); font-size: 13px; letter-spacing: .02em; text-transform: uppercase; }
   h2 { margin: 2px 0 2px; font-size: 24px; line-height: 1.2; }
   .judge { margin: 0 0 14px; color: var(--ash); }
@@ -103,18 +102,9 @@
 
   $('parkPick').onchange = event => { location.href = event.target.value; };
 
-  // The owner's voting page hands over test profiles in the link's fragment, which never reaches a server.
+  // Test profiles are gone now that voting is for real; drop any this phone still holds.
+  if (profiles.testers().length) profiles.forgetTesters();
   const hash = new URLSearchParams(location.hash.slice(1));
-  if (hash.get('testers')) {
-    try {
-      const packed = hash.get('testers').replace(/-/g, '+').replace(/_/g, '/');
-      const list = JSON.parse(atob(packed + '='.repeat((4 - packed.length % 4) % 4)));
-      if (Array.isArray(list) && list.every(t => t.id && t.name && /^[a-f0-9]{64}$/.test(t.token))) {
-        profiles.addTesters(list.map(({id, name, token}) => ({id, name, token, tester: true})));
-        profiles.choose(list[0].id);
-      }
-    } catch {}
-  }
   const wanted = hash.get('matchup') || hash.get('challenge') || '';
   if (/^\d+$/.test(wanted)) prefer = Number(wanted);
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
@@ -131,7 +121,7 @@
   }
 
   function drawProfile() {
-    const box = $('profile'), me = profiles.active(), own = profiles.own(), testers = profiles.testers();
+    const box = $('profile'), me = profiles.active();
     box.replaceChildren();
     if (!me) {
       const form = document.createElement('form');
@@ -161,36 +151,6 @@
     name.textContent = me.name;
     label.append(name);
     box.append(label);
-    if (me.tester) { const tag = document.createElement('span'); tag.className = 'tester-tag'; tag.textContent = 'Test profile'; box.append(tag); }
-    if (testers.length) {
-      const pick = document.createElement('select');
-      pick.setAttribute('aria-label', 'Switch voting profile');
-      for (const p of [...(own ? [own] : []), ...testers]) {
-        const option = document.createElement('option');
-        option.value = p.id;
-        option.textContent = p.name + (p.tester ? ' (test)' : '');
-        option.selected = p.id === me.id;
-        pick.append(option);
-      }
-      if (!own) {
-        const option = document.createElement('option');
-        option.value = '';
-        option.textContent = 'Set up my own name…';
-        pick.append(option);
-      }
-      pick.onchange = () => {
-        if (!pick.value) { profiles.choose(null); profiles.forgetTesters(); }
-        else profiles.choose(pick.value);
-        skipped.length = 0;
-        start();
-      };
-      const forget = document.createElement('button');
-      forget.type = 'button';
-      forget.className = 'linkish';
-      forget.textContent = 'Remove test profiles from this phone';
-      forget.onclick = () => { profiles.forgetTesters(); skipped.length = 0; start(); };
-      box.append(pick, forget);
-    }
   }
 
   function side(letter, entry, showSpot) {
@@ -278,8 +238,8 @@
       show(data);
     } catch (error) {
       if (error.status === 401) {
-        if (me.tester) profiles.forgetTesters();
-        else { try { localStorage.removeItem('mob-voting-profile'); } catch {} profiles.choose(null); }
+        try { localStorage.removeItem('mob-voting-profile'); } catch {}
+        profiles.choose(null);
         say('This phone’s voting profile was not found. Set up your name again.', 'error');
         drawProfile();
         $('ballot').hidden = $('empty').hidden = true;

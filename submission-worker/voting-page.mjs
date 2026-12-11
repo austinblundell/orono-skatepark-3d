@@ -1,4 +1,4 @@
-// Owner-only view of every clip's score, every matchup's votes, test profiles and a reset.
+// Owner-only view of every clip's score, every matchup's votes and a reset.
 export const votingPage = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Crown voting</title><style>
 :root{color-scheme:dark}body{margin:0;background:#191b16;color:#f2f0e8;font:15px/1.5 system-ui,sans-serif}
@@ -16,12 +16,7 @@ th{color:#b9bdb0;font-weight:600}td.num{text-align:right;white-space:nowrap}
 #status{color:#f6cd64;min-height:1.5em}a{color:#f6cd64}
 </style><main><h1>Crown voting</h1><p class="muted">Only you can see this page. It shows every clip’s current estimate, even before the public board shows a score.
 <a href="/review">Back to clip review</a></p>
-<section class="tools"><strong>Test profiles</strong>
-<p class="muted" style="margin:0">Makes profiles you can switch between on the public vote page. Their votes count like real votes and are marked “test” in the math.</p>
-<div class="row"><input id="count" type="number" min="1" max="8" value="5" aria-label="Number of test profiles"><button class="primary" id="make">Make test profiles</button></div>
-<div id="made" hidden><p style="margin:0">Open this link on your phone. It adds the profiles to that phone only, so don’t share it.</p>
-<input id="link" readonly><div class="row"><button id="copy">Copy link</button><a id="open" target="_blank" rel="noopener">Open vote page</a></div></div>
-<strong style="margin-top:.6rem">Reset</strong>
+<section class="tools"><strong>Reset</strong>
 <p class="muted" style="margin:0">Deletes every vote and matchup, so every published clip goes back to Unscored. Profiles and the scores you typed on the review page stay.</p>
 <div class="row"><button class="danger" id="reset">Reset all votes</button></div></section>
 <p id="status" role="status"></p><h2>Scores</h2><p class="muted" id="rules"></p><div id="scores"></div>
@@ -93,19 +88,6 @@ export const votingScript = `(() => {
     }
     voters.append(data.voters.length ? ol : 'No profiles yet.');
   }
-  $('make').onclick = async () => {
-    $('status').textContent = '';
-    try {
-      const data = await request('testers', {count: $('count').valueAsNumber});
-      $('made').hidden = false; $('link').value = data.link; $('open').href = data.link;
-      $('status').textContent = 'Made ' + data.testers.map(t => t.name).join(', ') + '.';
-      await load();
-    } catch (error) { $('status').textContent = error.message; }
-  };
-  $('copy').onclick = async () => {
-    try { await navigator.clipboard.writeText($('link').value); $('status').textContent = 'Link copied.'; }
-    catch { $('link').select(); $('status').textContent = 'Select the link and copy it.'; }
-  };
   $('reset').onclick = async () => {
     if (!confirm('Delete every vote and matchup so every clip goes back to Unscored?')) return;
     try { await request('reset', {confirm: 'reset'}); $('status').textContent = 'All votes reset.'; await load(); }

@@ -30,10 +30,11 @@ const sameSpotBoost = 1.25;
 // The likely range holds the score that unlimited votes would give 8 times in 10.
 const likely = 1.2816;
 // One-time changes, applied the first time the server starts with each tag:
-// 'wipe' deletes every vote; 'rescore' keeps the votes and rescores every clip.
+// 'wipe' deletes every vote; 'rescore' keeps the votes and rescores every clip; 'testers' deletes
+// the owner's test profiles and their votes, since voting is for real now.
 // 'fit-2026-12-11' started every score over when one fit of all votes replaced matchup steps.
 // 'reset-2026-12-11b' cleared the test votes the owner cast after launch.
-const upgrades = [['2026-12-11', 'wipe'], ['fit-2026-12-11', 'wipe'], ['reset-2026-12-11b', 'wipe'], ['reset-2026-12-11c', 'wipe']];
+const upgrades = [['2026-12-11', 'wipe'], ['fit-2026-12-11', 'wipe'], ['reset-2026-12-11b', 'wipe'], ['reset-2026-12-11c', 'wipe'], ['no-testers-2026-12-11', 'testers']];
 export const siteURL = 'https://austinblundell.github.io/orono-skatepark-3d/';
 
 export const ratingOf = points => startRating + 800 * Math.log10(Math.max(points, 1) / provisionalPoints);
@@ -221,6 +222,10 @@ export class CrownVotes {
         if (kind === 'wipe') {
           sql.exec('DELETE FROM matchup_votes');
           sql.exec('DELETE FROM matchups');
+        }
+        if (kind === 'testers') {
+          sql.exec('DELETE FROM matchup_votes WHERE voter IN (SELECT id FROM voters WHERE tester=1)');
+          sql.exec('DELETE FROM voters WHERE tester=1');
         }
         sql.exec("UPDATE clips SET rating=NULL, start=NULL, rounds=0, points=?, provisional=1 WHERE state='scored'", provisionalPoints);
         sql.exec('INSERT INTO vote_resets (tag, at) VALUES (?, ?)', tag, Date.now());
@@ -502,16 +507,6 @@ export class CrownVotes {
   async owner(request, path) {
     if (path === '/review/voting/list') return json(this.ownerList(this.sync()));
     const data = await readJSON(request);
-    if (path === '/review/voting/testers') {
-      const count = data?.count;
-      if (!Number.isSafeInteger(count) || count < 1 || count > 8) return fail(400, 'Make 1 to 8 test profiles.');
-      const existing = this.sql.exec('SELECT COUNT(*) AS n FROM voters WHERE tester=1').one().n;
-      const made = [];
-      for (let i = 0; i < count; i++) made.push(await this.createVoter('Test skater ' + (existing + i + 1), true));
-      const packed = btoa(JSON.stringify(made.map(({id, name, token}) => ({id, name, token}))))
-        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-      return json({link: siteURL + 'vote.html#testers=' + packed, testers: made.map(({id, name}) => ({id, name}))});
-    }
     if (path === '/review/voting/reset') {
       if (data?.confirm !== 'reset') return fail(400, 'Confirm the reset.');
       this.ctx.storage.transactionSync(() => {

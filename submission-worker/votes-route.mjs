@@ -3,7 +3,7 @@ import {isOwner} from './review-auth.mjs';
 import {votingPage, votingScript} from './voting-page.mjs';
 
 const publicPaths = {'/votes/board': 'GET', '/votes/profile': 'POST', '/votes/next': 'POST', '/votes/ballot': 'POST'};
-const ownerPaths = {'/review/voting/list': 'GET', '/review/voting/testers': 'POST', '/review/voting/reset': 'POST'};
+const ownerPaths = {'/review/voting/list': 'GET', '/review/voting/reset': 'POST'};
 
 function page(content, script = false) {
   return new Response(content, {headers: {

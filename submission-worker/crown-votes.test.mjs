@@ -293,28 +293,35 @@ test('the crown goes to the best scored clip at the spot, never an unscored one'
   assert.deepEqual([clips[other].status, clips[other].alone, clips[other].byDefault], ['crown', true, false]);
 });
 
-test('test profiles are marked, and a reset clears every vote', async t => {
-  const {q, db, publish, call, board, stored} = setup(t);
-  publish('manny-pad', 'Kickflip', 'Ana');
+test('test profiles can no longer be made, and a reset clears every vote', async t => {
+  const {q, db, publish, votes, board, stored} = setup(t);
+  const first = publish('manny-pad', 'Kickflip', 'Ana');
   const later = publish('manny-pad', 'Heelflip', 'Ben');
   const owner = (path, body) => q.fetch(new Request('https://park.test' + path, body ? {method: 'POST',
-    headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)} : {})).then(r => r.json());
-  const made = await owner('/review/voting/testers', {count: 5});
-  const packed = made.link.split('#testers=')[1].replace(/-/g, '+').replace(/_/g, '/');
-  const testers = JSON.parse(atob(packed + '='.repeat((4 - packed.length % 4) % 4)));
-  for (const tester of testers) {
-    const next = (await call('/votes/next', {token: tester.token})).data;
-    assert.equal(next.voter.tester, true);
-    await call('/votes/ballot', {token: tester.token, matchup: next.matchup.id, clip: later});
-  }
-  const standings = await board();
-  assert.deepEqual([standings.clips[later].pairs[0].testVotes, standings.rules.votes], [5, 5]);
-  const list = await owner('/review/voting/list');
+    headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)} : {}));
+  assert.equal((await owner('/review/voting/testers', {count: 5})).status, 404);
+  await votes(later, first, 5);
+  const list = await (await owner('/review/voting/list')).json();
   assert.deepEqual([list.matchups[0].ballots.length, list.clips.find(c => c.id === later).votes], [5, 5]);
   assert.ok(stored(later).points > 300);
   await owner('/review/voting/reset', {confirm: 'reset'});
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM matchup_votes').get().n, 0);
   assert.deepEqual([stored(later).points, stored(later).provisional, (await board()).clips[later].votes], [300, 1, 0]);
+});
+
+test('old test profiles are deleted once with their votes, and real votes stay', async t => {
+  const {db, publish, votes, restart, board} = setup(t);
+  const a = publish('manny-pad', 'Kickflip', 'Ana');
+  const b = publish('manny-pad', 'Heelflip', 'Ben');
+  await votes(a, b, 3);
+  db.exec("INSERT INTO voters (id,name,token,tester,created) VALUES ('t1','Test skater 1','x',1,1)");
+  const matchup = db.prepare('SELECT matchup FROM matchup_votes LIMIT 1').get().matchup;
+  db.prepare("INSERT INTO matchup_votes (matchup,voter,pick,created) VALUES (?,'t1','a',?)").run(matchup, Date.now());
+  db.exec("DELETE FROM vote_resets WHERE tag='no-testers-2026-12-11'");
+  restart();
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM voters WHERE tester=1').get().n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM matchup_votes').get().n, 3);
+  assert.equal((await board()).clips[a].votes, 3);
 });
 
 test('a score the reviewer types becomes where the clip starts', async t => {
@@ -374,7 +381,7 @@ test('the switch to one fit deletes every vote and starts every score over, once
   assert.deepEqual([stored('x'), stored('y')], [{rating: null, points: 300, provisional: 1, start: null}, {rating: null, points: 300, provisional: 1, start: null}]);
   const clips = (await board()).clips;
   assert.deepEqual([clips.x.votes, clips.x.scored, stored('x').points, stored('x').start], [0, false, 300, null]);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vote_resets').get().n, 4);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vote_resets').get().n, 5);
 });
 
 test('the old same-spot challenge votes are discarded once and scores start over', async t => {
@@ -397,6 +404,6 @@ test('upgrade tags run once, and votes cast after them survive restarts', async 
   await votes(a, b, 3);
   restart();
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM matchup_votes').get().n, 3);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vote_resets').get().n, 4);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vote_resets').get().n, 5);
   assert.equal((await board()).clips[a].votes, 3);
 });
