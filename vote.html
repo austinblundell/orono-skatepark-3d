@@ -42,6 +42,14 @@
   #status { min-height: 1.5em; margin: 10px 0 0; font-weight: 600; }
   #status[data-kind=error] { color: var(--bad); }
   #empty p { margin: 6px 0; }
+  .goal { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .goal .bar { flex: 1; max-width: 220px; height: 6px; border-radius: 99px; background: var(--seam); overflow: hidden; }
+  .goal .bar i { display: block; height: 100%; background: var(--gold); border-radius: 99px; }
+  .goal { flex-wrap: wrap; row-gap: 2px; }
+  .goal .muted { font-weight: 400; flex-basis: 100%; }
+  #goalDone { padding: 18px; border: 1px solid var(--seam); border-radius: 12px; background: var(--card); }
+  #goalDone h2 { margin: 0 0 6px; }
+  #goalDone p { margin: 0 0 14px; }
   @media (max-width: 640px) {
     header select { margin-left: 0; width: 100%; }
     .pair { gap: 8px; }
@@ -65,7 +73,13 @@
 </header>
 <main>
   <section id="profile" aria-label="Voting profile"></section>
+  <section id="goalDone" hidden>
+    <h2 id="goalTitle"></h2>
+    <p id="goalText"></p>
+    <button class="primary" id="keepGoing" type="button">Keep voting</button>
+  </section>
   <section id="ballot" hidden>
+    <div class="goal" id="goal"></div>
     <p class="where" id="where"></p>
     <h2>Which make was better?</h2>
     <p class="judge">Judge difficulty, execution and style. Watch both, then pick one.</p>
@@ -197,9 +211,38 @@
     return el;
   }
 
+  // Today's votes toward the daily ask, which the server sizes to how far behind voting is (at most 15).
+  // Once it is reached the page says so once; more votes are always optional.
+  const midnight = () => new Date().setHours(0, 0, 0, 0);
+  const doneKey = () => 'mob-voting-goal-done/' + (profiles.active()?.id || '') + '/' + midnight();
+  const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+  const goalOf = data => Math.min(data.dailyGoal || 0, (data.today || 0) + (data.counts?.left || 0));
+  function drawGoal(data) {
+    const goal = goalOf(data), today = data.today || 0, box = $('goal');
+    const note = text => { const span = document.createElement('span'); span.className = 'muted'; span.textContent = text; return span; };
+    if (!data.dailyGoal) box.replaceChildren(plural(today, 'vote') + ' today', note('Every clip is settled. Extra votes are optional and sharpen close crown races.'));
+    else if (today < goal) {
+      const bar = document.createElement('span'); bar.className = 'bar';
+      const fill = document.createElement('i'); fill.style.width = (100 * today / goal) + '%'; bar.append(fill);
+      box.replaceChildren(today + '/' + goal + ' votes today', bar);
+    } else box.replaceChildren(plural(today, 'vote') + ' today ✓', note(data.behind
+      ? plural(data.need, 'vote') + ' still needed across ' + plural(data.needClips, 'clip') + '. Extra votes help.'
+      : 'Today’s ' + goal + ' done. Extra votes are optional.'));
+    $('goalTitle').textContent = 'That’s your ' + goal + ' for today ✓';
+    $('goalText').textContent = data.behind
+      ? 'We’re behind: ' + plural(data.needClips, 'clip') + ' still need ' + plural(data.need, 'vote') + '. Every extra vote helps today, but it’s still optional.'
+      : 'Thanks, every vote already counts. You can keep voting if you want, but it’s optional.';
+  }
+  $('keepGoing').onclick = () => {
+    try { localStorage.setItem(doneKey(), '1'); } catch {}
+    $('goalDone').hidden = true; $('ballot').hidden = !current;
+  };
   function show(data) {
     current = data.matchup;
-    $('ballot').hidden = !current;
+    const reached = current && goalOf(data) > 0 && data.today >= goalOf(data) && !(() => { try { return localStorage.getItem(doneKey()); } catch { return null; } })();
+    $('goalDone').hidden = !reached;
+    if (current) drawGoal(data);
+    $('ballot').hidden = !current || reached;
     $('empty').hidden = Boolean(current);
     if (!current) {
       const c = data.counts, lines = [];
@@ -223,16 +266,14 @@
     const [left, right] = current.sides;
     $('where').textContent = current.sameSpot ? left.park + ' · ' + left.spot : 'Two different spots';
     $('pair').replaceChildren(side('A', left, !current.sameSpot), side('B', right, !current.sameSpot));
-    const done = data.counts.voted;
-    $('needed').textContent = (done ? 'You’ve voted in ' + done + (done === 1 ? ' matchup' : ' matchups') + '. ' : '') +
-      'Each vote counts right away. Stop anytime.';
+    $('needed').textContent = 'Each vote counts right away.';
   }
 
   async function load() {
     const me = profiles.active();
     if (!me) { $('ballot').hidden = $('empty').hidden = true; return; }
     try {
-      const data = await post('/next', {token: me.token, skip: skipped, prefer});
+      const data = await post('/next', {token: me.token, skip: skipped, prefer, since: midnight()});
       prefer = null;
       show(data);
     } catch (error) {

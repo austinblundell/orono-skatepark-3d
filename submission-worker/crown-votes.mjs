@@ -16,6 +16,9 @@ import {json, fail, readJSON, digest, provisionalPoints} from './clip-http.mjs';
 export const scoredAt = 15, settledAt = 30;
 // The most votes one person casts on any one clip.
 export const votesPerClipEach = 5;
+// The daily ask follows voting pressure: the votes every clip still needs to settle, shared among a
+// typical day's voters, in rounds of 5, never more than 15. None when every clip is settled.
+export const dailyMost = 15, dailyLeast = 5;
 // A clip shows at most recentMost times in any recentWindow matchups in a row for one voter.
 const recentWindow = 5, recentMost = 2;
 // How far apart trick averages usually sit, and clips of one trick, in rating units.
@@ -30,7 +33,7 @@ const likely = 1.2816;
 // 'wipe' deletes every vote; 'rescore' keeps the votes and rescores every clip.
 // 'fit-2026-12-11' started every score over when one fit of all votes replaced matchup steps.
 // 'reset-2026-12-11b' cleared the test votes the owner cast after launch.
-const upgrades = [['2026-12-11', 'wipe'], ['fit-2026-12-11', 'wipe'], ['reset-2026-12-11b', 'wipe']];
+const upgrades = [['2026-12-11', 'wipe'], ['fit-2026-12-11', 'wipe'], ['reset-2026-12-11b', 'wipe'], ['reset-2026-12-11c', 'wipe']];
 export const siteURL = 'https://austinblundell.github.io/orono-skatepark-3d/';
 
 export const ratingOf = points => startRating + 800 * Math.log10(Math.max(points, 1) / provisionalPoints);
@@ -392,6 +395,9 @@ export class CrownVotes {
     const mine = this.sql.exec(`SELECT m.a, m.b FROM matchup_votes v JOIN matchups m ON m.id=v.matchup
       WHERE v.voter=? ORDER BY v.created DESC, v.rowid DESC`, voter.id).toArray();
     const voted = new Set(mine.map(row => row.a + '/' + row.b));
+    // The phone sends its local midnight, so "today" follows the voter's clock; anything odd falls back to the last 24 hours.
+    const now = Date.now(), since = Number.isSafeInteger(data.since) && data.since <= now && data.since > now - 2 * 86_400_000 ? data.since : now - 86_400_000;
+    const today = this.sql.exec('SELECT COUNT(*) AS n FROM matchup_votes WHERE voter=? AND created>=?', voter.id, since).one().n;
     const appearances = rows => {
       const count = new Map();
       for (const row of rows) for (const clip of [row.a, row.b]) count.set(clip, (count.get(clip) || 0) + 1);
@@ -426,7 +432,8 @@ export class CrownVotes {
     }
     const profile = {id: voter.id, name: voter.name, tester: Boolean(voter.tester)};
     const pick = preferred || best;
-    if (!pick) return json({voter: profile, counts, perClip: votesPerClipEach, matchup: null});
+    const daily = this.pressure(model);
+    if (!pick) return json({voter: profile, counts, perClip: votesPerClipEach, today, ...daily, matchup: null});
     const [a, b] = pick.map(i => clips[i]);
     this.sql.exec('INSERT OR IGNORE INTO matchups (a,b,opened) VALUES (?,?,?)', a.id, b.id, Date.now());
     const id = this.sql.exec('SELECT id FROM matchups WHERE a=? AND b=?', a.id, b.id).one().id;
@@ -434,7 +441,18 @@ export class CrownVotes {
     const sides = [side(a), side(b)];
     // Each voter sees a fixed but independent A/B order.
     if (parseInt((await digest(new TextEncoder().encode(id + '/' + voter.id))).slice(0, 2), 16) & 1) sides.reverse();
-    return json({voter: profile, counts, perClip: votesPerClipEach, matchup: {id, sameSpot: a.spot === b.spot, sides}});
+    return json({voter: profile, counts, perClip: votesPerClipEach, today, ...daily, matchup: {id, sameSpot: a.spot === b.spot, sides}});
+  }
+
+  // How much voting the site needs today: votes still missing before every clip settles (each vote
+  // serves two clips), split among the voters of a typical day this past week.
+  pressure(model) {
+    const short = model.clips.length < 2 ? [] : model.votes.filter(v => v < settledAt);
+    const need = Math.ceil(short.reduce((sum, v) => sum + settledAt - v, 0) / 2);
+    const weekly = this.sql.exec('SELECT COUNT(DISTINCT voter) AS n FROM matchup_votes WHERE created>=?', Date.now() - 7 * 86_400_000).one().n;
+    const perDay = Math.max(1, weekly / 7);
+    const dailyGoal = need ? Math.min(dailyMost, Math.max(dailyLeast, Math.ceil(need / perDay / 5) * 5)) : 0;
+    return {dailyGoal, need, needClips: short.length, behind: need > perDay * dailyMost};
   }
 
   async ballot(data) {

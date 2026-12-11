@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {DatabaseSync} from 'node:sqlite';
 import {ClipQueue} from './clip-queue.mjs';
-import {ratingOf, pointsOf, winChance, fitRatings, startRating, scoredAt, settledAt, trickSpread, clipSpread, votesPerClipEach} from './crown-votes.mjs';
+import {ratingOf, pointsOf, winChance, fitRatings, startRating, scoredAt, settledAt, trickSpread, clipSpread, votesPerClipEach, dailyMost, dailyLeast} from './crown-votes.mjs';
 
 function setup(t, before) {
   const db = new DatabaseSync(':memory:');
@@ -186,6 +186,41 @@ test('a clip posted under the voter’s skater name counts as their own', async 
   assert.equal((await call('/votes/ballot', {token: voter.token, matchup: pairId(mine, a), clip: a})).status, 403);
 });
 
+test('the next matchup reports how many votes the voter cast since their local midnight', async t => {
+  const {publish, profile, call, db} = setup(t);
+  for (let i = 0; i < 4; i++) publish('spot-' + i, 'Trick ' + i, 'Skater ' + i);
+  const voter = await profile('Daily voter');
+  for (let k = 0; k < 3; k++) {
+    const {matchup} = (await call('/votes/next', {token: voter.token})).data;
+    await call('/votes/ballot', {token: voter.token, matchup: matchup.id, clip: matchup.sides[0].clip});
+  }
+  // One of the three was cast yesterday.
+  db.prepare('UPDATE matchup_votes SET created=? WHERE rowid=(SELECT MIN(rowid) FROM matchup_votes)').run(Date.now() - 30 * 3_600_000);
+  const midnight = Date.now() - 3_600_000;
+  const reply = (await call('/votes/next', {token: voter.token, since: midnight})).data;
+  assert.equal(reply.today, 2);
+  // Without a usable midnight it counts the last 24 hours.
+  assert.equal((await call('/votes/next', {token: voter.token, since: 'soon'})).data.today, 2);
+});
+
+test('the daily ask follows how many votes the clips still need, between 5 and 15', async t => {
+  const {publish, votes, profile, call, board} = setup(t);
+  const [a, b] = [publish('s1', 'One', 'A'), publish('s2', 'Two', 'B')];
+  const ask = async () => (await call('/votes/next', {token: (await profile('Asker ' + Math.random())).token})).data;
+  // Two clips with no votes need 30 each, 30 votes in all: far more than one voter's day.
+  let reply = await ask();
+  assert.deepEqual([reply.dailyGoal, reply.need, reply.needClips, reply.behind], [dailyMost, 30, 2, true]);
+  // 26 voters this week (one per vote below) share the last 4 votes: the smallest round.
+  await votes(a, b, 26);
+  reply = await ask();
+  assert.deepEqual([reply.dailyGoal, reply.need, reply.behind], [dailyLeast, 4, false]);
+  // Once every clip is settled there is no ask.
+  await votes(b, a, 4);
+  reply = await ask();
+  assert.ok((await board()).clips[a].settled);
+  assert.deepEqual([reply.dailyGoal, reply.need, reply.needClips, reply.behind], [0, 0, 0, false]);
+});
+
 test('one person casts at most 5 votes on any one clip', async t => {
   const {publish, profile, call, pairId} = setup(t);
   const clips = Array.from({length: 8}, (_, i) => publish('spot-' + i, 'Trick ' + i, 'Skater ' + i));
@@ -339,7 +374,7 @@ test('the switch to one fit deletes every vote and starts every score over, once
   assert.deepEqual([stored('x'), stored('y')], [{rating: null, points: 300, provisional: 1, start: null}, {rating: null, points: 300, provisional: 1, start: null}]);
   const clips = (await board()).clips;
   assert.deepEqual([clips.x.votes, clips.x.scored, stored('x').points, stored('x').start], [0, false, 300, null]);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vote_resets').get().n, 3);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vote_resets').get().n, 4);
 });
 
 test('the old same-spot challenge votes are discarded once and scores start over', async t => {
@@ -362,6 +397,6 @@ test('upgrade tags run once, and votes cast after them survive restarts', async 
   await votes(a, b, 3);
   restart();
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM matchup_votes').get().n, 3);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vote_resets').get().n, 3);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vote_resets').get().n, 4);
   assert.equal((await board()).clips[a].votes, 3);
 });
