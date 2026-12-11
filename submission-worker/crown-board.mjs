@@ -33,6 +33,10 @@ export class CrownBoard {
 
   async fetch(request) {
     const url = new URL(request.url), path = url.pathname;
+    if (path === '/counts') {
+      const rows = this.sql.exec('SELECT park, COUNT(*) AS n FROM crowns WHERE hidden=0 GROUP BY park').toArray();
+      return json({counts: Object.fromEntries(rows.map(row => [row.park, row.n]))});
+    }
     if (path === '/list') {
       const park = url.searchParams.get('park') || '';
       if (!parkId.test(park)) return fail(400, 'Choose a park.');
@@ -127,8 +131,9 @@ export async function crownRoute(request, env) {
   }
 
   if (request.method === 'OPTIONS') return new Response(null, {status: 204, headers: cors});
-  if (path === '/crowns' && request.method === 'GET') {
+  if (['/crowns', '/crowns/counts'].includes(path) && request.method === 'GET') {
     if (!(await env.CLIP_REQUEST_LIMIT.limit({key: 'crowns/GET/' + net})).success) return fail(429, 'The park is busy. Try again in a minute.');
+    if (path === '/crowns/counts') return inner('/counts');
     return inner('/list?park=' + encodeURIComponent(url.searchParams.get('park') || ''));
   }
   if (request.method !== 'POST' || !['/crowns', '/crowns/flag'].includes(path)) return fail(404, 'Unknown route.');

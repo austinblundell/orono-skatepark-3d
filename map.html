@@ -143,18 +143,29 @@ async function start() {
     const back = `${BACK_PREFIX}${location.pathname.split("/").pop() || "map.html"}?at=${c.lat().toFixed(5)},${c.lng().toFixed(5)},${map.getZoom()}`;
     return `${CROWN_PAGE}?park=${encodeURIComponent(p.p3d)}${add ? "&add=1" : ""}&from=${encodeURIComponent(back)}`;
   };
+  let sharedCounts = null;
+  let refreshPopup;
   const crownPart = p => {
+    const shared = sharedCounts?.[p.p3d] || 0;
+    const total = p.crowns + shared;
+    const community = shared ? `${shared} community crown${shared === 1 ? "" : "s"} placed by riders` : "";
     // Parks mapped by hand have their own 3D page with clips and leaderboards.
-    if (p.page) return `<a class="cta" href="${p.page}">See the ${p.crowns} crowns</a><div class="by">Mapped by hand by Make or Bail · clips and leaderboards</div>`;
+    if (p.page) return `<a class="cta" href="${p.page}">See the ${p.crowns} crowns</a><div class="by">Mapped by hand by Make or Bail · clips and leaderboards</div>` +
+      (shared ? `<a href="${crownPage(p)}">${community}</a>` : "");
     if (!p.p3d) return "";
-    if (p.crowns) return `<a class="cta" href="${crownPage(p)}">See the ${p.crowns} crown${p.crowns === 1 ? "" : "s"}</a>` +
-      `<div class="by">${p.by === "hand" ? "Placed by Make or Bail" : "Placed by computer from air photos · not yet confirmed by riders"}</div>`;
+    if (total) return `<a class="cta" href="${crownPage(p)}">${total === 1 ? "See 1 crown" : `See the ${total} crowns`}</a>` +
+      `<div class="by">${community || (p.by === "hand" ? "Placed by Make or Bail" : "Placed by computer from air photos · not yet confirmed by riders")}</div>`;
+    if (!sharedCounts) return `<a class="cta" href="${crownPage(p)}">View or add crowns</a>`;
     return `<a class="cta quiet" href="${crownPage(p, true)}">No crowns yet · Add crowns</a>`;
   };
   const open = x => {
     const far = map.getZoom() < DOTS_BELOW;
     const box = document.createElement("div"); box.className = "pop";
-    box.innerHTML = x.html + crownPart(x.p);
+    box.innerHTML = x.html;
+    const crown = document.createElement("div");
+    refreshPopup = () => { crown.innerHTML = crownPart(x.p); };
+    refreshPopup();
+    box.append(crown);
     const frame = document.createElement("div"); frame.className = "view";
     frame.append(flatOf(x));
     const hint = document.createElement("div"); hint.className = "hint"; hint.textContent = "Satellite photo · scroll to zoom";
@@ -180,17 +191,52 @@ async function start() {
   }
 
   const legend = document.getElementById("legend");
+  const legendCounts = {};
   for (const k in KINDS) {
     const n = markers.filter(x => x.k === k).length;
-    if (!n) continue;
+
     const lab = document.createElement("label");
     lab.innerHTML = `<span class="dot" style="background:${KINDS[k].color}"></span>${KINDS[k].label} <b>${n}</b>`;
     lab.onclick = () => {
       shown[k] = !shown[k]; lab.style.opacity = shown[k] ? 1 : .4;
       map.data.setStyle(map.data.getStyle());
     };
+    legendCounts[k] = lab.querySelector("b");
     legend.appendChild(lab);
   }
+
+  let requestNumber = 0;
+  async function refreshCounts() {
+    const request = ++requestNumber;
+    try {
+      const response = await fetch("https://orono-crown-submissions.submission-worker.workers.dev/crowns/counts",
+        { cache: "no-store", credentials: "omit" });
+      if (!response.ok) return;
+      const { counts } = await response.json();
+      if (request !== requestNumber || !counts) return;
+      sharedCounts = counts;
+      const totals = Object.fromEntries(Object.keys(KINDS).map(k => [k, 0]));
+      for (const x of markers) {
+        const kind = counts[x.p.p3d] > 0 ? "crowns" : kindOf(x.p);
+        if (x.k !== kind) {
+          x.k = kind;
+          x.f.setProperty("k", kind);
+        }
+        totals[kind]++;
+      }
+      for (const k in totals) legendCounts[k].textContent = totals[k];
+      refreshPopup?.();
+    } catch {
+      // Keep the park links usable if the community board is temporarily offline.
+    }
+  }
+  refreshCounts();
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) refreshCounts();
+  });
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) refreshCounts();
+  });
 
   const find = text => {
     const q = text.trim().toLowerCase();

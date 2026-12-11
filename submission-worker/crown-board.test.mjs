@@ -85,6 +85,7 @@ test('three flags from different networks hide a crown; one network counts once;
   assert.equal((await (await flag('2001:db8:1:2::99')).json()).status, 'flagged', 'same IPv6 /64 is one network');
   assert.equal((await (await flag('198.51.100.3')).json()).status, 'hidden');
   assert.equal((await (await call('/crowns?park=' + spine.park)).json()).crowns.length, 0);
+  assert.deepEqual((await (await call('/crowns/counts')).json()).counts, {});
 
   const auth = {Authorization: 'Basic ' + btoa('owner:test-password'), Origin: 'https://crowns.test'};
   assert.equal((await call('/review/crowns/list')).status, 401);
@@ -94,9 +95,11 @@ test('three flags from different networks hide a crown; one network counts once;
   assert.equal((await call('/review/crowns/decision', {id: crown.id, action: 'restore'}, {headers: {...auth, Origin: 'https://evil.test'}})).status, 403);
   assert.equal((await call('/review/crowns/decision', {id: crown.id, action: 'restore'}, {headers: auth})).status, 200);
   assert.equal((await (await call('/crowns?park=' + spine.park)).json()).crowns.length, 1);
+  assert.deepEqual((await (await call('/crowns/counts')).json()).counts, {[spine.park]: 1});
   assert.equal((await (await flag('198.51.100.4')).json()).status, 'flagged', 'a restored crown stays up');
   assert.equal((await call('/review/crowns/decision', {id: crown.id, action: 'delete'}, {headers: auth})).status, 200);
   assert.equal((await (await call('/crowns?park=' + spine.park)).json()).crowns.length, 0);
+  assert.deepEqual((await (await call('/crowns/counts')).json()).counts, {});
 });
 
 test('rate limits apply to placing and flagging', async t => {
