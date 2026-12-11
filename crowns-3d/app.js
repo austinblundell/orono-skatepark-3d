@@ -1,0 +1,690 @@
+// Park crowns on Google's 3D view: three hand-built parks plus every park on the Minnesota list, placed by machine.
+// Google's pictures are only ever shown live by Google's own viewer. Nothing of theirs is stored here.
+(() => {
+  'use strict';
+  const DATA = window.MOB_PARKS;
+  const QUEUE = 'https://orono-crown-submissions.submission-worker.workers.dev/clips';
+  // Community crowns: anyone can place and name one; it is live for everyone at once. Three flags hide it.
+  const CROWNS = 'https://orono-crown-submissions.submission-worker.workers.dev/crowns';
+  const BY_KEY = 'mob:g3d:by';
+  const DEMO_KEY_PAGE = 'https://developers.google.com/maps/documentation/javascript/demo-key';
+  const KEY = 'mob:g3d:key';
+  const SVG = 'http://www.w3.org/2000/svg';
+  const query = new URLSearchParams(location.search);
+  const $ = (s, root = document) => root.querySelector(s);
+
+  function el(tag, props, ...kids) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v == null || v === false) continue;
+      if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+      else if (k === 'class') node.className = v;
+      else node.setAttribute(k, v === true ? '' : v);
+    }
+    node.append(...kids.flat(3).filter(k => k != null && k !== false && k !== ''));
+    return node;
+  }
+  const store = {
+    get(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } },
+    set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch {} },
+    drop(key) { try { localStorage.removeItem(key); } catch {} },
+  };
+
+  const state = {
+    park: DATA.parks.find(p => p.id === query.get('park')) || DATA.parks[0],
+    crown: null, record: null, clips: [], clipState: 'loading',
+    lib: null, Pin: null, map: null, pins: new Map(), models: new Map(),
+    look: store.get('mob:g3d:look', 'badge'),          // 'badge' = flat crown art, 'model' = 3D crowns
+    names: false, placing: false, draft: null, draftPin: null, orbit: false, problems: [],
+    shared: [], sharedState: 'loading', flagged: new Set(),
+  };
+  window.__g3d = { state, DATA };
+
+  // ---------- crowns, clips, photos ----------
+  const customKey = park => 'mob:g3d:custom:' + park.id;
+  const customs = park => store.get(customKey(park), []);
+  const crownsOf = park => [...park.crowns, ...state.shared, ...customs(park)];
+  const sharedCrown = c => ({ id: 'c-' + c.id, sid: c.id, name: c.name, by: c.by, lat: c.lat, lng: c.lng, created: c.created, shared: true });
+  const art = kind => 'media/crowns/' + kind + '.png';
+  const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+
+  function clipsFor(park, crown) {
+    if (crown.custom) return [];
+    const ids = [crown.id, ...Object.keys(park.aliases).filter(from => park.aliases[from] === crown.id)].map(id => park.clipPrefix + id);
+    const live = state.clips.filter(c => ids.includes(c.spot)).map(c => ({
+      skater: c.skater, trick: c.trick, points: c.points, provisional: !!c.provisional, created: c.created,
+      video: QUEUE + '/media/' + c.id,
+    }));
+    return [...live, ...(park.localClips[crown.id] || [])].sort((a, b) => (b.created || 0) - (a.created || 0));
+  }
+  // The best score in the park wears the big crown. A tie stays with the first spot in the list.
+  function recordHolder(park) {
+    let best = null, top = 0;
+    for (const crown of park.crowns) {
+      const points = Math.max(0, ...clipsFor(park, crown).map(c => c.points));
+      if (points > top) { top = points; best = crown.id; }
+    }
+    return best;
+  }
+  const kindOf = crown => crown.custom ? 'silver' : crown.id === state.record ? 'imperial' : 'gold';
+  function titleOf(crown) {
+    if (crown.custom) return 'Not shared yet · only on this device';
+    if (crown.shared) return 'Placed by ' + (crown.by || 'a rider');
+    if (crown.id === state.record) return 'Park record crown';
+    return crown.edition === 'challenge' ? 'Challenge crown' : 'Obstacle leaderboard';
+  }
+  const photosOf = (park, crown) => (crown.photos || []).map(id => park.photos.find(p => p.id === id)).filter(Boolean);
+
+  // ---------- community crowns ----------
+  async function loadShared() {
+    const park = state.park;
+    state.sharedState = 'loading';
+    try {
+      const reply = await fetch(CROWNS + '?park=' + encodeURIComponent(park.id), { cache: 'no-store', credentials: 'omit' });
+      if (!reply.ok) throw Error(reply.status);
+      if (park !== state.park) return;
+      state.shared = ((await reply.json()).crowns || []).map(sharedCrown);
+      state.sharedState = 'ok';
+    } catch { if (park === state.park) state.sharedState = 'down'; }
+    if (park !== state.park) return;
+    if (state.crown && !crownsOf(park).some(c => c.id === state.crown.id)) state.crown = null;
+    const want = query.get('crown');
+    if (!state.crown && want) state.crown = crownsOf(park).find(c => c.id === want) || null;
+    renderAll();
+    if (state.map) drawCrowns();
+  }
+  async function placeShared(name, by, lat, lng) {
+    const reply = await fetch(CROWNS, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ park: state.park.id, name, by, lat, lng }) });
+    const body = await reply.json().catch(() => ({}));
+    if (!reply.ok) throw Error(body.message || 'The crown could not be saved. Try again.');
+    const crown = sharedCrown(body.crown);
+    state.shared.push(crown);
+    return crown;
+  }
+  // Crowns saved on this device before sharing existed go up once the rider adds a name.
+  async function shareDrafts(by) {
+    const park = state.park;
+    let sent = 0, problem = '';
+    for (const draft of customs(park)) {
+      try {
+        await placeShared(draft.name, by, draft.lat, draft.lng);
+        store.set(customKey(park), customs(park).filter(c => c.id !== draft.id));
+        sent++;
+      } catch (e) { problem = e.message; break; }
+    }
+    renderAll(); drawCrowns();
+    return problem;
+  }
+  async function flagShared(crown, reason) {
+    const reply = await fetch(CROWNS + '/flag', { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: crown.sid, reason }) });
+    const body = await reply.json().catch(() => ({}));
+    if (!reply.ok) throw Error(body.message || 'The flag could not be sent.');
+    state.flagged.add(crown.id);
+    if (body.status === 'hidden') {
+      state.shared = state.shared.filter(c => c.id !== crown.id);
+      state.crown = null;
+      setUrl(); drawCrowns();
+    }
+    renderAll();
+  }
+  const FLAGS = [['not-an-obstacle', 'Not a real obstacle'], ['duplicate', 'Duplicate'], ['wrong-spot', 'Wrong spot'], ['bad-name', 'Bad name']];
+  function flagBox(crown) {
+    if (state.flagged.has(crown.id)) return el('p', { class: 'flag-done' }, 'Thanks. Three flags from different riders hide a crown until the park owner looks at it.');
+    const box = el('div', { class: 'flag' });
+    const choose = () => box.replaceChildren(el('p', { class: 'kicker' }, 'What’s wrong with this crown?'),
+      el('div', { class: 'actions' }, ...FLAGS.map(([reason, label]) => el('button', { class: 'btn', type: 'button', onclick: async () => {
+        try { await flagShared(crown, reason); } catch (e) { box.append(el('p', { class: 'err', role: 'alert' }, e.message)); }
+      } }, label)), el('button', { class: 'btn', type: 'button', onclick: () => box.replaceChildren(open) }, 'Cancel')));
+    const open = el('button', { class: 'btn flag-btn', type: 'button', onclick: choose }, 'Flag this crown');
+    box.append(open);
+    return box;
+  }
+  function shareBox() {
+    const drafts = customs(state.park);
+    if (!drafts.length) return null;
+    const input = el('input', { name: 'by', type: 'text', maxlength: 40, placeholder: 'Your name', autocomplete: 'nickname', value: store.get(BY_KEY, '') });
+    const note = el('p', { class: 'err', role: 'alert', hidden: true });
+    return el('form', { class: 'draft share', onsubmit: async e => {
+      e.preventDefault();
+      const by = input.value.trim();
+      store.set(BY_KEY, by);
+      const problem = await shareDrafts(by);
+      if (problem) { note.textContent = problem; note.hidden = false; }
+    } }, el('p', {}, el('b', {}, plural(drafts.length, 'crown')), ' you placed on this device ', drafts.length === 1 ? 'isn’t' : 'aren’t',
+        ' on the shared map yet. Add your name to share ', drafts.length === 1 ? 'it' : 'them', ' with everyone.'),
+      el('label', {}, 'Credit to', input),
+      el('div', { class: 'actions' }, el('button', { class: 'btn gold' }, 'Share with everyone')), note);
+  }
+
+  async function loadClips() {
+    try {
+      const reply = await fetch(QUEUE, { cache: 'no-store', credentials: 'omit' });
+      if (!reply.ok) throw Error(reply.status);
+      state.clips = (await reply.json()).scores || [];
+      state.clipState = 'ok';
+    } catch { state.clipState = 'down'; }
+    renderAll();
+    if (state.map) drawCrowns();                         // the record crown may have changed hands
+  }
+
+  // ---------- the panel ----------
+  function renderAll() {
+    const park = state.park;
+    state.record = recordHolder(park);
+    $('#pickName').textContent = park.name;
+    $('#pickTown').textContent = park.town.split(',')[0] + ' · ' + checkLabel(park);
+    if (!$('#pickMenu').hidden) renderPicker();
+    $('#listView').hidden = !!state.crown;
+    $('#boardView').hidden = !state.crown;
+    if (state.crown) renderBoard(); else renderList();
+  }
+
+  // ---------- the park picker ----------
+  const CHECKS = { hand: 'Built by hand', 'likely good': 'Likely good', 'by shape': 'Read by shape', 'AI named': 'AI named', doubtful: 'Doubtful', 'no crowns': 'No crowns', 'pin only': 'Pin only' };
+  const checkOf = p => p.check || 'hand';
+  const checkLabel = p => checkOf(p) === 'hand' ? 'built by hand' : 'machine: ' + checkOf(p);
+  let pickFilter = 'all';
+  function renderPicker() {
+    const words = $('#pickFind').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const counts = {};
+    for (const p of DATA.parks) counts[checkOf(p)] = (counts[checkOf(p)] || 0) + 1;
+    $('#pickFilters').replaceChildren(...[['all', 'All', DATA.parks.length], ...Object.keys(CHECKS).filter(k => counts[k]).map(k => [k, CHECKS[k], counts[k]])]
+      .map(([k, label, n]) => el('button', { type: 'button', class: 'f-' + k.replace(' ', '-'), 'aria-pressed': String(pickFilter === k),
+        onclick: () => { pickFilter = k; renderPicker(); } }, label + ' ', el('b', {}, String(n)))));
+    const shown = DATA.parks.filter(p => (pickFilter === 'all' || checkOf(p) === pickFilter)
+      && words.every(w => (p.name + ' ' + p.town).toLowerCase().includes(w)));
+    // thousands of parks: group by state, and draw at most MAX_ROWS until the search narrows it
+    const MAX_ROWS = 300;
+    const stateOf = p => (p.town.split(',').pop() || '').trim() || 'Other';
+    const byState = new Map();
+    for (const p of shown.filter(p => p.check)) {
+      const s = stateOf(p);
+      if (!byState.has(s)) byState.set(s, []);
+      byState.get(s).push(p);
+    }
+    const groups = [['Built by hand', shown.filter(p => !p.check)],
+                    ...[...byState].sort((a, b) => a[0].localeCompare(b[0])).map(([s, ps]) => [s + ' · placed by machine', ps])];
+    let budget = MAX_ROWS;
+    $('#pickList').replaceChildren(...groups.filter(([, ps]) => ps.length).flatMap(([title, all]) => {
+      const ps = all.slice(0, Math.max(0, budget)); budget -= ps.length;
+      return [
+      el('p', { class: 'kicker pick-group' }, title + ' · ' + all.length + (ps.length < all.length ? ` (showing ${ps.length}: type to narrow)` : '')),
+      ...ps.map(p => el('button', { type: 'button', class: 'pick-row', 'aria-current': p === state.park ? 'true' : null,
+          onclick: () => { closePicker(); showPark(p.id); } },
+        el('i', { class: 'dot d-' + checkOf(p).replace(' ', '-'), title: CHECKS[checkOf(p)] }),
+        el('span', {}, el('b', {}, p.name), el('small', {}, p.town.split(',')[0])),
+        el('em', {}, p.crowns.length ? plural(p.crowns.length, 'crown') : '—')))]; }),
+      ...(shown.length ? [] : [el('p', { class: 'pick-none' }, 'No park matches.')]));
+  }
+  function openPicker() {
+    $('#pickMenu').hidden = false;
+    $('#pickBtn').setAttribute('aria-expanded', 'true');
+    renderPicker();
+    $('#pickFind').focus();
+    const here = $('#pickList [aria-current]');
+    if (here) here.scrollIntoView({ block: 'center' });
+  }
+  function closePicker() {
+    $('#pickMenu').hidden = true;
+    $('#pickBtn').setAttribute('aria-expanded', 'false');
+  }
+  $('#pickBtn').onclick = () => $('#pickMenu').hidden ? openPicker() : closePicker();
+  $('#pickFind').oninput = renderPicker;
+  $('#pickFind').onkeydown = e => {
+    if (e.key === 'Escape') { closePicker(); $('#pickBtn').focus(); }
+    if (e.key === 'Enter') { const first = $('#pickList .pick-row'); if (first) first.click(); }
+  };
+  document.addEventListener('pointerdown', e => { if (!$('#pickMenu').hidden && !e.target.closest('.picker')) closePicker(); });
+
+  function renderList() {
+    const park = state.park, all = crownsOf(park);
+    $('#parkName').textContent = park.name;
+    $('#parkTown').textContent = park.town;
+    $('#parkNote').textContent = park.note || '';
+    $('#parkNote').hidden = !park.note;
+    $('#gmaps').href = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(park.mapsQuery);
+    const clipCount = all.reduce((n, c) => n + clipsFor(park, c).length, 0);
+    const tally = (n, word) => el('span', {}, el('b', {}, String(n)), ' ' + word + (n === 1 ? '' : 's'));
+    $('#tally').replaceChildren(tally(all.length, 'crown'), tally(clipCount, 'clip'), tally(park.photos.length, 'photo'));
+    $('#addCrown').setAttribute('aria-pressed', String(state.placing));
+    $('#addCrown').hidden = !state.map;
+    $('#draftBox').replaceChildren(...(state.draft ? [draftForm()] : []), ...(state.draft ? [] : [shareBox()]).filter(Boolean));
+    $('#crownList').replaceChildren(...all.map(crown => {
+      const clips = clipsFor(park, crown).length, photos = photosOf(park, crown).length;
+      return el('button', { class: 'crown-row', type: 'button', onclick: () => openCrown(crown.id, true) },
+        el('img', { src: art(kindOf(crown)), alt: '' }),
+        el('span', {}, el('strong', {}, crown.name), el('small', {}, titleOf(crown))),
+        el('span', { class: 'chips' }, clips ? el('span', { class: 'c' }, plural(clips, 'clip')) : null,
+          photos ? el('span', { class: 'p' }, plural(photos, 'photo')) : null));
+    }));
+    if (!all.length) $('#crownList').append(el('p', { class: 'empty-crowns' }, 'No crowns here yet. Use “+ Add a crown” and click the spot on the map.'));
+  }
+
+  function renderBoard() {
+    const park = state.park, crown = state.crown;
+    const clips = clipsFor(park, crown), photos = photosOf(park, crown);
+    const noClips = state.clipState === 'loading' ? 'Loading clips…'
+      : state.clipState === 'down' ? 'The clip queue could not be reached, so reviewed clips are missing here.'
+      : 'No clips on this crown yet.';
+    $('#boardView').replaceChildren(
+      el('div', { class: 'board-head' },
+        el('button', { class: 'back', type: 'button', onclick: closeCrown }, '‹ All crowns'),
+        el('div', { class: 'title-row' }, el('img', { src: art(kindOf(crown)), alt: '' }),
+          el('div', {}, el('p', { class: 'kicker' }, titleOf(crown) + ' · ' + park.name), el('h2', {}, crown.name))),
+        crown.detail ? el('p', { class: 'detail' }, crown.detail) : null,
+        crown.shared ? el('p', { class: 'detail' }, 'Placed by ' + (crown.by || 'a rider') + ' on ' +
+          new Date(crown.created).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + '. Live for everyone.') : null,
+        crown.goal ? el('p', { class: 'goal' }, crown.goal) : null,
+        el('div', { class: 'actions' },
+          state.map ? el('button', { class: 'btn gold', type: 'button', onclick: () => flyTo(crown) }, 'Find on map') : null,
+          el('a', { class: 'btn', target: '_blank', rel: 'noopener', href: 'https://www.google.com/maps/search/?api=1&query=' + crown.lat + ',' + crown.lng }, 'This spot on Google Maps'),
+          crown.custom ? el('button', { class: 'btn', type: 'button', onclick: () => removeCustom(crown) }, 'Remove this crown') : null),
+        crown.shared ? flagBox(crown) : null),
+      el('div', { class: 'section' }, el('p', { class: 'kicker' }, 'Clips · ' + clips.length),
+        clips.length ? clips.map(clipCard) : el('p', { class: 'empty' }, crown.custom ? 'Clips open once a crown is on the shared map.' : crown.shared ? 'No clips on this crown yet.' : noClips)),
+      el('div', { class: 'section' }, el('p', { class: 'kicker' }, 'Photos · ' + photos.length),
+        photos.length ? photos.map(photo => shot(photo, crown.id, false)) : el('p', { class: 'empty' }, 'No rider photos on this crown yet.')));
+    $('#scroll').scrollTop = 0;
+  }
+
+  function clipCard(clip, i) {
+    return el('article', { class: 'clip' },
+      el('div', { class: 'clip-head' }, el('strong', {}, '#' + (i + 1) + ' ' + clip.skater),
+        el('span', {}, clip.points.toLocaleString('en-US') + ' pts')),
+      el('p', {}, clip.trick, clip.provisional ? el('em', {}, ' · provisional, awaiting votes') : null,
+        clip.note ? el('em', {}, ' · ' + clip.note) : null),
+      el('video', { controls: true, playsinline: true, preload: 'metadata', src: clip.video + '#t=0.1',
+        'aria-label': clip.trick + ' by ' + clip.skater }));
+  }
+
+  // A rider photo with crowns drawn where the obstacles are. `large` shows every crown in the picture.
+  function shot(photo, activeId, large) {
+    const layer = el('div', { class: 'marks' });
+    const lines = document.createElementNS(SVG, 'svg');
+    lines.setAttribute('viewBox', '0 0 100 100');
+    lines.setAttribute('preserveAspectRatio', 'none');
+    layer.append(lines);
+    for (const mark of photo.marks) {
+      const active = mark.crown === activeId;
+      const crown = state.park.crowns.find(c => c.id === mark.crown);
+      if (!crown || (!large && !active)) continue;
+      // Keep the floating crown inside the picture when the obstacle is close to the top edge.
+      const ty = Math.max(mark.ty, 0.08);
+      const tx = mark.ty < 0.08 ? mark.x + (mark.tx - mark.x) * (mark.y - ty) / Math.max(mark.y - mark.ty, 1e-6) : mark.tx;
+      const line = document.createElementNS(SVG, 'line');
+      for (const [k, v] of [['x1', mark.x], ['y1', mark.y], ['x2', tx], ['y2', ty]]) line.setAttribute(k, v * 100);
+      lines.append(line);
+      layer.append(el('i', { class: 'mark-dot', style: `left:${mark.x * 100}%;top:${mark.y * 100}%` }));
+      const width = Math.min(mark.size, 0.11) * (active ? 1.3 : 1) * (large ? 1 : 1.5) * 100;
+      const place = `left:${tx * 100}%;top:${ty * 100}%;width:${width}%`;
+      const inner = [el('img', { src: art(kindOf(crown)), alt: '' }), el('span', { class: 'mark-name' }, crown.name)];
+      layer.append(large
+        ? el('button', { class: 'mark-crown', type: 'button', style: place, 'data-active': String(active), 'aria-label': crown.name,
+            onclick: () => { $('#lightbox').close(); openCrown(crown.id, true); } }, inner)
+        : el('span', { class: 'mark-crown', style: place, 'data-active': 'true' }, inner));
+    }
+    const img = el('img', { class: 'photo', src: large ? photo.big || photo.src : photo.src, alt: photo.title,
+      width: photo.w, height: photo.h, loading: 'lazy' });
+    if (large) return el('div', { class: 'shot-frame' }, img, layer);
+    const others = photo.marks.length - 1;
+    return el('figure', { class: 'shot' },
+      el('button', { class: 'shot-frame', type: 'button', 'aria-label': 'Enlarge photo: ' + photo.title,
+        onclick: () => openLightbox(photo, activeId) }, img, layer),
+      el('figcaption', {}, el('b', {}, photo.title), ' · your photo' +
+        (others > 0 ? ' · ' + plural(others, 'more crown') + ' in this picture' : '')));
+  }
+
+  function openLightbox(photo, activeId) {
+    $('#lbTitle').textContent = photo.title;
+    $('#lbNote').textContent = 'Your photo · ' + plural(photo.marks.length, 'crown') + ' pinned. Tap a crown to open it.';
+    $('#lbFrame').replaceChildren(shot(photo, activeId, true));
+    $('#lightbox').showModal();
+  }
+
+  // ---------- moving between parks and crowns ----------
+  function setUrl() {
+    const next = new URLSearchParams(location.search);
+    next.set('park', state.park.id);
+    if (state.crown && !state.crown.custom) next.set('crown', state.crown.id); else next.delete('crown');
+    next.delete('add');
+    history.replaceState(null, '', '?' + next);
+  }
+  function showPark(id) {
+    const park = DATA.parks.find(p => p.id === id);
+    if (!park || park === state.park) return;
+    state.park = park; state.crown = null; state.shared = []; state.flagged = new Set();
+    setPlacing(false);
+    setUrl(); renderAll(); loadShared();
+    $('#scroll').scrollTop = 0;
+    if (!state.map) return;
+    stopOrbit();
+    Object.assign(state.map, camera(park, null));
+    drawCrowns();
+  }
+  function openCrown(id, fly) {
+    const crown = crownsOf(state.park).find(c => c.id === id);
+    if (!crown) return;
+    state.crown = crown;
+    setPlacing(false);
+    setUrl(); renderAll(); paintCrowns();
+    if (fly) flyTo(crown);
+  }
+  function closeCrown() {
+    state.crown = null;
+    setUrl(); renderAll(); paintCrowns();
+  }
+
+  // ---------- Google's 3D view ----------
+  const HINTS = {
+    InvalidKeyMapError: 'Google does not recognise this key. Check that the whole key was copied.',
+    ApiNotActivatedMapError: 'The Google project behind this key has not switched on the Maps JavaScript API.',
+    BillingNotEnabledMapError: 'The Google project behind this key has no billing set up. A demo key works without it.',
+    RefererNotAllowedMapError: 'This key is locked to other websites. Allow ' + location.origin + ' on the key.',
+    ExpiredKeyMapError: 'This key has expired.',
+    ApiTargetBlockedMapError: 'This key is not allowed to use the Maps JavaScript API.',
+    OverQuotaMapError: 'This key has used up its map loads for now. Google resets the count daily.',
+  };
+
+  function ask(problem) {
+    const input = el('input', { name: 'key', type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: 'AIza…',
+      required: true, 'aria-label': 'Google Maps key' });
+    $('#notice').replaceChildren(el('div', { class: 'card' },
+      el('p', { class: 'kicker' }, 'One thing needed'),
+      el('h2', {}, 'Google’s 3D view needs a key'),
+      el('p', {}, 'Google only sends its 3D view to pages that carry a key from a Google account. The free demo key has no card step.'),
+      el('ol', {}, el('li', {}, 'Open ', el('a', { href: DEMO_KEY_PAGE, target: '_blank', rel: 'noopener' }, 'Google’s demo key page'), ' and sign in.'),
+        el('li', {}, 'Copy the key it gives you.'), el('li', {}, 'Paste it below.')),
+      el('form', { onsubmit: e => { e.preventDefault(); const k = input.value.trim(); if (k) { store.set(KEY, k); location.reload(); } } },
+        input, el('button', { class: 'btn gold' }, 'Show the parks')),
+      el('p', { class: 'fine' }, 'The key stays in this browser and goes to Google only.'),
+      problem ? el('p', { class: 'err', role: 'alert' }, problem) : null));
+    $('#notice').hidden = false;
+    $('#tools').hidden = true;
+  }
+  function googleFailed(code) {
+    state.problems.push('google: ' + code);
+    store.drop(KEY);                                   // a rejected pasted key should not stick
+    ask((HINTS[code] || 'Google refused to load the map.') + ' (Google’s code: ' + code + ')');
+  }
+  function watchGoogle() {
+    const report = console.error;
+    console.error = (...args) => {
+      const hit = args.map(String).join(' ').match(/Google Maps JavaScript API error: (\w+)/);
+      if (hit) googleFailed(hit[1]);
+      report.apply(console, args);
+    };
+    window.gm_authFailure = () => { if (!state.problems.some(p => p.startsWith('google:'))) googleFailed('key not accepted'); };
+  }
+  function loadGoogle(key) {
+    return new Promise((resolve, reject) => {
+      window.__g3dLoaded = resolve;
+      const send = new URLSearchParams({ key, loading: 'async', libraries: 'maps3d', callback: '__g3dLoaded' });
+      if (query.get('gv')) send.set('v', query.get('gv'));
+      const script = el('script', { src: 'https://maps.googleapis.com/maps/api/js?' + send, async: true });
+      script.onerror = () => reject(Error('Google Maps could not be reached. Check the connection and reload.'));
+      document.head.append(script);
+    });
+  }
+
+  // Where the camera looks: the whole park, or one crown from close by. Heights are metres above sea level.
+  // A narrow map area (a phone) needs the camera further back to show the same width of park.
+  function fit(range) {
+    const box = $('#stage').getBoundingClientRect();
+    return range * Math.max(1, 1.3 / (box.width / Math.max(box.height, 1)));
+  }
+  function camera(park, crown) {
+    const at = crown || park.centre;
+    return {
+      center: { lat: at.lat, lng: at.lng, altitude: (crown && crown.elev) || park.ground },
+      range: fit(crown ? park.view.close : park.view.range),
+      tilt: crown ? 62 : park.view.tilt,
+      heading: crown && state.map ? state.map.heading : park.view.heading,
+    };
+  }
+  function flyTo(crown) {
+    if (!state.map) return;
+    stopOrbit();
+    state.map.flyCameraTo({ endCamera: camera(state.park, crown), durationMillis: 1500 });
+  }
+  function stopOrbit() {
+    if (!state.orbit) return;
+    state.orbit = false;
+    state.map.stopCameraAnimation();
+    $('#orbit').setAttribute('aria-pressed', 'false');
+  }
+  function toggleOrbit() {
+    if (state.orbit) return stopOrbit();
+    const m = state.map;
+    const around = { camera: { center: m.center, range: m.range, tilt: m.tilt, heading: m.heading }, durationMillis: 48000 };
+    try { m.flyCameraAround({ ...around, repeatCount: 3 }); } catch { m.flyCameraAround({ ...around, rounds: 3 }); }
+    state.orbit = true;
+    $('#orbit').setAttribute('aria-pressed', 'true');
+  }
+
+  async function startMap(key) {
+    watchGoogle();
+    await loadGoogle(key);
+    const lib = state.lib = await google.maps.importLibrary('maps3d');
+    if (!lib.Map3DElement) throw Error('Google did not send its 3D map to this browser.');
+    try { state.Pin = (await google.maps.importLibrary('marker')).PinElement; } catch {}
+    const map = state.map = new lib.Map3DElement({ ...camera(state.park, null), mode: 'SATELLITE' });
+    map.addEventListener('gmp-click', mapClicked);
+    map.addEventListener('gmp-error', e => state.problems.push('map: ' + (e.message || e.type)));
+    map.addEventListener('gmp-steadychange', e => { if (e.isSteady) window.g3dSteady = true; });
+    let queued = false;
+    map.addEventListener('gmp-rangechange', () => {        // crowns shrink a little as the camera pulls back
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => { queued = false; paintCrowns(); });
+    });
+    map.addEventListener('gmp-animationend', () => { if (state.orbit) { state.orbit = false; $('#orbit').setAttribute('aria-pressed', 'false'); } });
+    $('#mapHost').append(map);
+    $('#tools').hidden = false;
+    $('#look').setAttribute('aria-pressed', String(state.look === 'model'));
+    drawCrowns();
+    renderAll();
+    requestAnimationFrame(spin);
+    window.g3dStarted = true;
+    if (query.get('add')) setPlacing(true);         // "Add crowns" on the skatepark map
+  }
+
+  // ---------- crowns on the map ----------
+  // The crown mesh is 1 m wide, too small to read from above, so it grows as the camera pulls back.
+  const modelScale = () => Math.max(1.4, Math.min(9, (state.map?.range || 100) * 0.034 *
+    Math.max(1, Math.min(1.5, 650 / $('#stage').clientHeight))));
+  const hover = (height, scale) => 0.7 + height * scale / 2;      // metres from the obstacle to the crown's middle
+  const tiltOf = () => Number(query.get('mt') ?? 270);
+
+  function badge(crown) {
+    const wrap = el('div', { style: 'display:flex;flex-direction:column;align-items:center;cursor:pointer;line-height:1' });
+    const name = el('span', { style: 'display:none;margin-bottom:3px;padding:3px 8px;border-radius:5px;background:#171a16;color:#fff5d6;' +
+      'font:650 12px/1.35 system-ui,sans-serif;letter-spacing:.015em;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.5)' }, crown.name);
+    const img = el('img', { alt: '', draggable: 'false', style: 'display:block;width:44px;height:auto;filter:drop-shadow(0 2px 3px rgba(0,0,0,.7))' });
+    const stem = el('i', { style: 'display:block;width:2px;height:13px;background:#ffe5a7;box-shadow:0 0 0 1px rgba(40,30,10,.55)' });
+    const dot = el('i', { style: 'display:block;width:7px;height:7px;margin-bottom:-3px;border-radius:50%;background:#ffe194;box-shadow:0 0 0 1px #342a19,0 1px 3px rgba(0,0,0,.6)' });
+    wrap.append(name, img, stem, dot);
+    wrap.dataset.crown = crown.id;
+    wrap.addEventListener('mouseenter', () => { name.style.display = 'block'; });
+    wrap.addEventListener('mouseleave', () => { if (state.crown?.id !== crown.id && !state.names) name.style.display = 'none'; });
+    return { wrap, name, img, stem, dot };
+  }
+
+  function addPin(crown) {
+    const lib = state.lib;
+    // With 3D crowns the tap area sits over the floating crown instead of on the ground.
+    const asModel = state.look === 'model' && !crown.custom;
+    const position = { lat: crown.lat, lng: crown.lng, altitude: asModel ? 0.7 : 0.05 };
+    const open = () => { state.pinClick = performance.now(); if (!state.placing) openCrown(crown.id, false); };
+    let node, parts = null;
+    try {
+      if (lib.MarkerInteractiveElement && !query.get('pins')) {
+        node = new lib.MarkerInteractiveElement({ position, altitudeMode: 'RELATIVE_TO_MESH', title: crown.name });
+        parts = badge(crown);
+        node.append(parts.wrap);
+      } else {
+        node = new lib.Marker3DInteractiveElement({ position: { ...position, altitude: 1.2 }, altitudeMode: 'RELATIVE_TO_MESH',
+          title: crown.name, drawsWhenOccluded: true });
+        if (state.Pin) {
+          const pin = new state.Pin({ background: crown.custom ? '#c9d3dc' : '#f9d375', borderColor: '#342a19', glyphColor: '#342a19', glyphText: '♛', scale: 1.15 });
+          node.append(pin.element || pin);
+        }
+      }
+      node.addEventListener('gmp-click', open);
+      if (parts) {                                         // keyboard focus shows the name instead of a box
+        node.addEventListener('focus', () => { parts.name.style.display = 'block'; });
+        node.addEventListener('blur', () => { if (state.crown?.id !== crown.id && !state.names) parts.name.style.display = 'none'; });
+      }
+      state.map.append(node);
+      state.pins.set(crown.id, { node, parts, crown });
+    } catch (e) { state.problems.push('pin ' + crown.id + ': ' + e.message); }
+  }
+
+  function addModel(crown) {
+    const lib = state.lib, Model = lib.Model3DInteractiveElement || lib.Model3DElement;
+    if (!Model) return state.problems.push('model: this Google version has no 3D model element');
+    try {
+      const kind = kindOf(crown) === 'imperial' ? 'imperial' : 'gold';
+      const height = DATA.crownSize[kind][1], scale = modelScale();
+      const node = new Model({
+        src: new URL('models/crown-' + kind + '.glb', location.href).href,
+        position: { lat: crown.lat, lng: crown.lng, altitude: hover(height, scale) },
+        altitudeMode: 'RELATIVE_TO_MESH', orientation: { heading: 0, tilt: tiltOf(), roll: 0 }, scale,
+      });
+      node.addEventListener('gmp-click', () => { state.pinClick = performance.now(); if (!state.placing) openCrown(crown.id, false); });
+      state.map.append(node);
+      state.models.set(crown.id, { node, crown, height });
+    } catch (e) { state.problems.push('model ' + crown.id + ': ' + e.message); }
+  }
+
+  function drawCrowns() {
+    for (const { node } of state.pins.values()) node.remove();
+    for (const { node } of state.models.values()) node.remove();
+    state.pins.clear(); state.models.clear();
+    for (const crown of crownsOf(state.park)) {
+      addPin(crown);
+      if (state.look === 'model' && !crown.custom) addModel(crown);
+    }
+    paintCrowns();
+  }
+  // Art, size and name tag for each crown, following the selection and the chosen look.
+  function paintCrowns() {
+    const park = state.park, home = fit(park.view.range);
+    const base = Math.max(30, Math.min(46, $('#stage').clientWidth / 22)) * (park.crowns.length > 20 ? 0.8 : 1);
+    const size = Math.round(base * Math.max(0.7, Math.min(1.1, Math.sqrt(home / (state.map?.range || home)))));
+    for (const { node, parts, crown } of state.pins.values()) {
+      if (!parts) continue;
+      const chosen = state.crown?.id === crown.id;
+      node.style.zIndex = chosen ? '5' : '';
+      const asModel = state.look === 'model' && state.models.has(crown.id);
+      parts.img.src = art(kindOf(crown));
+      parts.img.style.visibility = asModel ? 'hidden' : 'visible';      // hidden art still takes taps for the 3D crown
+      parts.stem.style.display = parts.dot.style.display = asModel ? 'none' : 'block';
+      parts.img.style.width = (asModel ? Math.max(size, 38) : Math.round(size * (chosen ? 1.45 : 1))) + 'px';
+      parts.name.style.display = chosen || state.names ? 'block' : 'none';
+    }
+    const scale = modelScale();
+    for (const { node, crown, height } of state.models.values()) {
+      node.scale = scale;
+      node.position = { lat: crown.lat, lng: crown.lng, altitude: hover(height, scale) };
+    }
+  }
+  function spin(time) {
+    if (state.models.size && !query.get('still')) {
+      const heading = (time / 1000 * 42) % 360, tilt = tiltOf();
+      for (const { node } of state.models.values()) node.orientation = { heading, tilt, roll: 0 };
+    }
+    requestAnimationFrame(spin);
+  }
+  function toggleLook() {
+    state.look = state.look === 'model' ? 'badge' : 'model';
+    store.set('mob:g3d:look', state.look);
+    $('#look').setAttribute('aria-pressed', String(state.look === 'model'));
+    drawCrowns();
+  }
+
+  // ---------- placing a new crown ----------
+  function setPlacing(on) {
+    state.placing = on;
+    if (!on) { state.draft = null; state.draftPin?.remove(); state.draftPin = null; }
+    $('#hint').hidden = !on || !!state.draft;
+    $('#addCrown').setAttribute('aria-pressed', String(on));
+    if (!state.crown) renderList();
+  }
+  function mapClicked(event) {
+    if (!state.placing || performance.now() - (state.pinClick || 0) < 250) return;
+    const p = event.position;
+    if (!p) return;
+    event.preventDefault?.();
+    const num = v => typeof v === 'function' ? v.call(p) : v;
+    state.draft = { lat: num(p.lat), lng: num(p.lng) };
+    state.draftPin?.remove();
+    try {
+      const lib = state.lib, position = { ...state.draft, altitude: 0.05 };
+      const Marker = lib.MarkerElement || lib.Marker3DElement;
+      state.draftPin = new Marker({ position, altitudeMode: 'RELATIVE_TO_MESH' });
+      if (lib.MarkerElement) { const b = badge({ id: '', name: 'New crown' }); b.img.src = art('silver'); state.draftPin.append(b.wrap); }
+      state.map.append(state.draftPin);
+    } catch (e) { state.problems.push('draft pin: ' + e.message); }
+    $('#hint').hidden = true;
+    renderList();
+    $('#scroll').scrollTop = 0;
+    $('#draftBox input')?.focus();
+  }
+  function draftForm() {
+    const input = el('input', { name: 'name', type: 'text', maxlength: 60, required: true, placeholder: 'Kinked rail, hubba, gap…', autocomplete: 'off' });
+    const by = el('input', { name: 'by', type: 'text', maxlength: 40, placeholder: 'Your name', autocomplete: 'nickname', value: store.get(BY_KEY, '') });
+    const note = el('p', { class: 'err', role: 'alert', hidden: true });
+    const save = el('button', { class: 'btn gold' }, 'Place crown');
+    return el('form', { class: 'draft', onsubmit: async e => {
+      e.preventDefault();
+      const name = input.value.trim(), who = by.value.trim();
+      if (!name) return;
+      store.set(BY_KEY, who);
+      save.disabled = true;
+      try {
+        const crown = await placeShared(name, who, state.draft.lat, state.draft.lng);
+        setPlacing(false);
+        drawCrowns();
+        openCrown(crown.id, false);
+      } catch (err) {
+        save.disabled = false;
+        note.textContent = err.message; note.hidden = false;
+      }
+    } }, el('label', {}, 'Name the new crown', input), el('label', {}, 'Credit to', by),
+      el('p', { class: 'fine' }, 'It goes live for everyone right away, with your name on it.'),
+      el('div', { class: 'actions' }, save,
+        el('button', { class: 'btn', type: 'button', onclick: () => setPlacing(false) }, 'Cancel')), note);
+  }
+  function removeCustom(crown) {
+    store.set(customKey(state.park), customs(state.park).filter(c => c.id !== crown.id));
+    state.crown = null;
+    setUrl(); renderAll(); drawCrowns();
+  }
+
+  // ---------- start ----------
+  // Arrived from the skatepark map (mn-map.html / us-map.html): its address, with the view to return to.
+  const from = query.get('from') || '';
+  if (/^(\.\.\/)?[a-z0-9-]+\.html(\?[\w.,=&%-]*)?$/i.test(from)) { $('#backToMap').href = from; $('#backToMap').hidden = false; }
+  $('#addCrown').onclick = () => setPlacing(!state.placing);
+  $('#cancelPlace').onclick = () => setPlacing(false);
+  $('#resetView').onclick = () => { stopOrbit(); state.map.flyCameraTo({ endCamera: camera(state.park, null), durationMillis: 1200 }); };
+  $('#orbit').onclick = toggleOrbit;
+  $('#look').onclick = toggleLook;
+  $('#names').onclick = () => {
+    state.names = !state.names;
+    $('#names').setAttribute('aria-pressed', String(state.names));
+    paintCrowns();
+  };
+  $('#lbClose').onclick = () => $('#lightbox').close();
+  $('#lightbox').addEventListener('click', e => { if (e.target === $('#lightbox')) $('#lightbox').close(); });
+
+  state.crown = state.park.crowns.find(c => c.id === query.get('crown')) || null;
+  renderAll();
+  loadClips();
+  loadShared();
+  const key = query.get('nokey') ? '' : store.get(KEY, '') || window.MOB_GOOGLE_KEY || '';
+  if (!key) ask();
+  else startMap(key).catch(e => { state.problems.push('start: ' + e.message); ask(e.message); });
+})();
