@@ -149,12 +149,11 @@ window.MobCrownClips = (() => {
       <input name="clip" type="file" accept=".mp4,.mov,.m4v,.webm,video/mp4,video/quicktime,video/webm" required></label>
       <div class="crown-clip-fields" hidden><p class="crown-clip-name"></p>
         <label>Trick name<input name="trick" type="text" maxlength="80" required></label>
-        <label>Suggested score (pts)<input name="suggestedPoints" type="number" inputmode="numeric" min="0" max="99999999" step="1" required></label>
-        <label>Skater name (optional)<input name="skater" type="text" maxlength="40" placeholder="Guest skater"></label>
+        <label>Skater name<input name="skater" type="text" maxlength="40" autocomplete="nickname" required></label>
         <p>Only the reviewer can watch your clip until they publish its score.</p>
         <button type="submit">Submit for review</button></div><p role="status"></p>`;
     section.prepend(form);
-    const {clip: fileInput, skater, trick, suggestedPoints} = form.elements;
+    const {clip: fileInput, skater, trick} = form.elements;
     if (profiles.active()) skater.value = profiles.active().name;
     const controls = form.querySelectorAll('input, button');
     const fields = form.querySelector('.crown-clip-fields'), label = form.querySelector('strong');
@@ -189,6 +188,12 @@ window.MobCrownClips = (() => {
         trick.focus();
         return;
       }
+      const skaterName = skater.value.trim();
+      if (!skaterName) {
+        status.textContent = 'Enter your skater name.';
+        skater.focus();
+        return;
+      }
       controls.forEach(control => { control.disabled = true; });
       try {
         if (!ticket || selected !== file) {
@@ -196,8 +201,8 @@ window.MobCrownClips = (() => {
           if ((await durationOf(file)) > 30.000001) throw Error('Trim the clip to 30 seconds or less.');
           status.textContent = 'Checking upload availability…';
           const reply = await request('/tickets', {method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({spot: spot.id, issue: spot.issue, place: spot.place, skater: skater.value.trim(), size: file.size,
-              trick: trickName, suggestedPoints: suggestedPoints.valueAsNumber, voter: (await ownProfile(skater.value.trim()))?.token})});
+            body: JSON.stringify({spot: spot.id, issue: spot.issue, place: spot.place, skater: skaterName, size: file.size,
+              trick: trickName, voter: (await ownProfile(skaterName))?.token})});
           ticket = reply.id;
           selected = file;
         }
@@ -206,6 +211,7 @@ window.MobCrownClips = (() => {
         status.textContent = 'Clip submitted.';
         section.querySelector('.crown-clip-count').textContent = result.status + '.';
         form.reset(); showFile(); ticket = selected = null;
+        if (profiles.active()) skater.value = profiles.active().name;
         await sync(true);
       } catch (error) {
         status.textContent = error.message;

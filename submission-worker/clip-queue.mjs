@@ -105,9 +105,10 @@ export class ClipQueue {
   async reserve(data) {
     const {spot, issue, size, skater = '', trick, suggestedPoints, place} = data || {};
     if (!Number.isSafeInteger(size) || size <= 0 || size > maxFile) return fail(413, 'Choose a clip up to 50 MB.');
-    if (typeof skater !== 'string' || skater.length > 40 || /[\u0000-\u001f\u007f]/u.test(skater)) return fail(400, 'Use a skater name up to 40 characters.');
+    if (typeof skater !== 'string' || !skater.trim() || skater.length > 40 || /[\u0000-\u001f\u007f]/u.test(skater)) return fail(400, 'Enter a skater name up to 40 characters.');
     if (!validTrick(trick)) return fail(400, 'Enter a trick name up to 80 characters.');
-    if (!validPoints(suggestedPoints)) return fail(400, 'Enter a suggested score from 0 to 99,999,999 in whole points.');
+    // The upload form no longer asks for a score; older pages may still send one.
+    if (suggestedPoints != null && !validPoints(suggestedPoints)) return fail(400, 'Enter a suggested score from 0 to 99,999,999 in whole points.');
     let known = builtIn.get(spot);
     const board = typeof spot === 'string' && boardSpot.exec(spot);
     if (board) {
@@ -130,7 +131,7 @@ export class ClipQueue {
       if (active >= 2) return fail(429, 'Two uploads are in progress. Try again in a few minutes.');
       if (this.sql.databaseSize + heldBytes + size > this.storageLimit()) return fail(507, storageFullMessage);
       this.sql.exec("INSERT INTO clips (id,spot,spotName,skater,submittedTrick,suggestedPoints,size,state,created) VALUES (?,?,?,?,?,?,?,'reserved',?)",
-        id, spot, known?.queue || '', skater.trim() || 'Guest skater', trick.trim(), suggestedPoints, size, now);
+        id, spot, known?.queue || '', skater.trim(), trick.trim(), suggestedPoints ?? null, size, now);
       return null;
     });
     if (denial) return denial;

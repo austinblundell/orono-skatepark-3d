@@ -76,16 +76,22 @@ test('admit anonymously, retain privately until reviewed, publish score and rang
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM media').get().n, 0);
 });
 
-test('require a trick and whole suggested score before consuming a reservation', async t => {
+test('require a trick and a skater name, take a suggested score only if it is whole, before consuming a reservation', async t => {
   const {db, reserve} = setup(t);
   for (const trick of [undefined, null, '', '   ', 'a'.repeat(81), 'Nose\nslide', 5]) {
     assert.equal((await reserve({trick})).status, 400);
   }
-  for (const suggestedPoints of [undefined, null, '', '10', -1, 1.5, 100000000]) {
+  for (const skater of [undefined, null, '', '   ', 'a'.repeat(41), 'Ann\nB', 5]) {
+    assert.equal((await reserve({skater})).status, 400);
+  }
+  for (const suggestedPoints of ['', '10', -1, 1.5, 100000000]) {
     assert.equal((await reserve({suggestedPoints})).status, 400);
   }
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM clips').get().n, 0);
   assert.equal((await reserve({trick: 'a'.repeat(80), suggestedPoints: 99999999})).status, 201);
+  // The upload form no longer asks for a score.
+  const {id} = await (await reserve({suggestedPoints: undefined, skater: '  Ann  '})).json();
+  assert.deepEqual({...db.prepare('SELECT skater, suggestedPoints FROM clips WHERE id=?').get(id)}, {skater: 'Ann', suggestedPoints: null});
 });
 
 test('keep submissions private and publish the reviewer’s choice of trick and score', async t => {
@@ -195,7 +201,7 @@ test('one network can submit 201 eight-second clips through the public routes be
     if (i === 101) requests.clear(); // Start the second simulated minute.
     video.write(String(i).padStart(3, '0'), marker + 5);
     const ticket = await post('tickets', 'POST', 'application/json', JSON.stringify({
-      spot: flatground.id, issue: 42, size: video.length, trick: 'Shuvit to Nose Manual', suggestedPoints: 300
+      spot: flatground.id, issue: 42, size: video.length, trick: 'Shuvit to Nose Manual', skater: 'Rider ' + i
     }));
     assert.equal(ticket.status, 201);
     const {id} = await ticket.json();
