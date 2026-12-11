@@ -55,13 +55,21 @@ const PINS = [{"name":"Aitkin City Park Skatepark","town":"Aitkin, Minnesota","l
 // Where the crowns page lives and how its Back link reaches this map (the public site keeps them in different folders).
 const CROWN_PAGE = "crowns-3d/index.html", BACK_PREFIX = "../";
 const KINDS = {
-  crowns:   { label: "Has crowns", color: "#e2a821" },
-  checked:  { label: "Checked outdoor", color: "#f98b2d" },
-  indoor:   { label: "Checked indoor", color: "#a855f7" },
-  seasonal: { label: "Checked seasonal / pop-up", color: "#10b981" },
+  crowns:   { label: "Outdoor with crowns", color: "#e2a821", crown: true },
+  indoorCrowns: { label: "Indoor with crowns", color: "#a855f7", crown: true },
+  checked:  { label: "Checked outdoor", color: "#8a8f98" },
+  indoor:   { label: "Indoor", color: "#a855f7" },
+  seasonal: { label: "Checked seasonal / pop-up", color: "#8a8f98" },
   osm:      { label: "OpenStreetMap, not checked", color: "#8a8f98" },
 };
-const kindOf = p => window.MobCrownParks.has(p.p3d) && p.crowns ? "crowns" : p.source === "osm" ? "osm" : p.category === "outdoor" ? "checked" : p.category === "indoor" ? "indoor" : "seasonal";
+function kindOf(p, sharedCount = 0) {
+  if (window.MobCrownParks.has(p.p3d) && (p.crowns > 0 || sharedCount > 0)) {
+    return p.category === "indoor" ? "indoorCrowns" : "crowns";
+  }
+  if (p.category === "indoor") return "indoor";
+  if (p.source === "osm") return "osm";
+  return p.category === "outdoor" ? "checked" : "seasonal";
+}
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
 
 function fail(msg) {
@@ -94,7 +102,7 @@ async function start() {
   });
   const info = new InfoWindow();
   const shown = Object.fromEntries(Object.keys(KINDS).map(k => [k, true]));
-  const icons = Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, pinIcon(v.color, k === "osm" ? 0.8 : k === "crowns" ? 1.1 : 1, k === "crowns" ? CROWN_GLYPH : "")]));
+  const icons = Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, pinIcon(v.color, v.crown ? 1.1 : k === "osm" ? 0.8 : 1, v.crown ? CROWN_GLYPH : "")]));
   // Zoomed out (a state or the whole country), pins become small dots so they don't bury the map.
   const DOTS_BELOW = 9;
   const dotIcon = (color, r) => ({
@@ -102,16 +110,16 @@ async function start() {
       `<svg xmlns="http://www.w3.org/2000/svg" width="${2 * r + 2}" height="${2 * r + 2}"><circle cx="${r + 1}" cy="${r + 1}" r="${r}" fill="${color}" stroke="#fff" stroke-width="1"/></svg>`),
     anchor: new google.maps.Point(r + 1, r + 1),
   });
-  const dots = Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, dotIcon(v.color, k === "osm" ? 3.5 : k === "crowns" ? 5 : 4.5)]));
+  const dots = Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, v.crown ? pinIcon(v.color, 0.8, CROWN_GLYPH) : dotIcon(v.color, k === "osm" ? 3.5 : 4.5)]));
   const markers = PINS.map((p, i) => {
-    const k = kindOf(p), small = k === "osm";
+    const k = kindOf(p);
     // With a place ID Google opens the park's own page; without one, the exact spot. Never a name search:
     // an unnamed "Skatepark, Fresno" opens a map of the whole city (user, 2026-12-10).
     const go = p.place
       ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name)}&query_place_id=${p.place}`
       : `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}`;
     const html = `<b>${esc(p.name)}</b><br><span class="t">${esc(p.town)}</span>` +
-      (small ? `<br><span class="warn">From OpenStreetMap; not checked for closures.</span>` : "");
+      (p.source === "osm" ? `<br><span class="warn">From OpenStreetMap; not checked for closures.</span>` : "");
     const foot = `<a href="${go}" target="_blank" rel="noopener">Open in Google Maps</a>`;
     const f = map.data.add({ id: i, geometry: new google.maps.Data.Point({ lat: p.lat, lng: p.lon }),
                              properties: { k, title: p.name } });
@@ -120,7 +128,7 @@ async function start() {
   map.data.setStyle(f => {
     const k = f.getProperty("k");
     const far = map.getZoom() < DOTS_BELOW;
-    return { icon: far ? dots[k] : icons[k], title: f.getProperty("title"), visible: shown[k], zIndex: k === "osm" ? 1 : k === "crowns" ? 3 : 2 };
+    return { icon: far ? dots[k] : icons[k], title: f.getProperty("title"), visible: shown[k], zIndex: KINDS[k].crown ? 3 : k === "osm" ? 1 : 2 };
   });
   let wasFar = null;
   map.addListener("zoom_changed", () => {
@@ -221,7 +229,7 @@ async function start() {
       sharedCounts = counts;
       const totals = Object.fromEntries(Object.keys(KINDS).map(k => [k, 0]));
       for (const x of markers) {
-        const kind = window.MobCrownParks.has(x.p.p3d) && counts[x.p.p3d] > 0 ? "crowns" : kindOf(x.p);
+        const kind = kindOf(x.p, counts[x.p.p3d]);
         if (x.k !== kind) {
           x.k = kind;
           x.f.setProperty("k", kind);
