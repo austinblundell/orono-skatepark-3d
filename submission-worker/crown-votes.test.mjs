@@ -47,7 +47,8 @@ function setup(t, before) {
       assert.equal((await call('/votes/ballot', {token: voter.token, matchup: next.id, clip})).status, 200, 'vote ' + i);
     }
   }
-  return {q, db, publish, call, profile, board, vote};
+  const restart = () => new ClipQueue({storage, blockConcurrencyWhile: () => {}}, {});
+  return {q, db, publish, call, profile, board, vote, restart};
 }
 
 test('a lone clip holds its crown, and clips at different spots are matched against each other', async t => {
@@ -194,4 +195,14 @@ test('the old same-spot challenge votes are discarded once and scores start over
   });
   assert.deepEqual({...db.prepare("SELECT points,provisional,rating,rounds FROM clips WHERE id='x'").get()}, {points: 300, provisional: 1, rating: null, rounds: 0});
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('challenges','ballots')").get().n, 0);
+});
+
+test('a reset tag wipes votes once, and votes cast after it survive restarts', async t => {
+  const {db, publish, vote, restart} = setup(t);
+  const a = publish('manny-pad', 'Kickflip', 'Ana');
+  publish('manny-pad', 'Heelflip', 'Ben');
+  await vote(Array(seats).fill(a));
+  restart();
+  assert.equal(db.prepare('SELECT rounds FROM clips WHERE id=?').get(a).rounds, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vote_resets').get().n, 1);
 });

@@ -181,7 +181,7 @@ window.MobParkCrowns = (() => {
         const leader = edition === 'royal' ? winner.entry : boardOf(spot)?.entries[0];
         let name = spot.name + (edition === 'standard' ? '' : ' · ' + editions[edition]);
         if (spot.suggested) name = spot.name + ' · ' + spot.detail.split(' · ')[0];
-        if (leader) name = spot.name + (edition === 'royal' ? ' · Park record' : '') + ' · ' + score.format(leader.points) + ' pts';
+        if (leader) name = spot.name + (edition === 'royal' ? ' · Park record' : '') + ' · ' + MobCrownClips.pointsText(leader);
         button.dataset.name = name;
         button.setAttribute('aria-label', name + ' leaderboard');
       }
@@ -338,7 +338,7 @@ window.MobParkCrowns = (() => {
           <span class="crown-run-points"></span></div>
           <p class="crown-line"></p><p class="crown-receipt"></p>`;
         // Session records come from the clip engine, not an uploaded clip, so they cannot be voted on or ranked.
-        card.querySelector('strong').textContent = 'Unranked ' + entry.skater;
+        card.querySelector('strong').textContent = entry.skater;
         MobCrownClips.showScore(card, entry);
         const note = card.querySelector('.crown-score-status');
         if (note) note.textContent = 'Session record, not in voting. Upload the clip to challenge for the crown.';
@@ -422,9 +422,9 @@ window.MobParkCrowns = (() => {
           defended: 'Hard-to-beat crown',
           royal: 'Park record crown'
         }[previewEdition];
-        const points = boardOf(spot)?.entries[0]?.points;
-        record.hidden = points == null;
-        record.querySelector('strong').textContent = points == null ? '' : score.format(points) + ' pts';
+        const leader = boardOf(spot)?.entries[0];
+        record.hidden = !leader;
+        record.querySelector('strong').textContent = leader ? MobCrownClips.pointsText(leader) : '';
         detail.textContent = spot.detail;
         if (spot.suggested) {
           kicker.textContent = spot.confirmed ? 'Confirmed spot' : 'Suggested spot';

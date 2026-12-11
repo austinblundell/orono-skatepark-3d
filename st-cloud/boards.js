@@ -208,7 +208,7 @@
       const label = [s.name];
       if (s.edition === 'royal') label.push('Park record');
       else if (!s.clips.length && s.edition !== 'standard') label.push(editions[s.edition]);
-      if (s.clips.length) label.push(fmt.format(s === winner ? best.points : s.clips[0].points) + ' pts');
+      if (s.clips.length) label.push(clipStore.pointsText(s === winner ? best : s.clips[0]));
       s.target.dataset.name = label.join(' · ');
       s.target.setAttribute('aria-label', s.target.dataset.name + ' leaderboard');
     }
@@ -335,7 +335,7 @@
           'span',
           '',
           n
-            ? n + ' reviewed clip' + (n === 1 ? '' : 's') + ' · ' + fmt.format(s.clips[0].points) + ' pts'
+            ? n + ' reviewed clip' + (n === 1 ? '' : 's') + ' · ' + clipStore.pointsText(s.clips[0])
             : s.detail,
         ),
       );
@@ -454,7 +454,7 @@
       showEdition(s);
       title.textContent = s.name;
       detail.textContent = s.detail;
-      record.querySelector('strong').textContent = s.clips.length ? fmt.format(s.clips[0].points) + ' pts' : '';
+      record.querySelector('strong').textContent = s.clips.length ? clipStore.pointsText(s.clips[0]) : '';
       standings(s);
     } else {
       delete lightbox.dataset.edition;

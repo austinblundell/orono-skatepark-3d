@@ -60,8 +60,9 @@ window.MobCrownClips = (() => {
       for (const clip of data.scores) {
         if (!scores.has(clip.spot)) scores.set(clip.spot, []);
         const standing = board?.clips?.[clip.id];
+        // A clip has no score until one of its matchups settles.
         scores.get(clip.spot).push({clipId: clip.id, skater: clip.skater, trick: clip.trick,
-          points: standing ? standing.points : clip.points, created: clip.created,
+          points: standing ? (standing.rounds ? standing.points : null) : clip.points, created: clip.created,
           provisional: standing ? !standing.rounds : clip.provisional, standing});
       }
       entries = scores;
@@ -198,8 +199,9 @@ window.MobCrownClips = (() => {
     update(section);
     return section;
   }
+  const pointsText = entry => entry?.points == null ? 'Unscored' : entry.points.toLocaleString('en-US') + ' pts';
   function showScore(card, entry) {
-    card.querySelector('.crown-run-points').textContent = entry.points.toLocaleString('en-US') + ' pts';
+    card.querySelector('.crown-run-points').textContent = pointsText(entry);
     if (entry.provisional && !entry.standing) {
       const note = document.createElement('p');
       note.className = 'crown-score-status';
@@ -210,32 +212,13 @@ window.MobCrownClips = (() => {
   const pct = value => Math.round(value * 100) + '%';
   const signed = value => (value >= 0 ? '+' : '−') + Math.abs(value).toFixed(1);
   const votesWord = n => n + (n === 1 ? ' vote' : ' votes');
-  function voteLink(matchup, text) {
-    const link = document.createElement('a');
-    link.href = voteURL + '#matchup=' + matchup.id;
-    link.textContent = text;
-    return link;
-  }
   function voteStatus(entry) {
     const s = entry.standing, line = document.createElement('p');
     line.className = 'crown-vote-status';
     const add = (...parts) => line.append(...parts);
     const open = s.matchups || [], m = open.reduce((best, x) => !best || x.needed < best.needed ? x : best, null);
-    if (s.status === 'crown') {
-      add(s.byDefault ? 'Holds the crown as the first clip here.' : s.alone ? 'Holds the crown as the only clip here.' : 'Holds the crown with the best score here.');
-    } else if (s.status === 'ranked') {
-      add('Ranked by vote.');
-    }
-    const sep = line.childNodes.length ? ' ' : '';
-    const votesOf = n => n + ' more ' + (n === 1 ? 'vote' : 'votes');
-    if (open.length === 1) {
-      const against = ' vs ' + m.opponent.trick + (m.opponent.sameSpot ? '' : ' at ' + m.opponent.spot);
-      add(sep + 'In a matchup' + against + ': ' + votesOf(m.needed) + ' needed' + (s.rounds ? '.' : ' to score it.') + ' ', voteLink(m, 'Vote'));
-    } else if (open.length) {
-      add(sep + 'In ' + open.length + ' open matchups; the closest needs ' + votesOf(m.needed) + (s.rounds ? '.' : ' to score it.') + ' ', voteLink(m, 'Vote'));
-    } else if (!s.rounds) {
-      add((line.childNodes.length ? ' ' : '') + 'Waiting for another clip to be matched against.');
-    }
+    if (m) add(m.needed + ' more ' + (m.needed === 1 ? 'vote' : 'votes') + ' needed');
+    else add('Waiting for another clip to vote against');
     return line;
   }
   function voteMath(entry) {
@@ -245,7 +228,7 @@ window.MobCrownClips = (() => {
     const para = (...parts) => { const p = document.createElement('p'); p.append(...parts); box.append(p); };
     const code = text => { const c = document.createElement('code'); c.textContent = text; return c; };
     const start = rules?.startPoints ?? 300, seats = rules?.seats ?? 5;
-    if (!s.math.length) para('No settled votes yet, so this clip keeps its ' + entry.points.toLocaleString('en-US') + ' points.');
+    if (!s.math.length) para('No matchup has settled yet, so this clip is unscored. It enters the math at ' + start + ' points.');
     for (const m of s.math) {
       const step = m.k * (m.votes / seats) * (m.share - m.expected);
       para(new Date(m.closed).toLocaleDateString(undefined, {month: 'short', day: 'numeric'}) + ', vs ' + m.opponent.trick +
@@ -271,7 +254,7 @@ window.MobCrownClips = (() => {
     el.className = 'crown-run';
     el.innerHTML = '<div class="crown-run-head"><strong></strong><span class="crown-real">Reviewed</span><span class="crown-run-points"></span></div><video controls playsinline preload="none"></video>';
     const s = entry.standing;
-    el.querySelector('strong').textContent = (s ? (s.rank ? '#' + s.rank : 'Unranked') : '#' + rank) + ' ' + entry.skater;
+    el.querySelector('strong').textContent = (s ? (s.rank ? '#' + s.rank + ' ' : '') : '#' + rank + ' ') + entry.skater;
     if (s?.status === 'crown') el.querySelector('.crown-real').textContent = 'Crown';
     showScore(el, entry);
 
@@ -282,10 +265,10 @@ window.MobCrownClips = (() => {
       line.textContent = entry.trick;
       player.before(line);
     }
-    if (s) player.before(voteStatus(entry), voteMath(entry));
+    if (s) player.before(...(s.rounds ? [] : [voteStatus(entry)]), voteMath(entry));
     player.src = endpoint + '/media/' + entry.clipId;
     player.setAttribute('aria-label', 'Reviewed clip by ' + entry.skater);
     return el;
   }
-  return {board, form, card, sync, showScore, newestFirst, standingOrder, profiles, votesEndpoint, voteURL};
+  return {board, form, card, sync, showScore, pointsText, newestFirst, standingOrder, profiles, votesEndpoint, voteURL};
 })();

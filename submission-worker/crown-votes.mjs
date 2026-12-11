@@ -10,6 +10,8 @@ export const seats = 5;
 export const hours = 48;
 export const kNew = 80, kSettled = 40;
 export const openPerClip = 5;
+// Owner-requested restarts of all voting. Add a new tag to wipe votes again.
+const resetTags = ['2026-12-11'];
 const windowMs = hours * 3600000;
 export const siteURL = 'https://austinblundell.github.io/orono-skatepark-3d/';
 
@@ -71,6 +73,17 @@ export class CrownVotes {
         sql.exec('DROP TABLE IF EXISTS ballots');
         sql.exec('DROP TABLE IF EXISTS challenges');
         sql.exec("UPDATE clips SET rating=NULL, rounds=0, points=?, provisional=1 WHERE state='scored'", provisionalPoints);
+      });
+    }
+    // Each tag wipes every vote and matchup once, the first time the server starts with it.
+    sql.exec('CREATE TABLE IF NOT EXISTS vote_resets (tag TEXT PRIMARY KEY, at INTEGER NOT NULL)');
+    for (const tag of resetTags) {
+      if (sql.exec('SELECT 1 FROM vote_resets WHERE tag=?', tag).toArray().length) continue;
+      ctx.storage.transactionSync(() => {
+        sql.exec('DELETE FROM matchup_votes');
+        sql.exec('DELETE FROM matchups');
+        sql.exec("UPDATE clips SET rating=NULL, rounds=0, points=?, provisional=1 WHERE state='scored'", provisionalPoints);
+        sql.exec('INSERT INTO vote_resets (tag, at) VALUES (?, ?)', tag, Date.now());
       });
     }
   }
