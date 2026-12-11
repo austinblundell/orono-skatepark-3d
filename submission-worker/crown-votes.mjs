@@ -9,6 +9,7 @@ import {json, fail, readJSON, digest, provisionalPoints} from './clip-http.mjs';
 export const seats = 5;
 export const hours = 48;
 export const kNew = 80, kSettled = 40;
+export const openPerClip = 5;
 const windowMs = hours * 3600000;
 export const siteURL = 'https://austinblundell.github.io/orono-skatepark-3d/';
 
@@ -111,29 +112,40 @@ export class CrownVotes {
     return ranked.reduce((best, clip) => this.rating(clip) > this.rating(best) ? clip : best);
   }
 
-  // Pairs every free clip with an opponent it has not met: clips with the fewest
-  // votes first, same spot before other spots, then the closest score. Open
-  // matchups never share a clip, so no score moves halfway through a vote.
+  // Opens matchups between clips that have not met, up to a few per clip at a
+  // time, so one voter can keep voting. Clips with the fewest votes go first,
+  // same spot before other spots, then the closest score. A matchup settles on
+  // the scores both clips have when it closes.
   schedule(now) {
     const clips = this.scored();
-    const busy = new Set(this.sql.exec('SELECT a,b FROM matchups WHERE closed IS NULL').toArray().flatMap(row => [row.a, row.b]));
+    const load = new Map();
+    for (const row of this.sql.exec('SELECT a,b FROM matchups WHERE closed IS NULL').toArray()) {
+      for (const id of [row.a, row.b]) load.set(id, (load.get(id) || 0) + 1);
+    }
     const met = new Set(this.sql.exec('SELECT a,b FROM matchups').toArray().map(row => row.a + '/' + row.b));
-    let free = clips.filter(clip => !busy.has(clip.id));
+    const pairs = [];
+    for (let i = 0; i < clips.length; i++) {
+      for (let j = i + 1; j < clips.length; j++) {
+        const [a, b] = clips[i].id < clips[j].id ? [clips[i], clips[j]] : [clips[j], clips[i]];
+        if (met.has(a.id + '/' + b.id)) continue;
+        pairs.push({a, b, key: [Math.min(a.rounds, b.rounds), Math.max(a.rounds, b.rounds), a.spot === b.spot ? 0 : 1,
+          Math.abs(this.rating(a) - this.rating(b)), Math.max(a.created, b.created)]});
+      }
+    }
+    // Fill the clips with the fewest open matchups first, so new clips are never starved.
+    const loadOf = clip => load.get(clip.id) || 0;
     for (;;) {
       let best = null, bestKey = null;
-      for (let i = 0; i < free.length; i++) {
-        for (let j = i + 1; j < free.length; j++) {
-          const [a, b] = free[i].id < free[j].id ? [free[i], free[j]] : [free[j], free[i]];
-          if (met.has(a.id + '/' + b.id)) continue;
-          const key = [Math.min(a.rounds, b.rounds), Math.max(a.rounds, b.rounds), a.spot === b.spot ? 0 : 1,
-            Math.abs(this.rating(a) - this.rating(b)), Math.max(a.created, b.created)];
-          if (!bestKey || before(key, bestKey)) { best = [a, b]; bestKey = key; }
-        }
+      for (const pair of pairs) {
+        if (pair.used || loadOf(pair.a) >= openPerClip || loadOf(pair.b) >= openPerClip) continue;
+        const key = [Math.max(loadOf(pair.a), loadOf(pair.b)), loadOf(pair.a) + loadOf(pair.b), ...pair.key];
+        if (!bestKey || before(key, bestKey)) { best = pair; bestKey = key; }
       }
       if (!best) return;
-      this.sql.exec('INSERT INTO matchups (a,b,opened) VALUES (?,?,?)', best[0].id, best[1].id, now);
-      met.add(best[0].id + '/' + best[1].id);
-      free = free.filter(clip => clip !== best[0] && clip !== best[1]);
+      best.used = true;
+      this.sql.exec('INSERT INTO matchups (a,b,opened) VALUES (?,?,?)', best.a.id, best.b.id, now);
+      load.set(best.a.id, loadOf(best.a) + 1);
+      load.set(best.b.id, loadOf(best.b) + 1);
     }
   }
 
@@ -183,8 +195,12 @@ export class CrownVotes {
     const byId = new Map(clips.map(clip => [clip.id, clip]));
     const open = new Map();
     for (const row of this.sql.exec(`SELECT m.id, m.a, m.b, m.opened,
-        (SELECT COUNT(*) FROM matchup_votes v WHERE v.matchup=m.id) AS votes FROM matchups m WHERE closed IS NULL`).toArray()) {
-      open.set(row.a, row); open.set(row.b, row);
+        (SELECT COUNT(*) FROM matchup_votes v WHERE v.matchup=m.id) AS votes FROM matchups m WHERE closed IS NULL
+        ORDER BY votes DESC, m.id`).toArray()) {
+      for (const id of [row.a, row.b]) {
+        if (!open.has(id)) open.set(id, []);
+        open.get(id).push(row);
+      }
     }
     const history = new Map();
     for (const m of this.sql.exec('SELECT * FROM matchups WHERE closed IS NOT NULL ORDER BY closed, id').toArray()) {
@@ -218,12 +234,11 @@ export class CrownVotes {
         const info = {status: rank === 1 ? 'crown' : rank ? 'ranked' : 'unranked', rank: rank || null,
           rating: this.rating(clip), points: pointsOf(this.rating(clip)), rounds: clip.rounds,
           alone: spotClips.length === 1, byDefault: clip.id === holder.id && clip.rounds === 0, math: history.get(clip.id) || []};
-        const m = open.get(clip.id);
-        if (m) {
+        info.matchups = (open.get(clip.id) || []).map(m => {
           const other = byId.get(m.a === clip.id ? m.b : m.a);
-          info.matchup = {id: m.id, votes: m.votes, needed: seats - m.votes, deadline: m.opened + windowMs,
+          return {id: m.id, votes: m.votes, needed: seats - m.votes, deadline: m.opened + windowMs,
             opponent: {trick: other.trick, spot: spotLabel(other.spotName), sameSpot: other.spot === clip.spot}};
-        }
+        });
         result[clip.id] = info;
       }
     }

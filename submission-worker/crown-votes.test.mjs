@@ -54,22 +54,37 @@ test('a lone clip holds its crown, and clips at different spots are matched agai
   const {publish, board} = setup(t);
   const henry = publish('henry-spot', 'Ollie', 'Henry');
   let clips = await board();
-  assert.deepEqual([clips[henry].status, clips[henry].byDefault, clips[henry].matchup], ['crown', true, undefined]);
+  assert.deepEqual([clips[henry].status, clips[henry].byDefault, clips[henry].matchups], ['crown', true, []]);
   const brandon = publish('st-cloud:bank-ledge', 'Ollie', 'Brandon');
   clips = await board();
-  assert.equal(clips[henry].matchup.id, clips[brandon].matchup.id);
-  assert.equal(clips[henry].matchup.opponent.sameSpot, false);
+  assert.equal(clips[henry].matchups[0].id, clips[brandon].matchups[0].id);
+  assert.equal(clips[henry].matchups[0].opponent.sameSpot, false);
   assert.equal(clips[brandon].status, 'crown');
 });
 
-test('same-spot pairs come first, and open matchups never share a clip', async t => {
-  const {publish, board} = setup(t);
+test('every pair opens at once with same-spot pairs first, so one voter can vote in all of them', async t => {
+  const {publish, board, profile, call} = setup(t);
   const first = publish('manny-pad', 'Nose Manual', 'Austin');
   const other = publish('black-ledge', 'Kickflip', 'Tom');
   const second = publish('manny-pad', 'Manual', 'Austin');
   const clips = await board();
-  assert.equal(clips[first].matchup.id, clips[second].matchup.id);
-  assert.equal(clips[other].matchup, undefined);
+  assert.deepEqual([clips[first].matchups.length, clips[other].matchups.length, clips[second].matchups.length], [2, 2, 2]);
+  const voter = await profile('Busy voter');
+  const seen = [];
+  for (;;) {
+    const next = (await call('/votes/next', {token: voter.token})).data.matchup;
+    if (!next) break;
+    seen.push(next.sameSpot);
+    await call('/votes/ballot', {token: voter.token, matchup: next.id, clip: next.sides[0].clip});
+  }
+  assert.deepEqual(seen, [true, false, false]);
+});
+
+test('each clip is in at most five open matchups at a time', async t => {
+  const {publish, board} = setup(t);
+  const ids = Array.from({length: 8}, (_, i) => publish('spot-' + i, 'Trick ' + i, 'Skater ' + i));
+  const clips = await board();
+  assert.ok(ids.every(id => clips[id].matchups.length <= 5 && clips[id].matchups.length >= 4));
 });
 
 test('five votes settle a matchup with the published Elo math, and the best clip at a spot holds the crown', async t => {

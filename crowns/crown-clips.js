@@ -220,16 +220,19 @@ window.MobCrownClips = (() => {
     const s = entry.standing, line = document.createElement('p');
     line.className = 'crown-vote-status';
     const add = (...parts) => line.append(...parts);
-    const m = s.matchup;
+    const open = s.matchups || [], m = open.reduce((best, x) => !best || x.needed < best.needed ? x : best, null);
     if (s.status === 'crown') {
       add(s.byDefault ? 'Holds the crown as the first clip here.' : s.alone ? 'Holds the crown as the only clip here.' : 'Holds the crown with the best score here.');
     } else if (s.status === 'ranked') {
       add('Ranked by vote.');
     }
-    if (m) {
+    const sep = line.childNodes.length ? ' ' : '';
+    const votesOf = n => n + ' more ' + (n === 1 ? 'vote' : 'votes');
+    if (open.length === 1) {
       const against = ' vs ' + m.opponent.trick + (m.opponent.sameSpot ? '' : ' at ' + m.opponent.spot);
-      add((line.childNodes.length ? ' ' : '') + (s.rounds ? 'In a matchup now' : 'In its first matchup') + against + ': ' +
-        m.needed + ' more ' + (m.needed === 1 ? 'vote' : 'votes') + ' needed' + (s.rounds ? '.' : ' to score it.') + ' ', voteLink(m, 'Vote'));
+      add(sep + 'In a matchup' + against + ': ' + votesOf(m.needed) + ' needed' + (s.rounds ? '.' : ' to score it.') + ' ', voteLink(m, 'Vote'));
+    } else if (open.length) {
+      add(sep + 'In ' + open.length + ' open matchups; the closest needs ' + votesOf(m.needed) + (s.rounds ? '.' : ' to score it.') + ' ', voteLink(m, 'Vote'));
     } else if (!s.rounds) {
       add((line.childNodes.length ? ' ' : '') + 'Waiting for another clip to be matched against.');
     }
