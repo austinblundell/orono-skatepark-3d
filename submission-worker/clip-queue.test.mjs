@@ -420,3 +420,35 @@ test('Third Lair clips enter review and publish to their own obstacle', async t 
   assert.equal(q.review({action: 'score', points: 3100}, id).status, 200);
   assert.deepEqual((await q.feed().json()).scores, [{id, spot, skater: 'Clip skater', trick: 'Kickflip', points: 3100, provisional: 0, created: clips[0].created}]);
 });
+
+test('take clips for a rider-placed crown on the Google 3D page, named by the crown and its park', async t => {
+  const {q, db, reserve, put} = setup(t);
+  const crowns = {'0123456789abcdef': {id: '0123456789abcdef', park: 'co-thornton-park', name: 'Euro Gap (big)', by: 'Rider'}};
+  const asked = [];
+  q.env.CROWN_BOARD = {idFromName: name => name, get: name => ({fetch: async url => {
+    assert.equal(name, 'crowns');
+    const id = new URL(url).searchParams.get('id');
+    asked.push(id);
+    return crowns[id] ? Response.json({crown: crowns[id]}) : Response.json({message: 'gone'}, {status: 404});
+  }})};
+  const mail = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, 'https://api.resend.com/emails');
+    mail.push(JSON.parse(init.body));
+    return new Response(null, {status: 200});
+  });
+  assert.equal((await reserve({spot: 'board:fedcba9876543210'})).status, 400);
+  assert.equal((await reserve({spot: 'board:XYZ'})).status, 400);
+  assert.deepEqual(asked, ['fedcba9876543210']);
+  const {id} = await (await reserve({spot: 'board:0123456789abcdef', place: 'Carpenter Park, Thornton, Colorado'})).json();
+  assert.equal((await put(id)).status, 201);
+  assert.equal(db.prepare('SELECT spotName FROM clips WHERE id=?').get(id).spotName, 'Euro Gap (big) (Carpenter Park, Thornton, Colorado)');
+  await q.alarm();
+  assert.match(mail[0].subject, /Euro Gap \(big\) \(Carpenter Park, Thornton, Colorado\)/);
+  assert.match(mail[0].text, /submitted to Euro Gap \(big\) at Carpenter Park, Thornton, Colorado\./);
+  // A park name the page cannot vouch for falls back to the park id.
+  const other = await (await reserve({spot: 'board:0123456789abcdef', place: 'Bad <b>name</b>', size: 10})).json();
+  assert.equal(db.prepare('SELECT spotName FROM clips WHERE id=?').get(other.id).spotName, 'Euro Gap (big) (co-thornton-park)');
+  q.review({action: 'score', points: 400}, id);
+  assert.deepEqual((await q.feed().json()).scores.map(c => c.spot), ['board:0123456789abcdef']);
+});

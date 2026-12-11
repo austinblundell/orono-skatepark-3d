@@ -63,9 +63,28 @@
   const art = kind => 'media/crowns/' + kind + '.png';
   const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
 
+  // The clip queue's id for a crown: 'board:<id>' for one a rider placed, the park's own spot id for a
+  // hand-mapped crown (Orono, St. Cloud), none for a machine guess or a crown only on this device.
+  function clipSpot(park, crown) {
+    if (crown.custom) return null;
+    if (crown.shared) return { id: 'board:' + crown.sid, place: [park.name, park.town].filter(Boolean).join(', ').replace(/[()<>]/g, '') };
+    if (!hasCrowns(park) || typeof park.clipPrefix !== 'string') return null;
+    const previous = Object.keys(park.aliases || {}).filter(from => park.aliases[from] === crown.id);
+    return { id: park.clipPrefix + crown.id, previousIds: previous.map(id => park.clipPrefix + id) };
+  }
+  const clipForms = new Map();
+  function clipForm(park, crown) {
+    const spot = clipSpot(park, crown);
+    if (!spot || !window.MobCrownClips) return null;
+    const key = spot.id + '|' + (spot.place || '');
+    if (!clipForms.has(key)) clipForms.set(key, window.MobCrownClips.form(spot));
+    return clipForms.get(key);
+  }
+
   function clipsFor(park, crown) {
     if (crown.custom) return [];
-    const ids = [crown.id, ...Object.keys(park.aliases).filter(from => park.aliases[from] === crown.id)].map(id => park.clipPrefix + id);
+    const ids = crown.shared ? ['board:' + crown.sid]
+      : [crown.id, ...Object.keys(park.aliases).filter(from => park.aliases[from] === crown.id)].map(id => park.clipPrefix + id);
     const live = state.clips.filter(c => ids.includes(c.spot)).map(c => ({
       skater: c.skater, trick: c.trick, points: c.points, provisional: !!c.provisional, created: c.created,
       video: QUEUE + '/media/' + c.id,
@@ -316,7 +335,7 @@
           el('button', {class: 'btn', type: 'button', onclick: () => editCrown(crown)}, 'Edit name or position'),
           crown.shared ? el('button', {class: 'btn', type: 'button', onclick: e => deleteShared(crown, e.currentTarget)}, 'Remove crown') : null) : null,
         crown.shared ? flagBox(crown) : null),
-      el('div', { class: 'section' }, el('p', { class: 'kicker' }, 'Clips · ' + clips.length),
+      el('div', { class: 'section' }, el('p', { class: 'kicker' }, 'Clips · ' + clips.length), clipForm(park, crown),
         clips.length ? clips.map(clipCard) : el('p', { class: 'empty' }, crown.custom ? 'Clips open once a crown is on the shared map.' : crown.shared ? 'No clips on this crown yet.' : noClips)),
       el('div', { class: 'section' }, el('p', { class: 'kicker' }, 'Photos · ' + photos.length),
         photos.length ? photos.map(photo => shot(photo, crown.id, false)) : el('p', { class: 'empty' }, 'No rider photos on this crown yet.')));
@@ -780,6 +799,7 @@
   state.crown = state.park.crowns.find(c => c.id === query.get('crown')) || null;
   renderAll();
   loadClips();
+  window.MobCrownClips?.sync(true);           // pending-review counts on the upload forms
   loadShared();
   const key = query.get('nokey') ? '' : store.get(KEY, '') || window.MOB_GOOGLE_KEY || '';
   if (!key) ask();

@@ -130,3 +130,14 @@ test('rate limits apply to placing and flagging', async t => {
   assert.equal((await call('/crowns', spine)).status, 429);
   assert.equal((await call('/crowns/flag', {id: '0123456789abcdef', reason: 'duplicate'})).status, 429);
 });
+
+test('the clip queue can look up a live crown but not a hidden one', async t => {
+  const {call, env} = setup(t);
+  const board = env.CROWN_BOARD.get(env.CROWN_BOARD.idFromName("crowns"));
+  const placed = await (await call('/crowns', {park: 'zz-test-park', name: 'Ledge', by: 'Rider', lat: 45, lng: -93})).json();
+  const look = id => board.fetch(new Request('https://crowns.internal/crown?id=' + id));
+  assert.deepEqual((await (await look(placed.crown.id)).json()).crown, placed.crown);
+  assert.equal((await look('0000000000000000')).status, 404);
+  for (let i = 0; i < 3; i++) await call('/crowns/flag', {id: placed.crown.id, reason: 'duplicate'});
+  assert.equal((await look(placed.crown.id)).status, 404);
+});

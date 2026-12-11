@@ -17,6 +17,11 @@ const builtIn = new Map([
     [id, {name, queue: name + ' (3rd Lair)', park: '3rd Lair in Golden Valley'}])
 ]);
 const community = {name: 'Community crown', queue: 'Community crown', park: 'Orono Park'};
+// Crowns riders place on the Google 3D page (crown-board.mjs) take clips as 'board:<crown id>'.
+// Their queue name is 'Crown name (Park, Town)', with the park named by the page that sent the clip.
+export const boardSpot = /^board:([0-9a-f]{16})$/;
+const cleanPlace = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 120 &&
+  !/[\u0000-\u001f\u007f-\u009f<>()]/u.test(value);
 const chunkSize = MiB / 2;
 const ttl = 5 * 60000;
 const pending = 'Score pending review';
@@ -28,6 +33,13 @@ export const reviewURL = 'https://orono-crown-submissions.submission-worker.work
 function githubHeaders(env) {
   return {Authorization: 'Bearer ' + env.GITHUB_TOKEN, 'User-Agent': 'orono-crown-submissions',
     Accept: 'application/vnd.github+json', 'Content-Type': 'application/json'};
+}
+
+function boardCrown(sql, next) {
+  if (!boardSpot.test(next.spot)) return null;
+  const queue = sql.exec('SELECT spotName FROM clips WHERE id=?', next.id).toArray()[0]?.spotName || 'Rider-placed crown';
+  const at = / \(([^()]*)\)$/.exec(queue);
+  return {name: at ? queue.slice(0, at.index) : queue, queue, park: at ? at[1] : 'a park on the Google 3D page'};
 }
 
 function validTrick(value) {
@@ -91,13 +103,22 @@ export class ClipQueue {
   }
 
   async reserve(data) {
-    const {spot, issue, size, skater = '', trick, suggestedPoints} = data || {};
+    const {spot, issue, size, skater = '', trick, suggestedPoints, place} = data || {};
     if (!Number.isSafeInteger(size) || size <= 0 || size > maxFile) return fail(413, 'Choose a clip up to 50 MB.');
     if (typeof skater !== 'string' || skater.length > 40 || /[\u0000-\u001f\u007f]/u.test(skater)) return fail(400, 'Use a skater name up to 40 characters.');
     if (!validTrick(trick)) return fail(400, 'Enter a trick name up to 80 characters.');
     if (!validPoints(suggestedPoints)) return fail(400, 'Enter a suggested score from 0 to 99,999,999 in whole points.');
-    const known = builtIn.get(spot);
-    if (!known && !(typeof spot === 'string' && /^suggested-\d{1,10}(?:-\d{1,10}){3}$/.test(spot) && Number.isSafeInteger(issue) && issue > 0)) {
+    let known = builtIn.get(spot);
+    const board = typeof spot === 'string' && boardSpot.exec(spot);
+    if (board) {
+      if (!this.env.CROWN_BOARD) return fail(503, 'Could not check this crown. Try again later.');
+      const lookup = await this.env.CROWN_BOARD.get(this.env.CROWN_BOARD.idFromName('crowns'))
+        .fetch('https://crowns.internal/crown?id=' + board[1]);
+      if (lookup.status === 404) return fail(400, 'This crown is no longer on the map.');
+      if (!lookup.ok) return fail(503, 'Could not check this crown. Try again later.');
+      const {crown} = await lookup.json();
+      known = {queue: crown.name + ' (' + (cleanPlace(place) ? place.trim() : crown.park) + ')'};
+    } else if (!known && !(typeof spot === 'string' && /^suggested-\d{1,10}(?:-\d{1,10}){3}$/.test(spot) && Number.isSafeInteger(issue) && issue > 0)) {
       return fail(400, 'Choose a crown on the shared park map.');
     }
     const id = crypto.randomUUID(), now = Date.now();
@@ -115,7 +136,7 @@ export class ClipQueue {
     if (denial) return denial;
     // Verify a community crown against its actual submission after reserving a
     // slot, so a visitor cannot cause unbounded lookups of invented issue IDs.
-    if (!known) {
+    if (!known && !board) {
       try {
         const response = await fetch(issueAPI + '/' + issue, {headers: githubHeaders(this.env)});
         if (!response.ok && response.status !== 404) throw Error();
@@ -207,7 +228,7 @@ export class ClipQueue {
     this.sql.exec('UPDATE clip_emails SET retryAt=?, retryDelay=? WHERE id=?',
       now + next.retryDelay, Math.min(next.retryDelay * 2, 6 * 3600000), next.id);
     await this.scheduleNextEmail();
-    const crown = builtIn.get(next.spot) || community;
+    const crown = builtIn.get(next.spot) || boardCrown(this.sql, next) || community;
     const sent = await this.sendEmail('clip-' + next.id, 'New crown clip · ' + crown.queue,
       'A new clip was submitted to ' + crown.name + ' at ' + crown.park + '.');
     if (!sent) return;

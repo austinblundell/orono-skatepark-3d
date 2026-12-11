@@ -196,7 +196,7 @@ window.MobCrownClips = (() => {
           if ((await durationOf(file)) > 30.000001) throw Error('Trim the clip to 30 seconds or less.');
           status.textContent = 'Checking upload availability…';
           const reply = await request('/tickets', {method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({spot: spot.id, issue: spot.issue, skater: skater.value.trim(), size: file.size,
+            body: JSON.stringify({spot: spot.id, issue: spot.issue, place: spot.place, skater: skater.value.trim(), size: file.size,
               trick: trickName, suggestedPoints: suggestedPoints.valueAsNumber, voter: (await ownProfile(skater.value.trim()))?.token})});
           ticket = reply.id;
           selected = file;

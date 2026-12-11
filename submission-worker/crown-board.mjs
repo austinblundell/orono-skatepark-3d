@@ -37,6 +37,11 @@ export class CrownBoard {
       const rows = this.sql.exec('SELECT park, COUNT(*) AS n FROM crowns WHERE hidden=0 GROUP BY park').toArray();
       return json({counts: Object.fromEntries(rows.map(row => [row.park, row.n]))});
     }
+    if (path === '/crown') {
+      // The clip queue checks a rider-placed crown here before it takes a clip for it.
+      const row = this.sql.exec('SELECT * FROM crowns WHERE id=? AND hidden=0', url.searchParams.get('id') || '').toArray()[0];
+      return row ? json({crown: publicCrown(row)}) : fail(404, 'This crown is no longer on the map.');
+    }
     if (path === '/list') {
       const park = url.searchParams.get('park') || '';
       if (!parkId.test(park)) return fail(400, 'Choose a park.');

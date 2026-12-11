@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {DatabaseSync} from 'node:sqlite';
 import {ClipQueue} from './clip-queue.mjs';
-import {ratingOf, pointsOf, winChance, fitRatings, startRating, scoredAt, settledAt, trickSpread, clipSpread, votesPerClipEach, dailyMost, dailyLeast} from './crown-votes.mjs';
+import {parkOf, ratingOf, pointsOf, winChance, fitRatings, startRating, scoredAt, settledAt, trickSpread, clipSpread, votesPerClipEach, dailyMost, dailyLeast} from './crown-votes.mjs';
 
 function setup(t, before) {
   const db = new DatabaseSync(':memory:');
@@ -406,4 +406,10 @@ test('upgrade tags run once, and votes cast after them survive restarts', async 
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM matchup_votes').get().n, 3);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vote_resets').get().n, 5);
   assert.equal((await board()).clips[a].votes, 3);
+});
+
+test('a rider-placed crown names its own park on the voting page', () => {
+  assert.equal(parkOf('board:0123456789abcdef', 'Euro Gap (big) (Carpenter Park, Thornton, Colorado)'), 'Carpenter Park, Thornton, Colorado');
+  assert.equal(parkOf('st-cloud:bank', 'Bank (St. Cloud)'), 'Heritage Park · St. Cloud');
+  assert.equal(parkOf('the-gap', 'The Gap'), 'Orono Park · Elk River');
 });

@@ -41,12 +41,13 @@ export const ratingOf = points => startRating + 800 * Math.log10(Math.max(points
 export const pointsOf = rating => Math.round(provisionalPoints * 10 ** ((rating - startRating) / 800));
 export const winChance = (mine, theirs) => 1 / (1 + 10 ** ((theirs - mine) / 400));
 
-export function parkOf(spot) {
+export function parkOf(spot, spotName = '') {
+  if (spot.startsWith('board:')) return / \(([^()]*)\)$/.exec(spotName)?.[1] || 'Google 3D page';
   if (spot.startsWith('st-cloud:')) return 'Heritage Park · St. Cloud';
   if (spot.startsWith('third-lair:')) return '3rd Lair · Golden Valley';
   return 'Orono Park · Elk River';
 }
-const spotLabel = name => name.replace(/ \((St\. Cloud|3rd Lair)\)$/, '');
+const spotLabel = (name, spot = '') => name.replace(spot.startsWith('board:') ? / \([^()]*\)$/ : / \((St\. Cloud|3rd Lair)\)$/, '');
 // A clip is the voter's own if it was uploaded from their phone or posted under their skater name.
 const nameKey = name => (name || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 const ownedBy = (clip, voter) => clip.voter === voter.id || (nameKey(clip.skater) !== '' && nameKey(clip.skater) === nameKey(voter.name));
@@ -356,7 +357,7 @@ export class CrownVotes {
       for (const [mine, other, won, lost] of [[i, j, r.aWins, r.bWins], [j, i, r.bWins, r.aWins]]) {
         const o = clips[other];
         pairsOf.get(clips[mine].id).push({
-          opponent: {trick: o.trick, skater: o.skater, spot: spotLabel(o.spotName), sameSpot: o.spot === clips[mine].spot,
+          opponent: {trick: o.trick, skater: o.skater, spot: spotLabel(o.spotName, o.spot), sameSpot: o.spot === clips[mine].spot,
             points: scored(other) ? pointsOf(theta[other]) : null},
           votesFor: won, votesAgainst: lost, testVotes: r.tests,
           expected: scored(mine) && scored(other) ? winChance(theta[mine], theta[other]) : null
@@ -442,7 +443,7 @@ export class CrownVotes {
     const [a, b] = pick.map(i => clips[i]);
     this.sql.exec('INSERT OR IGNORE INTO matchups (a,b,opened) VALUES (?,?,?)', a.id, b.id, Date.now());
     const id = this.sql.exec('SELECT id FROM matchups WHERE a=? AND b=?', a.id, b.id).one().id;
-    const side = clip => ({clip: clip.id, trick: clip.trick, spot: spotLabel(clip.spotName), park: parkOf(clip.spot)});
+    const side = clip => ({clip: clip.id, trick: clip.trick, spot: spotLabel(clip.spotName, clip.spot), park: parkOf(clip.spot, clip.spotName)});
     const sides = [side(a), side(b)];
     // Each voter sees a fixed but independent A/B order.
     if (parseInt((await digest(new TextEncoder().encode(id + '/' + voter.id))).slice(0, 2), 16) & 1) sides.reverse();
@@ -488,8 +489,8 @@ export class CrownVotes {
 
   ownerList(model) {
     const {clips, theta, votes, spread} = model;
-    const scores = clips.map((clip, i) => ({id: clip.id, trick: clip.trick, skater: clip.skater, spot: spotLabel(clip.spotName),
-      park: parkOf(clip.spot), votes: votes[i], points: pointsOf(theta[i]), low: pointsOf(theta[i] - likely * spread[i]),
+    const scores = clips.map((clip, i) => ({id: clip.id, trick: clip.trick, skater: clip.skater, spot: spotLabel(clip.spotName, clip.spot),
+      park: parkOf(clip.spot, clip.spotName), votes: votes[i], points: pointsOf(theta[i]), low: pointsOf(theta[i] - likely * spread[i]),
       high: pointsOf(theta[i] + likely * spread[i]), start: this.startOf(model, i)}));
     const matchups = this.sql.exec(`SELECT m.id, m.a, m.b, m.aTrick, m.bTrick, m.aSkater, m.bSkater, m.aSpot, m.bSpot,
         a.trick AS aTrickNow, b.trick AS bTrickNow, a.skater AS aSkaterNow, b.skater AS bSkaterNow,
