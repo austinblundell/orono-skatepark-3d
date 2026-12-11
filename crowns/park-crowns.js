@@ -53,7 +53,7 @@ window.MobParkCrowns = (() => {
           <button type="button" class="crown-close" aria-label="Close park crowns">×</button></div>
         <div class="crown-title-row"><img class="crown-medal" alt="" hidden>
           <div><p class="crown-kicker" hidden></p><h2 id="crown-title" tabindex="-1">Park crowns</h2>
-            <p class="crown-record" hidden>Newest clip <strong></strong></p></div></div>
+            <p class="crown-record" hidden>Crown <strong></strong></p></div></div>
         <p class="crown-detail" hidden></p>
       </header>
       <div class="crown-body"></div>
@@ -337,8 +337,11 @@ window.MobParkCrowns = (() => {
         card.innerHTML = `<div class="crown-run-head"><strong></strong><span class="crown-real">Real</span>
           <span class="crown-run-points"></span></div>
           <p class="crown-line"></p><p class="crown-receipt"></p>`;
-        card.querySelector('strong').textContent = '#' + (i + 1) + ' ' + entry.skater;
+        // Session records come from the clip engine, not an uploaded clip, so they cannot be voted on or ranked.
+        card.querySelector('strong').textContent = 'Unranked ' + entry.skater;
         MobCrownClips.showScore(card, entry);
+        const note = card.querySelector('.crown-score-status');
+        if (note) note.textContent = 'Session record, not in voting. Upload the clip to challenge for the crown.';
         card.querySelector('.crown-line').textContent = entry.tricks.map(t =>
           (t.held == null ? t.name : t.name + ' ' + t.held + ' s') + (t.sure === false ? '?' : '')).join(' › ');
         card.querySelector('.crown-receipt').textContent = receipt(entry);

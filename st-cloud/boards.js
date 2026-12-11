@@ -48,7 +48,7 @@
     <button class="crown-close" type="button" aria-label="Close park crowns">×</button></div>
     <div class="crown-title-row"><img class="crown-medal" src="crowns/f31-gold.png" alt="">
     <div><p class="crown-kicker"></p><h2 id="crown-title" tabindex="-1"></h2>
-    <p class="crown-record">Newest clip <strong></strong></p></div></div><p class="crown-detail"></p></header>
+    <p class="crown-record">Crown <strong></strong></p></div></div><p class="crown-detail"></p></header>
     <div class="crown-body"></div>`;
   document.body.append(lightbox);
   const find = (sel) => lightbox.querySelector(sel);
