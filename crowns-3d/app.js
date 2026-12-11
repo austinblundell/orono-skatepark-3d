@@ -30,6 +30,13 @@
     drop(key) { try { localStorage.removeItem(key); } catch {} },
   };
 
+  const editorKey = id => 'mob:g3d:editor:' + id;
+  const editor = new URLSearchParams(location.hash.slice(1)).get('edit');
+  if (editor && /^[a-f0-9]{64}$/.test(editor) && /^c-[a-f0-9]{16}$/.test(query.get('crown'))) {
+    store.set(editorKey(query.get('crown')), editor);
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+
   const state = {
     park: DATA.parks.find(p => p.id === query.get('park')) || DATA.parks[0],
     crown: null, record: null, clips: [], clipState: 'loading',
@@ -76,30 +83,38 @@
   const photosOf = (park, crown) => (crown.photos || []).map(id => park.photos.find(p => p.id === id)).filter(Boolean);
 
   // ---------- community crowns ----------
+  let sharedRevision = 0;
   async function loadShared() {
+    const revision = sharedRevision;
     const park = state.park;
     state.sharedState = 'loading';
     try {
       const reply = await fetch(CROWNS + '?park=' + encodeURIComponent(park.id), { cache: 'no-store', credentials: 'omit' });
       if (!reply.ok) throw Error(reply.status);
+      const {crowns} = await reply.json();
       if (park !== state.park) return;
-      state.shared = ((await reply.json()).crowns || []).map(sharedCrown);
+      if (revision !== sharedRevision) return loadShared();
+      state.shared = (crowns || []).map(sharedCrown);
       state.sharedState = 'ok';
     } catch { if (park === state.park) state.sharedState = 'down'; }
     if (park !== state.park) return;
     if (state.crown && !crownsOf(park).some(c => c.id === state.crown.id)) state.crown = null;
-    const want = query.get('crown');
+    const want = new URLSearchParams(location.search).get('crown');
     if (!state.crown && want) state.crown = crownsOf(park).find(c => c.id === want) || null;
     renderAll();
     if (state.map) drawCrowns();
   }
-  async function placeShared(name, by, lat, lng) {
+  async function placeShared(park, name, by, lat, lng) {
     const reply = await fetch(CROWNS, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ park: state.park.id, name, by, lat, lng }) });
+      body: JSON.stringify({ park: park.id, name, by, lat, lng }) });
     const body = await reply.json().catch(() => ({}));
     if (!reply.ok) throw Error(body.message || 'The crown could not be saved. Try again.');
     const crown = sharedCrown(body.crown);
-    state.shared.push(crown);
+    if (body.editKey) store.set(editorKey(crown.id), body.editKey);
+    if (park === state.park) {
+      sharedRevision++;
+      state.shared = [...state.shared.filter(c => c.id !== crown.id), crown];
+    }
     return crown;
   }
   // Crowns saved on this device before sharing existed go up once the rider adds a name.
@@ -108,7 +123,7 @@
     let sent = 0, problem = '';
     for (const draft of customs(park)) {
       try {
-        await placeShared(draft.name, by, draft.lat, draft.lng);
+        await placeShared(park, draft.name, by, draft.lat, draft.lng);
         store.set(customKey(park), customs(park).filter(c => c.id !== draft.id));
         sent++;
       } catch (e) { problem = e.message; break; }
@@ -117,12 +132,15 @@
     return problem;
   }
   async function flagShared(crown, reason) {
+    const park = state.park;
     const reply = await fetch(CROWNS + '/flag', { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: crown.sid, reason }) });
     const body = await reply.json().catch(() => ({}));
     if (!reply.ok) throw Error(body.message || 'The flag could not be sent.');
+    if (state.park !== park) return;
     state.flagged.add(crown.id);
     if (body.status === 'hidden') {
+      sharedRevision++;
       state.shared = state.shared.filter(c => c.id !== crown.id);
       state.crown = null;
       setUrl(); drawCrowns();
@@ -249,8 +267,13 @@
     const tally = (n, word) => el('span', {}, el('b', {}, String(n)), ' ' + word + (n === 1 ? '' : 's'));
     $('#tally').replaceChildren(tally(all.length, 'crown'), tally(clipCount, 'clip'), tally(park.photos.length, 'photo'));
     $('#addCrown').setAttribute('aria-pressed', String(state.placing));
+    $('#addCrown').textContent = state.placing ? 'Done placing' : '+ Add crowns';
     $('#addCrown').hidden = !state.map;
-    $('#draftBox').replaceChildren(...(state.draft ? [draftForm()] : []), ...(state.draft ? [] : [shareBox()]).filter(Boolean));
+    const draftBox = $('#draftBox');
+    if (state.draft) {
+      state.draft.form ??= draftForm(state.draft);
+      if (draftBox.firstChild !== state.draft.form) draftBox.replaceChildren(state.draft.form);
+    } else draftBox.replaceChildren(...[shareBox()].filter(Boolean));
     $('#crownList').replaceChildren(...all.map(crown => {
       const clips = clipsFor(park, crown).length, photos = photosOf(park, crown).length;
       return el('button', { class: 'crown-row', type: 'button', onclick: () => openCrown(crown.id, true) },
@@ -259,7 +282,7 @@
         el('span', { class: 'chips' }, clips ? el('span', { class: 'c' }, plural(clips, 'clip')) : null,
           photos ? el('span', { class: 'p' }, plural(photos, 'photo')) : null));
     }));
-    if (!all.length) $('#crownList').append(el('p', { class: 'empty-crowns' }, 'No crowns here yet. Use “+ Add a crown” and click the spot on the map.'));
+    if (!all.length) $('#crownList').append(el('p', { class: 'empty-crowns' }, 'No crowns here yet. Use “+ Add crowns” and click the spot on the map.'));
   }
 
   function renderBoard() {
@@ -281,6 +304,9 @@
           state.map ? el('button', { class: 'btn gold', type: 'button', onclick: () => flyTo(crown) }, 'Find on map') : null,
           el('a', { class: 'btn', target: '_blank', rel: 'noopener', href: 'https://www.google.com/maps/search/?api=1&query=' + crown.lat + ',' + crown.lng }, 'This spot on Google Maps'),
           crown.custom ? el('button', { class: 'btn', type: 'button', onclick: () => removeCustom(crown) }, 'Remove this crown') : null),
+        crown.custom || (crown.shared && store.get(editorKey(crown.id), '')) ? el('div', {class: 'actions'},
+          el('button', {class: 'btn', type: 'button', onclick: () => editCrown(crown)}, 'Edit name or position'),
+          crown.shared ? el('button', {class: 'btn', type: 'button', onclick: e => deleteShared(crown, e.currentTarget)}, 'Remove crown') : null) : null,
         crown.shared ? flagBox(crown) : null),
       el('div', { class: 'section' }, el('p', { class: 'kicker' }, 'Clips · ' + clips.length),
         clips.length ? clips.map(clipCard) : el('p', { class: 'empty' }, crown.custom ? 'Clips open once a crown is on the shared map.' : crown.shared ? 'No clips on this crown yet.' : noClips)),
@@ -354,6 +380,7 @@
   function showPark(id) {
     const park = DATA.parks.find(p => p.id === id);
     if (!park || park === state.park) return;
+    sharedRevision++;
     state.park = park; state.crown = null; state.shared = []; state.flagged = new Set();
     setPlacing(false);
     setUrl(); renderAll(); loadShared();
@@ -607,6 +634,7 @@
   // ---------- placing a new crown ----------
   function setPlacing(on) {
     state.placing = on;
+    $('#placeMessage').textContent = 'Tap the next crown’s spot';
     if (!on) { state.draft = null; state.draftPin?.remove(); state.draftPin = null; }
     $('#hint').hidden = !on || !!state.draft;
     $('#addCrown').setAttribute('aria-pressed', String(on));
@@ -618,10 +646,12 @@
     if (!p) return;
     event.preventDefault?.();
     const num = v => typeof v === 'function' ? v.call(p) : v;
-    state.draft = { lat: num(p.lat), lng: num(p.lng) };
+    if (state.draft?.saving) return;
+    state.draft ??= {};
+    Object.assign(state.draft, {lat: num(p.lat), lng: num(p.lng)});
     state.draftPin?.remove();
     try {
-      const lib = state.lib, position = { ...state.draft, altitude: 0.05 };
+      const lib = state.lib, position = { lat: state.draft.lat, lng: state.draft.lng, altitude: 0.05 };
       const Marker = lib.MarkerElement || lib.Marker3DElement;
       state.draftPin = new Marker({ position, altitudeMode: 'RELATIVE_TO_MESH' });
       if (lib.MarkerElement) { const b = badge({ id: '', name: 'New crown' }); b.img.src = art('silver'); state.draftPin.append(b.wrap); }
@@ -632,30 +662,89 @@
     $('#scroll').scrollTop = 0;
     $('#draftBox input')?.focus();
   }
-  function draftForm() {
-    const input = el('input', { name: 'name', type: 'text', maxlength: 60, required: true, placeholder: 'Kinked rail, hubba, gap…', autocomplete: 'off' });
+  function editCrown(crown) {
+    state.crown = null;
+    state.draft = {crown, lat: crown.lat, lng: crown.lng};
+    setPlacing(true);
+    setUrl(); renderAll();
+    $('#draftBox input')?.focus();
+  }
+
+  async function changeShared(crown, changes) {
+    const response = await fetch(CROWNS + '/edit', {method: 'POST', credentials: 'omit',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({id: crown.sid, editKey: store.get(editorKey(crown.id), ''), ...changes})});
+    const body = await response.json();
+    if (!response.ok) throw Error(body.message || 'Could not update this crown.');
+    sharedRevision++;
+    return body.crown ? sharedCrown(body.crown) : null;
+  }
+
+  async function deleteShared(crown, button) {
+    if (!confirm('Remove “' + crown.name + '” from the public map?')) return;
+    button.disabled = true;
+    const park = state.park;
+    try {
+      await changeShared(crown, {action: 'delete'});
+      store.drop(editorKey(crown.id));
+      if (state.park !== park) return;
+      state.shared = state.shared.filter(c => c.id !== crown.id);
+      if (state.crown?.id === crown.id) closeCrown();
+      renderAll();
+      if (state.map) drawCrowns();
+    } catch (e) { alert(e.message); button.disabled = false; }
+  }
+
+  function draftForm(draft) {
+    const crown = draft.crown, park = state.park;
+    const input = el('input', { name: 'name', type: 'text', maxlength: 60, required: true, value: crown?.name || '',
+      placeholder: 'Kinked rail, hubba, gap…', autocomplete: 'off' });
     const by = el('input', { name: 'by', type: 'text', maxlength: 40, placeholder: 'Your name', autocomplete: 'nickname', value: store.get(BY_KEY, '') });
     const note = el('p', { class: 'err', role: 'alert', hidden: true });
-    const save = el('button', { class: 'btn gold' }, 'Place crown');
+    const save = el('button', { class: 'btn gold' }, crown ? 'Save changes' : 'Place & add next');
     return el('form', { class: 'draft', onsubmit: async e => {
       e.preventDefault();
-      const name = input.value.trim(), who = by.value.trim();
-      if (!name) return;
-      store.set(BY_KEY, who);
-      save.disabled = true;
+      const name = input.value.trim();
+      if (!name || draft.saving) return;
+      draft.saving = save.disabled = true;
       try {
-        const crown = await placeShared(name, who, state.draft.lat, state.draft.lng);
-        setPlacing(false);
-        drawCrowns();
-        openCrown(crown.id, false);
+        if (crown) {
+          const changes = {};
+          if (name !== crown.name) changes.name = name;
+          if (draft.lat !== crown.lat || draft.lng !== crown.lng) Object.assign(changes, {lat: draft.lat, lng: draft.lng});
+          if (Object.keys(changes).length && crown.custom) {
+            store.set(customKey(park), customs(park).map(c => c.id === crown.id ? {...c, ...changes} : c));
+          } else if (Object.keys(changes).length) {
+            const updated = await changeShared(crown, {action: 'save', ...changes});
+            if (state.park === park) state.shared = state.shared.map(c => c.id === crown.id ? updated : c);
+          }
+        } else {
+          store.set(BY_KEY, by.value.trim());
+          await placeShared(park, name, by.value.trim(), draft.lat, draft.lng);
+        }
+        if (state.park !== park) return;
+        if (state.draft === draft) {
+          setPlacing(false);
+          if (crown) openCrown(crown.id, false);
+          else {
+            setPlacing(true);
+            $('#placeMessage').textContent = 'Saved “' + name + '”. Tap the next spot.';
+          }
+        }
+        renderAll();
+        if (state.map) drawCrowns();
       } catch (err) {
-        save.disabled = false;
+        draft.saving = save.disabled = false;
         note.textContent = err.message; note.hidden = false;
       }
-    } }, el('label', {}, 'Name the new crown', input), el('label', {}, 'Credit to', by),
-      el('p', { class: 'fine' }, 'It goes live for everyone right away, with your name on it.'),
+    } }, el('label', {}, crown ? 'Crown name' : 'Name the new crown', input), crown ? null : el('label', {}, 'Credit to', by),
+      el('p', { class: 'fine' }, crown ? 'Tap a new spot on the map to move this crown.' : 'Tap the map to adjust the spot before saving.'),
       el('div', { class: 'actions' }, save,
-        el('button', { class: 'btn', type: 'button', onclick: () => setPlacing(false) }, 'Cancel')), note);
+        el('button', { class: 'btn', type: 'button', onclick: () => {
+          if (draft.saving) return;
+          setPlacing(false);
+          if (crown) openCrown(crown.id, false);
+        } }, 'Cancel')), note);
   }
   function removeCustom(crown) {
     store.set(customKey(state.park), customs(state.park).filter(c => c.id !== crown.id));

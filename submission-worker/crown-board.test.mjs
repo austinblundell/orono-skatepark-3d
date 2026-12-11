@@ -60,6 +60,29 @@ test('a placed crown is live for everyone, with credit', async t => {
   assert.equal(other.crowns.length, 0);
 });
 
+test('a placer can rename, move and remove their crown; the owner can edit an older crown', async t => {
+  const {call} = setup(t);
+  const first = await (await call('/crowns', spine)).json();
+  const second = await (await call('/crowns', {...spine, name: 'Rail'})).json();
+  const edit = changes => call('/crowns/edit', {id: first.crown.id, editKey: first.editKey, action: 'save', ...changes});
+  const list = await (await call('/crowns?park=' + spine.park)).json();
+  assert.ok(!JSON.stringify(list).includes(first.editKey));
+  assert.equal((await edit({editKey: second.editKey, name: 'Changed'})).status, 403);
+  assert.equal((await edit({editKey: '', action: 'delete'})).status, 403);
+  assert.equal((await edit({lat: 100, lng: 20})).status, 400);
+  assert.equal((await edit({name: '   '})).status, 400);
+  assert.equal((await edit({name: 'North rail'})).status, 200);
+  const moved = await (await edit({lat: 48, lng: -122})).json();
+  assert.deepEqual(moved.crown, {...first.crown, name: 'North rail', lat: 48, lng: -122});
+  const path = '/review/crowns/editor';
+  const auth = {Authorization: 'Basic ' + btoa('owner:test-password'), Origin: 'https://crowns.test'};
+  assert.equal((await call(path, {id: first.crown.id})).status, 401);
+  const grant = await (await call(path, {id: first.crown.id}, {headers: auth})).json();
+  assert.equal((await edit({editKey: grant.editKey, action: 'delete'})).status, 200);
+  assert.deepEqual((await (await call('/crowns/counts')).json()).counts, {[spine.park]: 1});
+  assert.equal((await edit({name: 'Missing'})).status, 404);
+});
+
 test('bad input is refused', async t => {
   const {call} = setup(t);
   for (const bad of [{...spine, name: ''}, {...spine, name: 'x'.repeat(61)}, {...spine, name: '<b>'}, {...spine, lat: 91},

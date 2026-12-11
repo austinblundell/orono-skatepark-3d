@@ -2,7 +2,7 @@
 // for everyone at once and credits the name the rider typed. Riders can flag a crown: three flags from
 // different networks hide it until the owner restores or deletes it at /review/crowns.
 import {cors, json, fail, readJSON} from './clip-http.mjs';
-import {isOwner} from './review-auth.mjs';
+import {isOwner, sign} from './review-auth.mjs';
 
 export const maxCrownsPerPark = 100;
 export const flagsToHide = 3;
@@ -60,6 +60,21 @@ export class CrownBoard {
         row.id, row.park, row.name, row.by, row.lat, row.lng, row.created, data.net);
       return json({crown: publicCrown(row)}, 201);
     }
+    if (path === '/edit') {
+      const row = this.sql.exec('SELECT * FROM crowns WHERE id=? AND hidden=0', data.id).toArray()[0];
+      if (!row) return fail(404, 'This crown is no longer on the map.');
+      if (data.action === 'delete') {
+        this.ctx.storage.transactionSync(() => {
+          this.sql.exec('DELETE FROM flags WHERE crown=?', data.id);
+          this.sql.exec('DELETE FROM crowns WHERE id=?', data.id);
+        });
+        return json({status: 'deleted'});
+      }
+      const name = data.name?.trim() ?? row.name;
+      const lat = data.lat ?? row.lat, lng = data.lng ?? row.lng;
+      this.sql.exec('UPDATE crowns SET name=?, lat=?, lng=? WHERE id=?', name, lat, lng, data.id);
+      return json({crown: publicCrown({...row, name, lat, lng})});
+    }
     if (path === '/flag') {
       const crown = this.sql.exec('SELECT * FROM crowns WHERE id=?', data.id).toArray()[0];
       if (!crown || crown.hidden) return json({status: 'hidden'});
@@ -112,6 +127,7 @@ export async function crownRoute(request, env) {
   const inner = (route, body) => board().fetch(new Request('https://crowns.internal' + route,
     body === undefined ? {} : {method: 'POST', body: JSON.stringify(body)}));
   const net = networkOf(request);
+  const editKey = id => sign(env.REVIEW_PASSWORD, 'community-crown-editor/' + id);
 
   if (path.startsWith('/review/')) {
     if (path === '/review/crowns.js') return page(reviewScript, true);
@@ -121,6 +137,12 @@ export async function crownRoute(request, env) {
     }
     if (path === '/review/crowns') return page(reviewPage);
     if (path === '/review/crowns/list' && request.method === 'GET') return withoutCors(await inner('/review/list'));
+    if (path === '/review/crowns/editor' && request.method === 'POST') {
+      if (request.headers.get('Origin') !== url.origin) return fail(403, 'Use the review page.');
+      const data = await readJSON(request);
+      if (!crownId.test(data?.id || '')) return fail(400, 'Choose a crown.');
+      return withoutCors(json({editKey: await editKey(data.id)}));
+    }
     if (path === '/review/crowns/decision' && request.method === 'POST') {
       if (request.headers.get('Origin') !== url.origin) return fail(403, 'Use the review page.');
       const data = await readJSON(request);
@@ -136,7 +158,7 @@ export async function crownRoute(request, env) {
     if (path === '/crowns/counts') return inner('/counts');
     return inner('/list?park=' + encodeURIComponent(url.searchParams.get('park') || ''));
   }
-  if (request.method !== 'POST' || !['/crowns', '/crowns/flag'].includes(path)) return fail(404, 'Unknown route.');
+  if (request.method !== 'POST' || !['/crowns', '/crowns/flag', '/crowns/edit'].includes(path)) return fail(404, 'Unknown route.');
   const data = await readJSON(request);
   if (path === '/crowns') {
     if (!data || !parkId.test(data.park || '') || !clean(data.name, 60, 1) || !clean(data.by ?? '', 40) ||
@@ -144,7 +166,21 @@ export async function crownRoute(request, env) {
     if (!(await env.VISITOR_LIMIT.limit({key: 'crown/' + net})).success || !(await env.QUEUE_LIMIT.limit({key: 'crowns'})).success) {
       return fail(429, 'Too many new crowns at once. Try again in a minute.');
     }
-    return inner('/place', {park: data.park, name: data.name, by: data.by ?? '', lat: data.lat, lng: data.lng, net});
+    const result = await inner('/place', {park: data.park, name: data.name, by: data.by ?? '', lat: data.lat, lng: data.lng, net});
+    if (!result.ok || !env.REVIEW_PASSWORD) return result;
+    const {crown} = await result.json();
+    return json({crown, editKey: await editKey(crown.id)}, 201);
+  }
+  if (path === '/crowns/edit') {
+    if (!env.REVIEW_PASSWORD || !crownId.test(data?.id || '') || !/^[a-f0-9]{64}$/.test(data?.editKey || '')) return fail(403, 'Editing permission required.');
+    if (!(await env.CLIP_REQUEST_LIMIT.limit({key: 'crown-edit/' + net})).success) return fail(429, 'Try again in a minute.');
+    const bytes = new TextEncoder();
+    if (!crypto.subtle.timingSafeEqual(bytes.encode(await editKey(data.id)), bytes.encode(data.editKey))) return fail(403, 'Editing permission required.');
+    if (data.action === 'delete') return inner('/edit', {id: data.id, action: 'delete'});
+    if (data.action !== 'save' || (data.name === undefined && data.lat === undefined) ||
+        (data.name !== undefined && !clean(data.name, 60, 1)) ||
+        ((data.lat !== undefined || data.lng !== undefined) && (!angle(data.lat, 90) || !angle(data.lng, 180)))) return fail(400, 'Check the crown name and position.');
+    return inner('/edit', {id: data.id, name: data.name, lat: data.lat, lng: data.lng});
   }
   if (!data || !crownId.test(data.id || '') || !reasons.includes(data.reason)) return fail(400, 'Choose a crown and a reason.');
   if (!(await env.VISITOR_LIMIT.limit({key: 'flag/' + net})).success) return fail(429, 'Too many flags at once. Try again in a minute.');
@@ -193,6 +229,17 @@ const reviewScript = `(() => {
       link.href = 'https://www.google.com/maps/search/?api=1&query=' + c.lat + ',' + c.lng; link.target = '_blank'; link.rel = 'noopener';
       link.textContent = 'Spot on Google Maps';
       const tools = document.createElement('div'); tools.className = 'tools';
+      if (!c.hidden) {
+        const edit = document.createElement('button');
+        edit.textContent = 'Edit on park map';
+        edit.onclick = async () => {
+          const reply = await fetch('/review/crowns/editor', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: c.id})});
+          if (!reply.ok) { $('status').textContent = 'Could not open editor.'; return; }
+          const {editKey} = await reply.json();
+          location.assign('https://austinblundell.github.io/orono-skatepark-3d/crowns-3d/?park=' + encodeURIComponent(c.park) + '&crown=c-' + c.id + '#edit=' + editKey);
+        };
+        tools.append(edit);
+      }
       for (const [action, label] of c.hidden ? [['restore', 'Restore'], ['delete', 'Delete']] : [['hide', 'Hide'], ['delete', 'Delete']]) {
         const b = document.createElement('button'); b.textContent = label; if (action === 'restore') b.className = 'keep';
         b.onclick = async () => {
