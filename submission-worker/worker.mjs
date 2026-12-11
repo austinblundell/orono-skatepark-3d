@@ -1,7 +1,9 @@
 import '../crowns/crown-spots.js';
 import '../crowns/crown-records.js';
 import {clipRoute} from './clip-routes.mjs';
+import {crownRoute} from './crown-board.mjs';
 export {ClipQueue} from './clip-queue.mjs';
+export {CrownBoard} from './crown-board.mjs';
 
 const {valid, repo, catalog, issueFields, samePosition} = globalThis.OronoSpotRecords;
 const issuesURL = 'https://api.github.com/repos/' + repo + '/issues';
@@ -28,6 +30,7 @@ async function readSubmission(request) {
 
 export default {
   async fetch(request, env, ctx) {
+    if (/^\/(crowns(\/|$)|review\/crowns)/.test(new URL(request.url).pathname)) return crownRoute(request, env);
     if (/^\/(clips|review)(\/|$)/.test(new URL(request.url).pathname)) return clipRoute(request, env, ctx);
     if (new URL(request.url).pathname !== '/submissions') return reply(404, 'Unknown route.');
     if (request.method === 'OPTIONS') return new Response(null, {status: 204, headers: cors});

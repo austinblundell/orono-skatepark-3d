@@ -5,8 +5,8 @@
   "workers_dev": true,
   "preview_urls": false,
   "vars": {"CLIP_STORAGE_LIMIT_BYTES": "1000000000"},
-  "durable_objects": {"bindings": [{"name": "CLIP_QUEUE", "class_name": "ClipQueue"}]},
-  "migrations": [{"tag": "clip-queue-v1", "new_sqlite_classes": ["ClipQueue"]}],
+  "durable_objects": {"bindings": [{"name": "CLIP_QUEUE", "class_name": "ClipQueue"}, {"name": "CROWN_BOARD", "class_name": "CrownBoard"}]},
+  "migrations": [{"tag": "clip-queue-v1", "new_sqlite_classes": ["ClipQueue"]}, {"tag": "crown-board-v1", "new_sqlite_classes": ["CrownBoard"]}],
   "ratelimits": [
     {"name": "CLIP_REQUEST_LIMIT", "namespace_id": "3103", "simple": {"limit": 120, "period": 60}},
     {"name": "CLIP_REQUEST_GLOBAL", "namespace_id": "3104", "simple": {"limit": 600, "period": 60}},

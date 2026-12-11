@@ -1,0 +1,206 @@
+// Community crowns on the Google 3D crowns page (crowns-3d/). Anyone can place and name a crown; it is live
+// for everyone at once and credits the name the rider typed. Riders can flag a crown: three flags from
+// different networks hide it until the owner restores or deletes it at /review/crowns.
+import {cors, json, fail, readJSON} from './clip-http.mjs';
+import {isOwner} from './review-auth.mjs';
+
+export const maxCrownsPerPark = 100;
+export const flagsToHide = 3;
+const reasons = ['not-an-obstacle', 'duplicate', 'wrong-spot', 'bad-name'];
+const parkId = /^[a-z0-9][a-z0-9-]{0,119}$/;
+const crownId = /^[0-9a-f]{16}$/;
+const clean = (value, max, min = 0) => typeof value === 'string' && value.trim().length >= min && value.length <= max &&
+  !/[\u0000-\u001f\u007f-\u009f<>]/u.test(value);
+const angle = (value, limit) => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= limit;
+const publicCrown = row => ({id: row.id, park: row.park, name: row.name, by: row.by, lat: row.lat, lng: row.lng, created: row.created});
+
+// One SQLite Durable Object holds every park's community crowns.
+export class CrownBoard {
+  constructor(ctx) {
+    this.sql = ctx.storage.sql;
+    this.ctx = ctx;
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS crowns (
+        id TEXT PRIMARY KEY, park TEXT NOT NULL, name TEXT NOT NULL, by TEXT NOT NULL,
+        lat REAL NOT NULL, lng REAL NOT NULL, created INTEGER NOT NULL, net TEXT NOT NULL,
+        flags INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0, kept INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS crowns_by_park ON crowns(park, hidden);
+      CREATE TABLE IF NOT EXISTS flags (
+        crown TEXT NOT NULL, net TEXT NOT NULL, reason TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (crown, net)
+      );`);
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url), path = url.pathname;
+    if (path === '/list') {
+      const park = url.searchParams.get('park') || '';
+      if (!parkId.test(park)) return fail(400, 'Choose a park.');
+      const rows = this.sql.exec('SELECT * FROM crowns WHERE park=? AND hidden=0 ORDER BY created', park).toArray();
+      return json({crowns: rows.map(publicCrown)});
+    }
+    if (path === '/review/list') {
+      const rows = this.sql.exec('SELECT * FROM crowns WHERE flags>0 OR hidden=1 OR created>? ORDER BY hidden DESC, flags DESC, created DESC LIMIT 300',
+        Date.now() - 14 * 864e5).toArray();
+      const flags = this.sql.exec('SELECT crown, reason, COUNT(*) AS n FROM flags GROUP BY crown, reason').toArray();
+      return json({crowns: rows.map(row => ({...publicCrown(row), flags: row.flags, hidden: !!row.hidden, kept: !!row.kept,
+        reasons: Object.fromEntries(flags.filter(f => f.crown === row.id).map(f => [f.reason, f.n]))}))});
+    }
+    const data = await request.json();
+    if (path === '/place') {
+      const count = this.sql.exec('SELECT COUNT(*) AS n FROM crowns WHERE park=? AND hidden=0', data.park).one().n;
+      if (count >= maxCrownsPerPark) return fail(409, `This park already has ${maxCrownsPerPark} crowns.`);
+      const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
+      const row = {id, park: data.park, name: data.name.trim(), by: data.by.trim(), lat: data.lat, lng: data.lng, created: Date.now()};
+      this.sql.exec('INSERT INTO crowns (id, park, name, by, lat, lng, created, net) VALUES (?,?,?,?,?,?,?,?)',
+        row.id, row.park, row.name, row.by, row.lat, row.lng, row.created, data.net);
+      return json({crown: publicCrown(row)}, 201);
+    }
+    if (path === '/flag') {
+      const crown = this.sql.exec('SELECT * FROM crowns WHERE id=?', data.id).toArray()[0];
+      if (!crown || crown.hidden) return json({status: 'hidden'});
+      this.ctx.storage.transactionSync(() => {
+        const added = this.sql.exec('INSERT OR IGNORE INTO flags (crown, net, reason, created) VALUES (?,?,?,?)',
+          data.id, data.net, data.reason, Date.now()).rowsWritten;
+        if (!added) return;
+        const flags = this.sql.exec('SELECT COUNT(*) AS n FROM flags WHERE crown=?', data.id).one().n;
+        // A crown the owner restored stays up; new flags are still recorded for the review page.
+        this.sql.exec('UPDATE crowns SET flags=?, hidden=? WHERE id=?', flags, Number(!crown.kept && flags >= flagsToHide), data.id);
+      });
+      const after = this.sql.exec('SELECT hidden FROM crowns WHERE id=?', data.id).one();
+      return json({status: after.hidden ? 'hidden' : 'flagged'});
+    }
+    if (path === '/review/decision') {
+      if (data.action === 'delete') {
+        this.sql.exec('DELETE FROM flags WHERE crown=?', data.id);
+        this.sql.exec('DELETE FROM crowns WHERE id=?', data.id);
+      } else if (data.action === 'restore') {
+        this.sql.exec('UPDATE crowns SET hidden=0, kept=1 WHERE id=?', data.id);
+      } else if (data.action === 'hide') {
+        this.sql.exec('UPDATE crowns SET hidden=1, kept=0 WHERE id=?', data.id);
+      } else return fail(400, 'Unknown decision.');
+      return json({status: 'saved'});
+    }
+    return fail(404, 'Unknown route.');
+  }
+}
+
+// Visitors on the same IPv6 /64 count as one network, like the clip queue's limits.
+function networkOf(request) {
+  const address = request.headers.get('CF-Connecting-IP') || 'unknown';
+  if (!address.includes(':')) return address;
+  const [prefix, suffix = ''] = address.split('::');
+  const left = prefix ? prefix.split(':') : [], right = suffix ? suffix.split(':') : [];
+  return [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right].slice(0, 4).join(':');
+}
+
+function page(content, script = false) {
+  return new Response(content, {headers: {
+    'Content-Type': script ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8',
+    'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"}});
+}
+
+export async function crownRoute(request, env) {
+  const url = new URL(request.url), path = url.pathname;
+  if (!env.CROWN_BOARD) return fail(503, 'Community crowns are unavailable.');
+  const board = () => env.CROWN_BOARD.get(env.CROWN_BOARD.idFromName('crowns'));
+  const inner = (route, body) => board().fetch(new Request('https://crowns.internal' + route,
+    body === undefined ? {} : {method: 'POST', body: JSON.stringify(body)}));
+  const net = networkOf(request);
+
+  if (path.startsWith('/review/')) {
+    if (path === '/review/crowns.js') return page(reviewScript, true);
+    if (!(await isOwner(request, env))) {
+      if (path === '/review/crowns') return new Response(null, {status: 303, headers: {Location: '/review', 'Cache-Control': 'no-store'}});
+      return new Response('Sign in to review crowns.', {status: 401, headers: {'Cache-Control': 'no-store'}});
+    }
+    if (path === '/review/crowns') return page(reviewPage);
+    if (path === '/review/crowns/list' && request.method === 'GET') return withoutCors(await inner('/review/list'));
+    if (path === '/review/crowns/decision' && request.method === 'POST') {
+      if (request.headers.get('Origin') !== url.origin) return fail(403, 'Use the review page.');
+      const data = await readJSON(request);
+      if (!data || !crownId.test(data.id || '')) return fail(400, 'Choose a crown.');
+      return withoutCors(await inner('/review/decision', {id: data.id, action: data.action}));
+    }
+    return fail(404, 'Unknown route.');
+  }
+
+  if (request.method === 'OPTIONS') return new Response(null, {status: 204, headers: cors});
+  if (path === '/crowns' && request.method === 'GET') {
+    if (!(await env.CLIP_REQUEST_LIMIT.limit({key: 'crowns/GET/' + net})).success) return fail(429, 'The park is busy. Try again in a minute.');
+    return inner('/list?park=' + encodeURIComponent(url.searchParams.get('park') || ''));
+  }
+  if (request.method !== 'POST' || !['/crowns', '/crowns/flag'].includes(path)) return fail(404, 'Unknown route.');
+  const data = await readJSON(request);
+  if (path === '/crowns') {
+    if (!data || !parkId.test(data.park || '') || !clean(data.name, 60, 1) || !clean(data.by ?? '', 40) ||
+        !angle(data.lat, 90) || !angle(data.lng, 180)) return fail(400, 'Name the crown (up to 60 characters) and place it in the park.');
+    if (!(await env.VISITOR_LIMIT.limit({key: 'crown/' + net})).success || !(await env.QUEUE_LIMIT.limit({key: 'crowns'})).success) {
+      return fail(429, 'Too many new crowns at once. Try again in a minute.');
+    }
+    return inner('/place', {park: data.park, name: data.name, by: data.by ?? '', lat: data.lat, lng: data.lng, net});
+  }
+  if (!data || !crownId.test(data.id || '') || !reasons.includes(data.reason)) return fail(400, 'Choose a crown and a reason.');
+  if (!(await env.VISITOR_LIMIT.limit({key: 'flag/' + net})).success) return fail(429, 'Too many flags at once. Try again in a minute.');
+  return inner('/flag', {id: data.id, reason: data.reason, net});
+}
+
+function withoutCors(original) {
+  const response = new Response(original.body, original);
+  response.headers.delete('Access-Control-Allow-Origin');
+  response.headers.set('Cache-Control', 'private, no-store');
+  return response;
+}
+
+const reviewPage = `<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Community crowns · review</title>
+<style>
+:root{color-scheme:dark;font:16px/1.45 system-ui,sans-serif;background:#161815;color:#f4f4ed}
+body{max-width:48rem;margin:2rem auto;padding:0 1rem}h1{font-size:2rem;margin-bottom:.25rem}
+article{border-top:1px solid #50554a;padding:.7rem 0 1rem}article.hidden{opacity:.75}
+button{font:inherit;padding:.4rem .7rem;border:1px solid #85897b;border-radius:.35rem;background:none;color:inherit;cursor:pointer}
+button.keep{background:#f6cd64;color:#211c10;border-color:#f6cd64}small,.meta{color:#cbd0c4}a{color:#f6cd64}
+#status{color:#f6cd64;min-height:1.5em}.tools{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.5rem}
+</style><main><h1>Community crowns</h1><p class="meta">Flagged and hidden crowns first, then everything placed in the last 14 days.
+Three flags from different riders hide a crown. Restoring one keeps it up for good. <a href="/review">Clip review</a></p>
+<p id="status" role="status">Loading…</p><section id="list"></section></main>
+<script src="/review/crowns.js" defer></script></html>`;
+
+const reviewScript = `(() => {
+  const $ = id => document.getElementById(id);
+  const words = {'not-an-obstacle': 'not a real obstacle', duplicate: 'duplicate', 'wrong-spot': 'wrong spot', 'bad-name': 'bad name'};
+  async function load() {
+    const response = await fetch('/review/crowns/list', {cache: 'no-store'});
+    if (!response.ok) { $('status').textContent = 'Could not load crowns.'; return; }
+    const {crowns} = await response.json();
+    $('status').textContent = crowns.length ? '' : 'No flagged or recent crowns.';
+    $('list').replaceChildren(...crowns.map(c => {
+      const a = document.createElement('article');
+      if (c.hidden) a.className = 'hidden';
+      const flags = Object.entries(c.reasons).map(([r, n]) => n + ' × ' + (words[r] || r)).join(', ');
+      const h = document.createElement('h2'); h.textContent = c.name;
+      const p = document.createElement('p'); p.className = 'meta';
+      p.textContent = (c.hidden ? 'HIDDEN · ' : c.kept ? 'Kept by you · ' : '') + 'Park ' + c.park + ' · placed by ' + (c.by || 'a rider') +
+        ' · ' + new Date(c.created).toLocaleString() + (flags ? ' · flags: ' + flags : '');
+      const link = document.createElement('a');
+      link.href = 'https://www.google.com/maps/search/?api=1&query=' + c.lat + ',' + c.lng; link.target = '_blank'; link.rel = 'noopener';
+      link.textContent = 'Spot on Google Maps';
+      const tools = document.createElement('div'); tools.className = 'tools';
+      for (const [action, label] of c.hidden ? [['restore', 'Restore'], ['delete', 'Delete']] : [['hide', 'Hide'], ['delete', 'Delete']]) {
+        const b = document.createElement('button'); b.textContent = label; if (action === 'restore') b.className = 'keep';
+        b.onclick = async () => {
+          if (action === 'delete' && !confirm('Delete "' + c.name + '" for good?')) return;
+          const r = await fetch('/review/crowns/decision', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: c.id, action})});
+          $('status').textContent = r.ok ? 'Saved.' : 'Could not save.';
+          load();
+        };
+        tools.append(b);
+      }
+      a.append(h, p, link, tools);
+      return a;
+    }));
+  }
+  load();
+})();`;
