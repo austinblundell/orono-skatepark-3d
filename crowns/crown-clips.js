@@ -39,6 +39,20 @@ window.MobCrownClips = (() => {
 .crown-needs-votes{margin:16px 0 6px;font-size:13px;font-weight:650;letter-spacing:.02em;opacity:.75}`;
     document.head.append(style);
   }
+  // Every upload belongs to the phone's own voting profile, so its skater never votes on it.
+  // A phone without one gets one made from the skater name it uploads under.
+  async function ownProfile(name) {
+    if (profiles.own()) return profiles.own();
+    try {
+      const response = await fetch(votesEndpoint + '/profile', {method: 'POST', credentials: 'omit',
+        headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name})});
+      if (!response.ok) return null;
+      const data = await response.json();
+      const own = {...data.voter, token: data.token};
+      profiles.save(own);
+      return own;
+    } catch { return null; }
+  }
   async function request(path, options) {
     let response;
     try { response = await fetch(endpoint + path, {credentials: 'omit', ...options}); }
@@ -183,7 +197,7 @@ window.MobCrownClips = (() => {
           status.textContent = 'Checking upload availability…';
           const reply = await request('/tickets', {method: 'POST', headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({spot: spot.id, issue: spot.issue, skater: skater.value.trim(), size: file.size,
-              trick: trickName, suggestedPoints: suggestedPoints.valueAsNumber, voter: profiles.active()?.token})});
+              trick: trickName, suggestedPoints: suggestedPoints.valueAsNumber, voter: (await ownProfile(skater.value.trim()))?.token})});
           ticket = reply.id;
           selected = file;
         }

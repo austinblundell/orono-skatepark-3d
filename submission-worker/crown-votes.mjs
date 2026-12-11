@@ -29,7 +29,8 @@ const likely = 1.2816;
 // One-time changes, applied the first time the server starts with each tag:
 // 'wipe' deletes every vote; 'rescore' keeps the votes and rescores every clip.
 // 'fit-2026-12-11' started every score over when one fit of all votes replaced matchup steps.
-const upgrades = [['2026-12-11', 'wipe'], ['fit-2026-12-11', 'wipe']];
+// 'reset-2026-12-11b' cleared the test votes the owner cast after launch.
+const upgrades = [['2026-12-11', 'wipe'], ['fit-2026-12-11', 'wipe'], ['reset-2026-12-11b', 'wipe']];
 export const siteURL = 'https://austinblundell.github.io/orono-skatepark-3d/';
 
 export const ratingOf = points => startRating + 800 * Math.log10(Math.max(points, 1) / provisionalPoints);
@@ -42,6 +43,9 @@ export function parkOf(spot) {
   return 'Orono Park · Elk River';
 }
 const spotLabel = name => name.replace(/ \((St\. Cloud|3rd Lair)\)$/, '');
+// A clip is the voter's own if it was uploaded from their phone or posted under their skater name.
+const nameKey = name => (name || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+const ownedBy = (clip, voter) => clip.voter === voter.id || (nameKey(clip.skater) !== '' && nameKey(clip.skater) === nameKey(voter.name));
 const trickName = clip => clip.trick?.trim().replace(/\s+/g, ' ') || '';
 const trickKey = clip => trickName(clip) ? 'trick:' + trickName(clip).toLowerCase() : 'clip:' + clip.id;
 
@@ -405,7 +409,7 @@ export class CrownVotes {
         const [x, y] = clips[i].id < clips[j].id ? [i, j] : [j, i];
         const key = clips[x].id + '/' + clips[y].id;
         if (voted.has(key)) { counts.voted++; continue; }
-        if (clips[x].voter === voter.id || clips[y].voter === voter.id) { counts.own++; continue; }
+        if (ownedBy(clips[x], voter) || ownedBy(clips[y], voter)) { counts.own++; continue; }
         if (each(clips[x].id) >= votesPerClipEach || each(clips[y].id) >= votesPerClipEach) { counts.capped++; continue; }
         counts.left++;
         const id = ids.get(key);
@@ -439,11 +443,11 @@ export class CrownVotes {
     if (!Number.isSafeInteger(data.matchup) || typeof data.clip !== 'string') return fail(400, 'Choose clip A or clip B.');
     const result = this.ctx.storage.transactionSync(() => {
       const matchup = this.sql.exec('SELECT id,a,b FROM matchups WHERE id=?', data.matchup).toArray()[0];
-      const live = matchup ? this.sql.exec("SELECT voter FROM clips WHERE state='scored' AND id IN (?,?)", matchup.a, matchup.b).toArray() : [];
+      const live = matchup ? this.sql.exec("SELECT voter, skater FROM clips WHERE state='scored' AND id IN (?,?)", matchup.a, matchup.b).toArray() : [];
       if (live.length < 2) return fail(409, 'One of those clips was removed. Load the next matchup.');
       const pick = data.clip === matchup.a ? 'a' : data.clip === matchup.b ? 'b' : null;
       if (!pick) return fail(400, 'That clip is not in this matchup.');
-      if (live.some(row => row.voter === voter.id)) return fail(403, 'You cannot vote on a matchup with your own clip.');
+      if (live.some(row => ownedBy(row, voter))) return fail(403, 'You cannot vote on a matchup with your own clip.');
       const prior = this.sql.exec('SELECT pick FROM matchup_votes WHERE matchup=? AND voter=?', matchup.id, voter.id).toArray()[0];
       if (prior) return prior.pick === pick ? json({recorded: true}) : fail(409, 'You already voted in this matchup.');
       const used = this.sql.exec(`SELECT COUNT(*) FILTER (WHERE m.a=? OR m.b=?) AS a, COUNT(*) FILTER (WHERE m.a=? OR m.b=?) AS b

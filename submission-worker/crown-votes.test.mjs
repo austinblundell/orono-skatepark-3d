@@ -176,6 +176,16 @@ test('a voter votes once per pair, never on their own clip, until every pair is 
   assert.equal(seen.size, 3);
 });
 
+test('a clip posted under the voter’s skater name counts as their own', async t => {
+  const {publish, profile, call, pairId} = setup(t);
+  const mine = publish('manny-pad', 'Kickflip', 'Austin B.');
+  const a = publish('manny-pad', 'Ollie', 'Tom'), b = publish('black-ledge', 'Manual', 'Ben');
+  const voter = await profile(' austin b ');
+  const reply = (await call('/votes/next', {token: voter.token})).data;
+  assert.deepEqual([reply.counts.own, reply.matchup.sides.map(side => side.clip).sort()], [2, [a, b].sort()]);
+  assert.equal((await call('/votes/ballot', {token: voter.token, matchup: pairId(mine, a), clip: a})).status, 403);
+});
+
 test('one person casts at most 5 votes on any one clip', async t => {
   const {publish, profile, call, pairId} = setup(t);
   const clips = Array.from({length: 8}, (_, i) => publish('spot-' + i, 'Trick ' + i, 'Skater ' + i));
@@ -329,7 +339,7 @@ test('the switch to one fit deletes every vote and starts every score over, once
   assert.deepEqual([stored('x'), stored('y')], [{rating: null, points: 300, provisional: 1, start: null}, {rating: null, points: 300, provisional: 1, start: null}]);
   const clips = (await board()).clips;
   assert.deepEqual([clips.x.votes, clips.x.scored, stored('x').points, stored('x').start], [0, false, 300, null]);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vote_resets').get().n, 2);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vote_resets').get().n, 3);
 });
 
 test('the old same-spot challenge votes are discarded once and scores start over', async t => {
@@ -352,6 +362,6 @@ test('upgrade tags run once, and votes cast after them survive restarts', async 
   await votes(a, b, 3);
   restart();
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM matchup_votes').get().n, 3);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vote_resets').get().n, 2);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vote_resets').get().n, 3);
   assert.equal((await board()).clips[a].votes, 3);
 });
