@@ -149,8 +149,13 @@ async function start() {
   let sharedCounts = null;
   let refreshPopup;
   const crownPart = p => {
+    // Machine-placed crowns show only at the MobCrownParks; riders can add crowns at any park.
     if (!window.MobCrownParks.has(p.p3d)) {
-      return p.p3d ? `<a href="${crownPage(p)}">View park in 3D</a>` : "";
+      if (!p.p3d) return "";
+      const shared = sharedCounts?.[p.p3d] || 0;
+      if (shared) return `<a class="cta" href="${crownPage(p)}">${shared === 1 ? "See 1 crown" : `See the ${shared} crowns`}</a>` +
+        `<div class="by">Placed by riders</div>`;
+      return `<a href="${crownPage(p)}">View park in 3D</a> · <a href="${crownPage(p, true)}">Add crowns</a>`;
     }
     const shared = sharedCounts?.[p.p3d] || 0;
     const total = p.crowns + shared;

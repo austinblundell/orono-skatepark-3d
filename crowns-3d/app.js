@@ -3,9 +3,13 @@
 (() => {
   'use strict';
   const DATA = window.MOB_PARKS;
+  // Machine-placed crowns show only at the parks in MobCrownParks; anyone can still add crowns at any park.
   const hasCrowns = park => window.MobCrownParks.has(park.id);
+  const machineNote = /(Crowns placed|Placed and named by machine)[^]*$/;
   for (const park of DATA.parks) {
-    if (!hasCrowns(park)) park.crowns = [];
+    if (hasCrowns(park)) continue;
+    park.crowns = [];
+    if (park.note && machineNote.test(park.note)) park.note = park.note.replace(machineNote, 'No crowns placed here yet; you can add crowns by hand.');
   }
   const QUEUE = 'https://orono-crown-submissions.submission-worker.workers.dev/clips';
   // Community crowns: anyone can place and name one; it is live for everyone at once. Three flags hide it.
@@ -53,7 +57,7 @@
 
   // ---------- crowns, clips, photos ----------
   const customKey = park => 'mob:g3d:custom:' + park.id;
-  const customs = park => hasCrowns(park) ? store.get(customKey(park), []) : [];
+  const customs = park => store.get(customKey(park), []);
   const crownsOf = park => [...park.crowns, ...state.shared, ...customs(park)];
   const sharedCrown = c => ({ id: 'c-' + c.id, sid: c.id, name: c.name, by: c.by, lat: c.lat, lng: c.lng, created: c.created, shared: true });
   const art = kind => 'media/crowns/' + kind + '.png';
@@ -91,7 +95,6 @@
   async function loadShared() {
     const revision = sharedRevision;
     const park = state.park;
-    if (!hasCrowns(park)) { state.sharedState = 'ok'; return; }
     state.sharedState = 'loading';
     try {
       const reply = await fetch(CROWNS + '?park=' + encodeURIComponent(park.id), { cache: 'no-store', credentials: 'omit' });
@@ -273,7 +276,7 @@
     $('#tally').replaceChildren(tally(all.length, 'crown'), tally(clipCount, 'clip'), tally(park.photos.length, 'photo'));
     $('#addCrown').setAttribute('aria-pressed', String(state.placing));
     $('#addCrown').textContent = state.placing ? 'Done placing' : '+ Add crowns';
-    $('#addCrown').hidden = !state.map || !hasCrowns(park);
+    $('#addCrown').hidden = !state.map;
     const draftBox = $('#draftBox');
     if (state.draft) {
       state.draft.form ??= draftForm(state.draft);
@@ -287,7 +290,7 @@
         el('span', { class: 'chips' }, clips ? el('span', { class: 'c' }, plural(clips, 'clip')) : null,
           photos ? el('span', { class: 'p' }, plural(photos, 'photo')) : null));
     }));
-    if (hasCrowns(park) && !all.length) $('#crownList').append(el('p', { class: 'empty-crowns' }, 'No crowns here yet. Use “+ Add crowns” and click the spot on the map.'));
+    if (!all.length) $('#crownList').append(el('p', { class: 'empty-crowns' }, 'No crowns here yet. Use “+ Add crowns” and click the spot on the map.'));
   }
 
   function renderBoard() {
@@ -638,7 +641,6 @@
 
   // ---------- placing a new crown ----------
   function setPlacing(on) {
-    if (on && !hasCrowns(state.park)) return;
     state.placing = on;
     $('#placeMessage').textContent = 'Tap the next crown’s spot';
     if (!on) { state.draft = null; state.draftPin?.remove(); state.draftPin = null; }
