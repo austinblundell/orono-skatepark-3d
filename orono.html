@@ -425,14 +425,20 @@ const dome = new THREE.Mesh(domeGeometry(), new THREE.ShaderMaterial({
       // Project the treeline onto the far edge of the grass. As the camera
       // rises, the horizon drops in the frame while the sun stays at infinity.
       vec3 dir = normalize(vDir);
-      float shift = atan(clamp(cameraPosition.y - 1.7, -8., 100.) / 107.);
+      float shift = atan(clamp(cameraPosition.y - 1.7, -8., 100.) / 136.);
       vec2 uv = vUv;
       float elevation = (uv.y - .5) * 3.14159265;
       float altitude = smoothstep(1.7, 36., cameraPosition.y);
-      float nearHorizon = 1. - smoothstep(.12,.77,abs(elevation + shift));
-      uv.y += (shift + (elevation + shift) * altitude * .28) * nearHorizon * .31830989;
+      // The source has near trees. Compress them into the distance using
+      // a monotonic latitude mapping so high overhead shots cannot fold the sky.
+      float h = elevation + shift;
+      float t = clamp(h / (.91 + shift), 0., 1.);
+      float k = 2.07 + 1.85 * shift;
+      float mapped = .91 * k * t / (1. + (k - 1.) * t);
+      uv.y = .5 + (h < 0. ? h : elevation > .91 ? elevation : mapped) * .31830989;
       vec3 sky = texture2D(map, uv).rgb * scale;
-      sky = mix(sky, vec3(.35, .46, .58), altitude * nearHorizon * .12);
+      float farHaze = (1. - smoothstep(.11,.38,abs(h))) * (.051 + .075 * altitude);
+      sky = mix(sky, vec3(.35, .46, .58), farHaze);
       float a = acos( clamp( dot( normalize( vDir ), sunDir ), -1.0, 1.0 ) ) / glowRadians;
       if ( a < 1.0 ) sky += texture2D( sunGlow, vec2( a, 0.5 ) ).rgb;
       gl_FragColor = vec4( sky, 1.0 );
@@ -678,6 +684,7 @@ async function loadModel(m) {
   const root = gltf.scene || (gltf.scenes && gltf.scenes[0]);
   if (!root) throw new Error('the glTF has no scene');
   const finishes = await finishLoad;
+  m.grounds = finishes.grounds;
   m.updateLighting = await finishes.bind(root, bytes);
   m.root = root;
   m.group.add(root);
@@ -909,7 +916,7 @@ function buildLand(m) {
   const land = new THREE.Mesh(g, mat);
   land.name = ''; land.receiveShadow = true; land.castShadow = false;
   land.raycast = () => {};
-  surroundings.attach(land, turf, flat);
+  surroundings.attach(land, turf, flat, m.grounds);
   return land;
 }
 

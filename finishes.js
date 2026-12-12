@@ -12,8 +12,9 @@ window.OronoFinishes = async function (T, { renderer, rework, sunDir, skyColour 
     return t;
   }
   const data = window.OronoSurfaces;
-  const [slab, rubber] = data ? await Promise.all([
-    texture(data.slab, true), texture(data.rubber, false, true)
+  const [slab, rubber, grounds] = data ? await Promise.all([
+    texture(data.slab, true), texture(data.rubber, false, true),
+    data.grounds && texture(data.grounds, true)
   ]).catch(error => { console.warn('Using the original concrete', error); return []; }) : [];
 
   function concrete(mt) {
@@ -126,5 +127,5 @@ window.OronoFinishes = async function (T, { renderer, rework, sunDir, skyColour 
     concrete(mt);
     lighting(mt);
   }
-  return { apply, bind };
+  return { apply, bind, grounds };
 };

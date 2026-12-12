@@ -172,10 +172,16 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
       tree(x, z, h, r, false);
       for (let i = 0; i < shrubs; i++) tree(x + between(-5, 5), z + between(-4, 4), between(2.4, 5.2), between(2.6, 4.6), true);
     };
-    for (let j = 0; j < 15; j++) {
-      const z = -54 + j * 6.5;
-      plant(-40 - z * .75 + between(-3, 3), z, between(9, 16.8), between(5, 7.8), 4);
-    }
+    // Upper returns along the west belt at 6.5 m intervals. The low
+    // section behind the bowl is a break in the canopy, mostly shrubs.
+    const heights = [13,12,4.3,16.4,16.8,1.8,3.8,3.2,12.5,17.1,17.4,16.9,16.7,16.4,15.6];
+    heights.forEach((h, j) => {
+      const z = -54 + j * 6.5, x = -40 - z * .75 + between(-2, 2);
+      if (h > 6) plant(x, z, h, between(4.6, 6.9), 3);
+      else for (let i = 0; i < 5; i++) {
+        tree(x + between(-5, 5), z + between(-4, 4), h * between(.9, 1.28), between(2.3, 4.8), true);
+      }
+    });
     for (const [x, z, h, r] of [[43, 10, 17, 6], [42, 1, 16, 7], [46, -12, 15, 6],
       [48, -32, 13, 5], [49, -46, 14, 6], [55, -51, 9, 4], [30, 65, 17, 7], [8, -61, 17, 6]]) {
       plant(x, z, h, r, z < 22 ? 2 : 0);
@@ -189,7 +195,10 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
     }
     geometry.setIndex(indices);
     const material = new T.ShaderMaterial({
-      alphaToCoverage: true,
+      // Coverage selects MSAA samples. Keep the opaque sky's alpha at
+      // those samples so the film pass cannot brighten fine leaf edges.
+      alphaToCoverage: true, blending: T.CustomBlending,
+      blendSrc: T.OneFactor, blendDst: T.ZeroFactor, blendEquationAlpha: T.MaxEquation,
       uniforms: { canopy: { value: null }, textureDetail: { value: skyTex }, branches: { value: branches() }, sun: { value: sunDir }, shadow: { value: false }, floorY: { value: ground } },
       side: T.DoubleSide, vertexColors: true,
       vertexShader: `
@@ -210,7 +219,7 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
           direct = .22 + (.95 + .5 * backlit) * exposure;
           albedo = color;
           world = position;
-          haze = smoothstep(0., 160., distance(cameraPosition, position)) * .091;
+          haze = smoothstep(0., 160., distance(cameraPosition, position)) * .066;
           vec2 projected = position.xz - sun.xz * (position.y - floorY) / sun.y;
           lightSpace = vec3(projected / 160. + .5, (position.y - floorY) / 32.);
           gl_Position = shadow ? vec4(projected / 80., -lightSpace.z, 1.) : projectionMatrix * modelViewMatrix * vec4(position, 1.);
@@ -244,7 +253,7 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
           }
           vec2 h = texture2D(canopy, lightSpace.xy).rg;
           float depth = 32. * (h.g - h.r - lightSpace.z);
-          float transmission = .12 + .88 * exp(-max(0., depth - .08) * .94);
+          float transmission = .13 + .87 * exp(-max(0., depth - .08) * .88);
           // Use the fine leaf structure of the HDR trees to vary reflectance
           // naturally within a spray. Coordinates stay anchored in the wood.
           vec2 pos = vec2(world.x + .7 * world.z, world.y + .2 * world.z);
@@ -252,7 +261,7 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
           vec3 bark = texture2D(textureDetail, vec2(.222, .523) + st * vec2(.039, .030)).rgb;
           float tone = clamp(.50 + bark.g * 8., .52, 1.47);
           vec3 c = albedo * texel.rgb / max(.01,texel.a) * tone;
-          c *= vec3(.18,.21,.29) + vec3(1.,.945,.81) * direct * transmission;
+          c *= vec3(.22,.25,.33) + vec3(1.02,1.,.83) * direct * transmission;
           c *= .60 + .40 * smoothstep(.2, 3.5, world.y);
           gl_FragColor = vec4(mix(c, vec3(.37,.48,.62), haze), coverage);
           #include <tonemapping_fragment>
@@ -267,7 +276,7 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
   }
 
   const shared = {
-    uField: { value: null }, uPaths: { value: null }, uShade: { value: null }, uSun: { value: sunDir },
+    uGrounds: { value: null }, uField: { value: null }, uPaths: { value: null }, uShade: { value: null }, uSun: { value: sunDir },
     uPhoto: { value: skyTex }, uScale: { value: skyScale },
     uRotation: { value: new T.Matrix3() },
   };
@@ -302,7 +311,7 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
         varying vec3 site;
         uniform mat3 uRotation;
         uniform float uScale;
-        uniform sampler2D uPaths, uShade, uPhoto, uField;
+        uniform sampler2D uPaths, uShade, uPhoto, uField, uGrounds;
         float noiseAt(vec2 p, float period) { return texture2D(uField, p / (period * 256.)).r - .5; }
         uniform vec3 uSun;
         vec3 offsite(vec3 dir) {
@@ -316,20 +325,28 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
           vec2 p = site.xz;
           vec2 uv2m = vMapUv;
           vec3 grain = texture2D(map, mat2(.52, .74, -.74, .52) * uv2m + .7).rgb;
-          float broad = texture2D(map, p * .018).g;
-          float mottling = texture2D(map, p * .061 + .213).g;
-          float change = noiseAt(p, 6.6) + .6 * noiseAt(p,.92) + .38 * noiseAt(p,.23);
-          float dry = smoothstep(-.015,.49, .52 * broad + .48 * mottling + .29 * change);
-          vec3 turf = mix(diffuseColor.rgb, grain, .32) * mix(vec3(.42,.52,.54),vec3(1.16,.91,1.0),dry);
-          turf *= (1. + .18 * change) * (.956 + .044 * sin(dot(p,vec2(2.7,.21))));
+          // Crossing two lengths and headings breaks up recurring patches.
+          // Preserve the original blades and their tint at the concrete edge.
+          mat2 rotateField = mat2(.6,.8,-.8,.6);
+          vec3 plot = texture2D(uGrounds, p / 24.).rgb - .5;
+          vec3 lawn = texture2D(uGrounds, rotateField * p / 6.3).rgb - .5;
+          float broad = plot.r + .54 * noiseAt(p, 9.);
+          float mottling = lawn.r + .36 * noiseAt(p,.67);
+          float change = .82 * noiseAt(p,6.6) + .44 * noiseAt(p,.92) + .35 * noiseAt(p,.23);
+          float dry = smoothstep(-.29,.37, .92 * plot.g + .54 * lawn.g + .4 * change);
+          vec3 turf = mix(diffuseColor.rgb, grain, .37) * mix(vec3(.47,.60,.59),vec3(1.06,.864,1.02),dry);
+          turf *= clamp(.968 + .4 * plot.r + .68 * lawn.r + .26 * change, .44, 1.68);
+          float cut = dot(p,vec2(1.97,.17)) + .115 * sin(p.y*.53);
+          turf *= .982 + .035 * smoothstep(-.1,.1,sin(cut));
           vec2 pathUv = p / 128. + .5 + .0005 * noiseAt(p, .12);
           vec3 walks = texture2D(uPaths, pathUv).rgb;
           float shoulder = length(texture2D(uPaths, pathUv, 4.).rg);
-          turf = mix(turf, vec3(.19,.135,.069) * (.86 + mottling), smoothstep(.015,.53,shoulder) * .75);
+          turf = mix(turf, vec3(.19,.135,.069) * (1. + mottling), smoothstep(.015,.53,shoulder) * .75);
           walks *= 1. - smoothstep(59., 64., max(abs(p.x),abs(p.y)));
           float hard = clamp(walks.r + walks.g + walks.b, 0., 1.);
-          vec3 paving = walks.r * vec3(.111,.105,.101) + walks.g * vec3(.42,.397,.35) + walks.b * vec3(.61,.59,.50);
-          float grit = clamp(.78 + .57 * grain.g + .32 * mottling + .14 * broad + .26 * change, .62, 1.34);
+          vec3 paving = walks.r * vec3(.090,.090,.094) + walks.g * vec3(.42,.397,.35) + walks.b * vec3(.61,.59,.50);
+          float aggregate = mix(.16 * mottling, .94 * plot.b + .28 * lawn.b, walks.r);
+          float grit = clamp(.89 + .45 * grain.g + aggregate + .16 * broad + .21 * change, .42, 1.46);
           diffuseColor.rgb = turf * (1. - hard) + paving * grit;
           float coast = 49. - 1.8*sin(p.y * .17) + 1.3*cos(p.y*.06) + 7. * smoothstep(16.,40.,p.y);
           float lake = smoothstep(coast-.9,coast+.5,p.x+mottling) * smoothstep(-70.,-51.,p.y);
@@ -362,9 +379,14 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
     });
   }
 
-  function attach(land, turf, ground) {
+  function attach(land, turf, ground, grounds) {
     trees = vegetation(ground);
     shared.uField.value = fieldNoise();
+    if (!grounds) {
+      grounds = new T.DataTexture(new Uint8Array([128,128,128,255]), 1, 1);
+      grounds.needsUpdate = true;
+    }
+    shared.uGrounds.value = grounds;
     shared.uPaths.value = pavement();
     target = new T.WebGLRenderTarget(2048, 2048, {
       depthBuffer: true, generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter,
