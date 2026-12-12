@@ -45,7 +45,7 @@
   <input type="search" id="q" placeholder="Find a park or town">
 </header>
 <div id="map"></div>
-<footer>Grey pins: park data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL).</footer>
+<footer><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></footer>
 <div id="err"></div>
 <script src="crowns-3d/crown-parks.js"></script>
 <script src="crowns-3d/config.js"></script>
@@ -175,10 +175,9 @@ async function start() {
     box.append(crown);
     const frame = document.createElement("div"); frame.className = "view";
     frame.append(flatOf(x));
-    const hint = document.createElement("div"); hint.className = "hint"; hint.textContent = "Satellite photo · scroll to zoom";
     const foot = document.createElement("div"); foot.innerHTML = x.foot;
     foot.style.margin = "2px 0 0";
-    box.append(foot, frame, hint);
+    box.append(foot, frame);
     info.setContent(box); info.setPosition(x.pos);
     info.setOptions({ pixelOffset: new google.maps.Size(0, far ? -4 : -34), minWidth: 300, maxWidth: 320 });
     info.open(map);
