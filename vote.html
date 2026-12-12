@@ -29,16 +29,26 @@
     </form>
     <p>Your voting profile stays in this browser. Come back here to pick up where you left off.</p>
   </section>
-  <section class="panel" id="goalDone" hidden>
-    <h2>Daily goal complete</h2>
-    <p id="goalText"></p>
+  <section class="panel" id="goalDone" aria-labelledby="goalTitle" hidden>
+    <svg viewBox="0 0 128 76" aria-hidden="true">
+      <path fill="var(--accent)" d="M11 18l3 8 8 3-8 3-3 8-3-8-8-3 8-3zm98-15 3 8 8 3-8 3-3 8-3-8-8-3 8-3zm12 39 2 5 5 2-5 2-2 5-2-5-5-2 5-2zM24 55l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/>
+      <g fill="var(--gold)" stroke="#84530b" stroke-width="3" stroke-linejoin="round">
+        <path d="M32 55 24 20l23 14L64 7l17 27 23-14-8 35z"/>
+        <rect x="32" y="55" width="64" height="13" rx="5"/>
+      </g>
+      <path fill="#84530b" d="m64 29 6 9-6 9-6-9z"/>
+    </svg>
+    <h2 id="goalTitle" tabindex="-1">Daily goal complete!</h2>
+    <p><span id="goalText"></span><br><span id="goalExtra"></span></p>
     <a class="link primary" href="./">Back to map</a>
     <button id="keepGoing" type="button">Keep voting</button>
   </section>
   <section id="ballot" hidden>
     <div class="summary">
-      <div><h1>Which make was better?</h1><p id="where"></p></div>
+      <h1>Which make was better?</h1>
       <div id="goal"></div>
+      <p id="where">Judge difficulty, execution and style. Tap a clip to pause.</p>
+      <progress id="dailyProgress" max="15" value="0" aria-label="Daily votes"></progress>
     </div>
     <div class="pair" id="pair"></div>
     <div class="after">

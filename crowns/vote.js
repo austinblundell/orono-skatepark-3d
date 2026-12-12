@@ -4,9 +4,11 @@
   const videos = () => [...$('pair').querySelectorAll('video')];
   const skipped = [];
   const midnight = () => new Date().setHours(0, 0, 0, 0);
-  const doneKey = () => 'mob-voting-goal-done/' + profiles.active().id + '/' + midnight();
+  // This personal goal stays fixed even when an older service reports a smaller daily ask.
+  const dailyGoal = $('dailyProgress').max;
+  const doneKey = () => 'mob-voting-goal-done/' + dailyGoal + '/' + profiles.active().id;
   const votes = n => n + (n === 1 ? ' vote' : ' votes');
-  let current, busy = false, messageTimer;
+  let current, busy = false, messageTimer, goalDay;
   if (profiles.testers().length) profiles.forgetTesters();
   const hash = new URLSearchParams(location.hash.slice(1));
   let prefer = Number(hash.get('matchup') || hash.get('challenge')) || null;
@@ -120,52 +122,56 @@
     $('pair').replaceChildren();
     $('ballot').hidden = $('goalDone').hidden = true;
   }
+  function showSkipped() {
+    skipped.length = 0;
+    load();
+  }
   function show(data) {
     clearPair();
     $('empty').hidden = true;
     current = data.matchup;
     const {today, counts} = data;
     $('stats').textContent = votes(today) + ' today · ' + votes(counts.voted) + ' on current clips';
+    $('goal').textContent = (today <= dailyGoal ? today + '/' + dailyGoal : votes(today)) + ' today';
+    $('dailyProgress').value = Math.min(today, dailyGoal);
+    const canRevisit = skipped.length > 0 && counts.left > 0;
+    if (today === dailyGoal) {
+      goalDay = String(midnight());
+      let continued = false;
+      try { continued = localStorage.getItem(doneKey()) === goalDay; } catch {}
+      if (!continued) {
+        const more = !!current || canRevisit;
+        $('goalText').textContent = votes(today) + ' saved today. Thanks, ' + profiles.active().name + '!';
+        $('goalExtra').textContent = more ? 'Extra votes are optional.' : 'You’re all caught up.';
+        $('keepGoing').hidden = !more;
+        $('keepGoing').textContent = current ? 'Keep voting' : 'Show skipped pairs';
+        $('goalDone').hidden = false;
+        $('goalTitle').focus();
+        return;
+      }
+    }
     if (!current) {
-      if (skipped.length) {
-        panel('End of this round', 'You can revisit the pairs you skipped.', 'Show skipped pairs', () => { skipped.length = 0; load(); });
+      if (canRevisit) {
+        panel('End of this round', 'You can revisit the pairs you skipped.', 'Show skipped pairs', showSkipped);
       } else {
         panel('You’re caught up', votes(today) + ' today. Check back when more clips are up. Your own clips stay out of your matchups.');
       }
       return;
     }
-    // A short round is a stopping point, independent of site-wide scoring thresholds.
-    const goal = Math.min(3, data.dailyGoal, today + counts.left);
-    $('goal').textContent = votes(today) + ' today';
-    if (today < goal) {
-      const progress = document.createElement('progress');
-      progress.max = goal;
-      progress.value = today;
-      progress.setAttribute('aria-label', 'Daily votes');
-      $('goal').replaceChildren(today + '/' + goal + ' today', progress);
-    } else if (goal) {
-      let continued = false;
-      try { continued = !!localStorage.getItem(doneKey()); } catch {}
-      if (!continued) {
-        $('goalDone').hidden = false;
-        $('goalText').textContent = votes(today) + ' saved today. Thanks, ' + profiles.active().name + '! Extra votes are optional.';
-        return;
-      }
-    }
     drawPair();
   }
   function drawPair() {
     const [left, right] = current.sides;
-    $('where').textContent = 'Judge difficulty, execution and style. Tap a clip to pause.';
     $('pair').classList.remove('stacked');
     $('pair').replaceChildren(side('A', left), side('B', right));
     $('ballot').hidden = false;
     playBoth();
   }
   $('keepGoing').onclick = () => {
-    try { localStorage.setItem(doneKey(), '1'); } catch {}
+    try { localStorage.setItem(doneKey(), goalDay); } catch {}
     $('goalDone').hidden = true;
-    drawPair();
+    if (current) drawPair();
+    else showSkipped();
   };
   function enableChoices() {
     const ready = videos().every(v => !v.error && v.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA);
@@ -176,7 +182,13 @@
     $('ballot').querySelectorAll('button').forEach(b => { b.disabled = on; });
     if (!on) enableChoices();
   }
-  async function load(confirmation = '') {
+  function encouragement(today) {
+    if (today === 5) return '5 down. Nice start!';
+    if (today === 10) return '10 down. Just 5 to go!';
+    if (today > dailyGoal && today % 5 === 0) return today + ' today. Thanks!';
+    return '';
+  }
+  async function load({savedVote, skippedPair} = {}) {
     const me = profiles.active();
     $('me').hidden = !me;
     $('setup').hidden = !!me;
@@ -185,12 +197,15 @@
     $('me').textContent = me.name + ' · My votes';
     $('accountName').textContent = me.name;
     lock(true);
+    const confirmation = savedVote ? '✓ Vote ' + savedVote + ' saved' : skippedPair ? 'Pair skipped' : '';
     say(confirmation || 'Loading clips…', 'pending');
     try {
       const data = await post('/next', {token: me.token, skip: skipped, prefer, since: midnight()});
       prefer = null;
       show(data);
-      say(confirmation + (confirmation && !$('ballot').hidden ? ' · Next pair' : ''));
+      const milestone = savedVote && encouragement(data.today);
+      const next = confirmation && !$('ballot').hidden ? 'Next pair' : '';
+      say([confirmation, milestone || next].filter(Boolean).join(' · '));
     } catch (error) {
       clearPair();
       say('');
@@ -200,7 +215,7 @@
         $('me').hidden = true;
         $('setup').hidden = false;
         say('Voting profile unavailable. Set up your name again.', 'error');
-      } else panel(confirmation || 'Couldn’t load the next pair', error.message, 'Retry', () => load());
+      } else panel(confirmation || 'Couldn’t load the next pair', error.message, 'Retry', () => load({savedVote, skippedPair}));
     } finally { lock(false); }
   }
   async function vote(clip, letter) {
@@ -209,7 +224,7 @@
     say('Saving vote…', 'pending');
     try {
       await post('/ballot', {token: profiles.active().token, matchup: current.id, clip});
-      await load('✓ Vote ' + letter + ' saved');
+      await load({savedVote: letter});
     } catch (error) {
       if ([401, 403, 409].includes(error.status)) await load();
       else lock(false);
@@ -219,7 +234,7 @@
   $('skip').onclick = () => {
     if (busy || !current) return;
     skipped.push(current.id);
-    load('Pair skipped');
+    load({skippedPair: true});
   };
   load();
 })();

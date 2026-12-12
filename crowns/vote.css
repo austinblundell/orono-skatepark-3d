@@ -7,7 +7,7 @@
 [hidden] { display:none !important; }
 body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.35 Archivo,system-ui,sans-serif; }
 header, main { width:min(100%,1400px); margin:auto; }
-header, .summary, .info, .actions, .after { display:flex; align-items:center; gap:10px; }
+header, .info, .actions, .after { display:flex; align-items:center; gap:10px; }
 header { padding:10px 16px; border-bottom:1px solid var(--seam); }
 header select { padding:4px 0; border:0; background:var(--bg); font-weight:700; max-width:40%; text-overflow:ellipsis; }
 #profile { margin-left:auto; min-width:0; max-width:38%; }
@@ -25,10 +25,10 @@ h1, h2, p { margin:0; }
 h1, h2 { font-size:clamp(21px,2.6vw,31px); letter-spacing:-.04em; line-height:1.15; }
 p { color:var(--ash); }
 main { padding-bottom:env(safe-area-inset-bottom); }
-.summary { padding:15px 16px; justify-content:space-between; flex-wrap:wrap; row-gap:4px; }
-#where { margin-top:4px; font-size:13px; }
+.summary { padding:15px 16px; display:grid; grid-template-columns:1fr auto; align-items:center; gap:4px 8px; }
+#where { grid-column:1/-1; font-size:13px; }
 #goal { font-weight:650; font-size:14px; font-variant-numeric:tabular-nums; color:var(--accent); }
-progress { display:block; width:100%; height:5px; margin-top:5px; accent-color:var(--accent); border:0; border-radius:6px; background:var(--seam); }
+progress { grid-column:1/-1; width:100%; height:6px; margin-top:4px; accent-color:var(--accent); border:0; border-radius:6px; background:var(--seam); }
 progress::-webkit-progress-bar { background:var(--seam); border-radius:6px; }
 progress::-webkit-progress-value { background:var(--accent); border-radius:6px; }
 .pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
@@ -60,11 +60,22 @@ progress::-webkit-progress-value { background:var(--accent); border-radius:6px; 
 .panel p, dialog p { margin:12px 0; }
 #setup form { display:grid; gap:10px; }
 #setup input { min-width:0; font-size:16px; }
-#goalDone .link { display:inline-block; margin:4px 8px 4px 0; }
+#goalDone { text-align:center; overflow-wrap:anywhere; }
+#goalDone svg { display:block; width:112px; margin:0 auto 14px; }
+#goalDone .link { display:inline-block; margin:4px; }
+@media (prefers-reduced-motion:no-preference) {
+  #goalDone svg { animation:celebrate .55s ease-out; }
+  @keyframes celebrate {
+    from { transform:scale(.6) rotate(-12deg); }
+    65% { transform:scale(1.12) rotate(5deg); }
+    to { transform:none; }
+  }
+}
 dialog::backdrop { background:#0c1512aa; }
 #stats { font-weight:650; color:var(--accent); }
 @media (max-width:680px) and (orientation:portrait) {
   header { padding:7px 12px; gap:8px; }
+  #status:not(:empty) { width:calc(100% - 12px); max-width:none; text-align:center; top:max(5px,env(safe-area-inset-top)); }
   .summary { padding:11px 12px; }
   #goal { font-size:13px; }
   .info, .actions { padding:8px; gap:4px; }
@@ -72,9 +83,6 @@ dialog::backdrop { background:#0c1512aa; }
   .info strong { font-size:15px; }
   .info span { display:block; font-size:13px; }
   .spot { font-size:12px; }
-  .summary { position:relative; }
-  .summary h1 { margin-right:75px; }
-  #goal { position:absolute; top:11px; right:12px; }
   .stacked { grid-template-columns:1fr; }
   .stacked .side:not(.wide) .screen { aspect-ratio:auto; height:36dvh; }
   .stacked .side { grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto auto; grid-row:auto; }
@@ -86,9 +94,12 @@ dialog::backdrop { background:#0c1512aa; }
 @media (max-height:540px) and (orientation:landscape) {
   header { padding:2px 12px; height:40px; }
   header .link { padding:5px 10px; font-size:13px; }
-  .summary { padding:4px 12px; height:36px; }
+  .summary { padding:3px 12px; row-gap:3px; }
   h1 { font-size:18px; }
-  #where, progress { display:none; }
+  #where { display:none; }
+  progress { margin:0; height:4px; }
+  #goalDone { margin:12px auto; padding:14px; }
+  #goalDone svg { width:80px; margin-bottom:8px; }
   .screen, .wide .screen { aspect-ratio:auto; height:max(140px,calc(100dvh - 175px - env(safe-area-inset-bottom))); }
   .side { grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto auto; grid-row:auto; }
   .screen { grid-column:1/-1; }
@@ -99,12 +110,15 @@ dialog::backdrop { background:#0c1512aa; }
   .actions button { padding:6px 11px; font-size:14px; }
   .after { padding:0; }
 }
+@media (max-height:540px) and (orientation:landscape), (max-height:700px) and (orientation:portrait), (max-width:360px) {
+  #status:not(:empty) { top:max(3px,env(safe-area-inset-top)); padding:7px 9px; font-size:13px; }
+}
 header .link { white-space:nowrap; }
 @media (max-width:360px) {
   header { padding:6px 8px; gap:6px; }
   header .link { padding:8px; }
   header select { font-size:14px; max-width:36%; }
-  .summary h1 { font-size:18px; margin-right:65px; }
+  .summary h1 { font-size:18px; }
   #goal { font-size:12px; }
 }
 @media (max-height:700px) and (orientation:portrait) {
@@ -112,7 +126,7 @@ header .link { white-space:nowrap; }
   header .link { padding-block:6px; }
   .summary { padding-block:7px; }
   .summary h1 { font-size:18px; }
-  #goal { top:8px; }
-  #where, progress { display:none; }
+  #where { display:none; }
+  progress { margin:0; }
   .stacked .actions, .stacked .info { padding-block:5px; }
 }
