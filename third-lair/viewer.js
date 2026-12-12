@@ -230,7 +230,50 @@
     tag.className="poi";tag.hidden=true;tag.textContent=name;tag.onclick=()=>selectArea(id);
     $("over").append(tag);labelButtons.set(id,tag);
   }
-  $("zone-select").onchange=e=>selectArea(e.target.value);
+  // The riding areas keep their full, scale-accurate cutaway. Rider views
+  // use ordinary perspective cameras and the same measured geometry.
+  const rides = {
+    drop: ["Street deck", "street", [39.45, 3.6, 20.02], [20.2, 1.2, 9.9], 51],
+    line: ["West rail", "street", [13.25, 2.22, 9.8], [24, 1.05, 10.2], 47],
+    step: ["Five stair", "street", [24.1, 1.32, 14.4], [28, 0.79, 17.0], 55],
+    deep: ["Bowl deck", "bowl", [51.8, 4.02, 19.7], [47.45, 1.18, 10.35], 60],
+    carve: ["Deep pocket", "bowl", [48.94, 1.35, 15.9], [46.95, 2.15, 11.7], 57],
+    spine: ["Mini ramp lip", "mini", [33.84, 2.21, 26.35], [39.5, 0.37, 29.42], 51],
+    ditchline: ["Ditch ledge", "ditch", [0.95, 1.28, 11.24], [2.29, 0.37, 5.36], 53],
+    yardline: ["Outdoor roll-in", "yard", [-15.4, 4.25, 24], [-6.3, 1.43, 36.5], 58],
+  };
+  const choices=document.createElement("optgroup");
+  choices.label="Rider views";
+  for (const [key,[label]] of Object.entries(rides)){
+    const button=document.createElement("button");
+    button.className="area";button.dataset.ride=key;button.textContent=label;button.disabled=true;
+    button.onclick=()=>ride(key,true);pressed(button,false);
+    $("ride-list").append(button);
+    choices.append(new Option(label,"ride:"+key));
+  }
+  $("zone-select").append(choices);
+  $("zone-select").onchange=e=>{
+    const key=e.target.value;
+    if(key.startsWith("ride:"))ride(key.slice(5),true);
+    else selectArea(key);
+  };
+  function ride(key,link=false) {
+    if(!Object.hasOwn(rides,key)||!map||!controls)return;
+    const [,area,eye,target]=rides[key];
+    plan=false;selectArea(area,true);
+    activeShot=key;camera=videoCamera;controls.object=camera;
+    camera.position.fromArray(eye);camera.up.set(0,1,0);camera.zoom=1;
+    controls.target.fromArray(target);camera.lookAt(controls.target);
+    controls.minDistance=.3;controls.maxDistance=65;
+    controls.enableRotate=true;controls.minPolarAngle=.025;controls.maxPolarAngle=1.705;
+    controls.mouseButtons.LEFT=0;controls.touches.ONE=0;
+    controls.update();frameVideo();camera.updateMatrixWorld();
+    for(const btn of $("ride-list").children)pressed(btn,btn.dataset.ride===key);
+    for(const btn of $("areas").children)pressed(btn,false);
+    $("zone-select").value="ride:"+key;
+    if(link)history.replaceState(null,"","#ride="+key);
+    invalidate();
+  }
 
   function chooseDimension(row){
     if($("measure-menu").open)$("measure-menu").close();
@@ -266,6 +309,7 @@
     }
   }
   function selectArea(id,keepFrameLink=false){
+    for(const btn of $("ride-list").children)pressed(btn,false);
     zone=id;selection=null;custom=[];measuring=false;canvas.style.cursor="";
     pressed($("ruler-button"),false);$("zone-select").value=id;
     $("tags").hidden=id!=="all";
@@ -287,6 +331,7 @@
         feature.updateMatrixWorld(true);
       }
     }
+    atmosphere?.setLayout(setup,placement);
     if(light)light.shadow.needsUpdate=true;
     invalidate();
   }
@@ -305,7 +350,7 @@
     matchedPlacement=null;streetSetup=e.target.value;showMapSetup();
     const hiddenSelection=selection?.setup && selection.setup!==streetSetup;
     if(hiddenSelection)selection=null;
-    if(hiddenSelection || activeShot!==null)fit();
+    if(hiddenSelection || activeShot!==null && !Object.hasOwn(rides,activeShot))fit();
     if(measuring||custom.length){setRuler(false);}
     notice(selection?.note||"",selection);dimensions();invalidate();
   };
@@ -347,7 +392,13 @@
     const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;
     detailRow=detail;
     if(activeShot!==null){
-      if(!keepFrameLink && location.hash==="#frame="+activeShot)history.replaceState(null,"",location.href.split("#")[0]);
+      if(Object.hasOwn(rides,activeShot)){
+        for(const btn of $("ride-list").children)pressed(btn,false);
+        for(const btn of $("areas").children)pressed(btn,btn.dataset.zone===zone);
+        $("zone-select").value=zone;
+        controls.minDistance=0;controls.maxDistance=Infinity;
+      }
+      if(!keepFrameLink && (location.hash==="#frame="+activeShot||location.hash==="#ride="+activeShot))history.replaceState(null,"",location.href.split("#")[0]);
       leaveMatchedPlacement();
       activeShot=null;camera=mapCamera;controls.object=camera;
       pressed($("orbit"),!plan);pressed($("plan"),plan);
@@ -400,6 +451,12 @@
     if(controls){controls.mouseButtons.LEFT=plan?2:0;controls.touches.ONE=plan?1:0;fit(detail);}
   }
   function frameVideo(){
+    if(Object.hasOwn(rides,activeShot)){
+      camera.aspect=stage.clientWidth/stage.clientHeight;
+      camera.fov=rides[activeShot][4]+Math.max(0,Math.min(20,(1.45-camera.aspect)*21));
+      camera.updateProjectionMatrix();
+      return;
+    }
     const [width,height]=shots[activeShot].imageSize??imageSize;
     const aspect=stage.clientWidth/stage.clientHeight;
     const halfHeight=Math.max(height/2,width/(2*aspect));
@@ -443,7 +500,8 @@
   document.addEventListener("street-camera",e=>exploreFrame(e.detail));
   window.addEventListener("hashchange",()=>{
     if(location.hash.startsWith("#frame="))exploreFrame(location.hash.slice(7));
-    else if(matchedPlacement)fit();
+    else if(location.hash.startsWith("#ride="))ride(location.hash.slice(6));
+    else if(matchedPlacement||Object.hasOwn(rides,activeShot))fit();
   });
   document.addEventListener("street-finish",e=>{textured=e.detail;if(map)showFinish();});
   function visibleHeight(){
@@ -685,7 +743,7 @@
   async function start(){
     const bowlPlan=location.hash==="#indoor-bowl";
     selectArea(bowlPlan?"bowl":"all");
-    const lighting=ParkLight.load(T,"../lighting/lair").catch(error=>{console.warn(error);return null;});
+    const lighting=WorkshopLight.load(T).catch(error=>{console.warn(error);return null;});
     const response=await fetch("terrain.glb?v=plain2");
     if(!response.ok)throw Error("The terrain is unavailable.");
     modelBytes=new Uint8Array(await response.arrayBuffer());
@@ -718,13 +776,17 @@
       try { atmosphere=WorkshopLight.install(T,scene,renderer,map,light,sky,bounce,ground,atlas); }
       catch (error) { console.warn("Using standard lighting",error); }
     }
+    atmosphere?.setLayout(streetSetup,matchedPlacement);
     markers=HeritageMarkers.create(T,scene,invalidate);buildCrownPins();loadRiders();
     resize();new ResizeObserver(resize).observe(stage);
     if(bowlPlan)selectArea("bowl");
     $("loading").hidden=true;setView(bowlPlan);
     const focus={"#euro-gap":"Euro gap step-up","#shop-ledge":"Shop ledge length","#contest-hubba":"Contest hubba grind length","#ditch-ledge":"Ditch grind edge length","#west-ramps":"Tall west quarter rise","#west-wall":"Full quarter width"};
     if(location.hash==="#street-2026")selectArea("street");
+    for(const btn of $("ride-list").children)btn.disabled=false;
     if(pendingFrame)exploreFrame(pendingFrame);
+    if(location.hash.startsWith("#ride="))ride(location.hash.slice(6));
+    else if($("zone-select").value.startsWith("ride:"))ride($("zone-select").value.slice(5));
     if(focus[location.hash])chooseDimension(rows.find(r=>r.label===focus[location.hash]));
     canvas.addEventListener("webglcontextlost",event=>{
       event.preventDefault();

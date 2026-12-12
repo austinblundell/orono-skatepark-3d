@@ -17,9 +17,11 @@ window.WorkshopLight = (() => {
     }
   `;
   const lighting = `
-    float fill = clamp(transferLight.g,0.,1.);
+    vec2 coord = (parkPosition.xz - vec2(5.,0.))*vec2(56./2048.,56./1280.);
+    float underneath = dot(texture2D(looseField,coord).rgb,layoutMask)*streetFloor;
+    float fill = clamp(transferLight.g,0.,1.)*(1.-.98*underneath);
     float sunPane = mix(sunPatch(parkPosition),1.,outsidePark);
-    float sunVisible = transferLight.r * mix(.032,1.,sunPane);
+    float sunVisible = transferLight.r * mix(.032,1.,sunPane)*(1.-.85*underneath);
     vec3 ambientColour = mix(vec3(.78,.91,1.07),vec3(.91,1.04,1.22), outsidePark);
     float occlusion = .036+.964*pow(fill,1.42);
     reflectedLight.indirectDiffuse *= occlusion * ambientColour;
@@ -38,7 +40,17 @@ window.WorkshopLight = (() => {
     gl_FragColor.rgb = mix(vec3(brightness),gl_FragColor.rgb,1.085);
     gl_FragColor.rgb *= mix(vec3(.91,.976,1.066),vec3(1.024,1.,.956),smoothstep(.025,.62,brightness));
   `;
-  function install(T,scene,renderer,map,sun,sky,bounce,ground,atlas) {
+  async function load(T) {
+    const [atlas,tabletop,loose,ageing] = await Promise.all([
+      ParkLight.load(T,"../lighting/lair"),
+      ParkLight.texture(T,"tabletop.webp"),
+      ParkLight.texture(T,"loose.webp"),
+      ParkLight.texture(T,"../lighting/age.jpg",{tile:true,anisotropy:4})
+    ]);
+    return {atlas,tabletop,loose,ageing};
+  }
+  function install(T,scene,renderer,map,sun,sky,bounce,ground,{atlas,tabletop,loose,ageing}) {
+    const layout={value:new T.Vector3(1,0,0)};
     const meshes = atlas.bind(map);
     scene.environmentIntensity = .44;
     renderer.toneMappingExposure = .985;
@@ -64,18 +76,57 @@ window.WorkshopLight = (() => {
       m.envMapIntensity = .7;
       m.shadowSide = T.DoubleSide;
       ParkLight.patch(m, {
-        key: 'workshop', transfer: atlas.illumination, uniforms: {outsidePark:{value: Number(yard)}},
-        declarations: 'uniform float outsidePark;\n' + openings,
+        key: 'workshop', transfer: atlas.illumination, uniforms: {
+          outsidePark:{value: Number(yard)},looseField:{value:loose},layoutMask:layout,
+          streetFloor:{value: Number(!moving && !yard)}
+        },
+        declarations: 'uniform float outsidePark,streetFloor;uniform vec3 layoutMask;uniform sampler2D looseField;\n' + openings,
         lighting, film
       });
     }
     // Low-contrast tabletop under the cutaway, separate from pickable geometry.
-    ground.material.color.setHex(0x687682);
+    const section={value:0};
+    ground.material.dispose();
+    ground.material = new T.ShaderMaterial({
+      uniforms:{tabletop:{value:tabletop}, section, ageing:{value:ageing}},
+      vertexShader:`
+        varying vec2 p;
+        void main(){
+          vec4 wp = modelMatrix * vec4(position,1.);
+          p=wp.xz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }`,
+      fragmentShader:`
+        varying vec2 p;
+        uniform sampler2D tabletop,ageing;
+        uniform float section;
+        void main(){
+          vec2 uv=(p+vec2(24.,6.))*vec2(24./2048.,24./1536.);
+          vec3 field=texture2D(tabletop,uv).rgb;
+          float useSection=section<.5?1.:1.-smoothstep(.05,.75,abs(field.b*(255./32.)-section));
+          float occlusion=(1.-.89*field.r*useSection)*(1.-.58*field.g*useSection);
+          float halo=1.-smoothstep(3.,57.,length((p-vec2(23.,11.))*vec2(.72,1.)));
+          vec3 c=mix(vec3(.043,.055,.068),vec3(.142,.157,.163),halo);
+          c*=.972+.065*texture2D(ageing,p*.047).r;
+          gl_FragColor=vec4(c*occlusion,1.);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`
+    });
     ground.receiveShadow = false;
     const field = new T.Color(0x515b65);
     scene.background = field;
-    const prepare = () => {};
-    return {prepare};
+    const room=SkateHall.create(T,scene,ageing);
+    const prepare = (camera,zone,plan) => {
+      section.value=['all','street','bowl','mini','ditch','yard'].indexOf(zone);
+      room(camera,zone,plan);
+    };
+    const setLayout = (setup,placement) => {
+      if(placement==='west-floor')layout.value.set(0,0,1);
+      else if(setup==='august')layout.value.set(0,1,0);
+      else layout.value.set(1,0,0);
+    };
+    return {prepare,setLayout};
   }
-  return {install};
+  return {install,load};
 })();
