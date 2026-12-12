@@ -39,6 +39,15 @@ window.MobPrefetch = (() => {
     return null;
   }
 
+  // Phones and tablets load lighter models than the desktop files, and iOS Safari has a hard
+  // per-tab memory ceiling, so they only warm the page and its preview picture on intent.
+  function phoneLike() {
+    const ua = navigator.userAgent || '';
+    const appleTouch = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+    const coarse = window.matchMedia?.('(pointer: coarse)').matches;
+    return appleTouch || /Android|Mobile/.test(ua) || (coarse && Math.min(screen.width, screen.height) < 820);
+  }
+
   function isTall(park) {
     const ratio = window.innerWidth / Math.max(1, window.innerHeight);
     if (park === 'st-cloud') return ratio < 0.98;
@@ -64,17 +73,18 @@ window.MobPrefetch = (() => {
     const id = identify(ref);
     if (!id || !canPrefetch()) return;
     preview(id);
+    const full = !phoneLike();
     if (id === 'orono') {
       addLink('prefetch', 'orono.html', 'document');
-      addLink('prefetch', 'orono-assets/park-base.glb.gz', 'fetch');
+      if (full) addLink('prefetch', 'orono-assets/park-base.glb.gz', 'fetch');
     } else if (id === 'st-cloud') {
       addLink('prefetch', 'st-cloud.html', 'document');
       addLink('prefetch', 'st-cloud/scene/survey.json?v=studio1', 'fetch');
-      addLink('prefetch', 'st-cloud/scene/park.glb.gz', 'fetch');
+      if (full) addLink('prefetch', 'st-cloud/scene/park.glb.gz', 'fetch');
       addLink('prefetch', 'st-cloud/scene/runtime.js?v=studio1', 'script');
     } else if (id === 'third-lair') {
       addLink('prefetch', 'third-lair/', 'document');
-      addLink('prefetch', 'third-lair/terrain.glb.gz?v=fast1', 'fetch');
+      addLink('prefetch', full ? 'third-lair/terrain.glb.gz?v=fast1' : 'third-lair/terrain-mobile.glb.gz', 'fetch');
       addLink('prefetch', 'st-cloud/scene/runtime.js?v=studio1', 'script');
     }
   }
