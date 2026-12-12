@@ -176,7 +176,7 @@ window.WorkshopLight = (() => {
       else if(setup==='august')layout.value.set(0,1,0);
       else layout.value.set(1,0,0);
     };
-    return {prepare,setLayout};
+    return {prepare,setLayout,prepareYard:exterior?.ensure};
   }
   return {install,load};
 })();

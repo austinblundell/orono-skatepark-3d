@@ -68,6 +68,37 @@
       if (t) t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     }
   }
+  let requestedLight=0;
+  async function requestLight(id,persist=true){
+    if(!Object.hasOwn(HeritageDaylight.presets,id))return;
+    if(id==='night'&&!landscape)id='day';
+    const ticket=++requestedLight;
+    const picker=$('lighting'),status=$('sky-status');
+    const assets=[atmosphere?.prepare(id),id==='night'&&landscape?.prepareNight()].filter(Boolean);
+    status.hidden=true;
+    picker.setAttribute('aria-busy',String(assets.length>0));
+    const hint=assets.length?setTimeout(()=>{
+      if(ticket!==requestedLight)return;
+      status.textContent='Loading lighting…';
+      status.hidden=false;
+    },210):null;
+    try {
+      if(assets.length)await Promise.all(assets);
+      if(ticket!==requestedLight)return;
+      lightScene(id,persist);
+      status.hidden=true;
+    } catch(error){
+      if(ticket!==requestedLight)return;
+      console.warn('Could not prepare lighting',error);
+      picker.value=light;
+      status.textContent='Couldn’t load this light. Try again.';
+      status.hidden=false;
+      if(!isReady)lightScene('day',false);
+    } finally {
+      clearTimeout(hint);
+      if(ticket===requestedLight)picker.setAttribute('aria-busy','false');
+    }
+  }
   function lightScene(id, persist = true) {
     if (!sun) return;
     const presets = HeritageDaylight.presets;
@@ -540,7 +571,9 @@
     const query=new URLSearchParams(location.search);
     let selected=query.get('light');
     if (!selected) try { selected=localStorage.getItem(storeKey); } catch {}
-    lightScene(Object.hasOwn(HeritageDaylight.presets, selected) ? selected : 'day', false);
+    $('lighting').querySelector('[value="night"]').disabled=!landscape;
+    await requestLight(Object.hasOwn(HeritageDaylight.presets, selected) ? selected : 'day', false);
+    document.querySelector('.weather').hidden=false;
     options();
     $('orbit').onclick = () => setView('whole');
     $('aerial').onclick = () => setView('aerial');
@@ -554,7 +587,7 @@
       stopFilm();
       filmFrame(+e.target.value);
     };
-    $('lighting').onchange = (e) => lightScene(e.target.value);
+    $('lighting').onchange = (e) => requestLight(e.target.value);
     $('map').addEventListener('keydown', (e) => {
       if (e.key === '+') zoom(0.8);
       else if (e.key === '-') zoom(1.25);

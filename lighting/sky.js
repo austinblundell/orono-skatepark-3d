@@ -42,20 +42,27 @@ window.ParkSky = (() => {
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }`;
-  async function create(T,scene,renderer,path,styles=['day','late','soft']){
-    const skies={};
-    const gen=new T.PMREMGenerator(renderer);
-    try {
-      await Promise.all(styles.map(async id=>{
-        const [t,hdr]=await Promise.all([ParkLight.texture(T,path+id+'.jpg'),
-          new T.RGBELoader().loadAsync(path+id+'.hdr')]);
-        t.wrapS=T.RepeatWrapping;
-        hdr.mapping=T.EquirectangularReflectionMapping;
-        const probe=gen.fromEquirectangular(hdr);
+  async function create(T,scene,renderer,path){
+    const skies={},pending={};
+    async function load(id){
+      const [t,hdr]=await Promise.all([ParkLight.texture(T,path+id+'.jpg'),
+        new T.RGBELoader().loadAsync(path+id+'.hdr')]);
+      t.wrapS=T.RepeatWrapping;
+      hdr.mapping=T.EquirectangularReflectionMapping;
+      const gen=new T.PMREMGenerator(renderer);
+      try {
+        skies[id]={texture:t,probe:gen.fromEquirectangular(hdr)};
+      } finally {
         hdr.dispose();
-        skies[id]={texture:t,probe};
-      }));
-    } finally { gen.dispose(); }
+        gen.dispose();
+      }
+    }
+    function prepare(style){
+      const id=style==='night'?'soft':style;
+      if(skies[id])return;
+      return pending[id]??=load(id).finally(()=>{delete pending[id];});
+    }
+    await prepare('day');
     const u={skyData:{value:null},turn:{value:0},sourceHeight:{value:.83},sunHeight:{value:.83},
       sunDirection:{value:new T.Vector3()},lateLight:{value:0},overcast:{value:0},night:{value:0}};
     const dome=new T.Mesh(new T.SphereGeometry(1,56,36),
@@ -77,7 +84,7 @@ window.ParkSky = (() => {
       scene.environment=view.probe.texture;
       scene.environmentRotation.y=u.turn.value;
     }
-    return {dome,set};
+    return {dome,set,prepare};
   }
   return {create};
 })();

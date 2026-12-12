@@ -241,6 +241,8 @@
     spine: ["Mini ramp lip", "mini", [33.84, 2.21, 26.35], [39.5, 0.37, 29.42], 51],
     ditchline: ["Ditch ledge", "ditch", [0.95, 1.28, 11.24], [2.29, 0.37, 5.36], 53],
     yardline: ["Outdoor roll-in", "yard", [-15.4, 4.25, 24], [-6.3, 1.43, 36.5], 58],
+    floor: ["Street floor", "street", [12, 1.6, 16], [27, 1.1, 10], 60],
+    waist: ["Bank return", "street", [22.3, 1.48, 14.92], [11.1, 1, 10.5], 52],
   };
   const choices=document.createElement("optgroup");
   choices.label="Rider views";
@@ -756,7 +758,7 @@
     renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
     scene=new T.Scene();scene.background=new T.Color(0xe4e3db);
     surroundings();
-    const exterior=SkateYard.load(T,scene,renderer).catch(error=>{console.warn('Yard lighting unavailable',error);return null;});
+    const yard=SkateYard.create(T,scene,renderer,invalidate);
     mapCamera=new T.OrthographicCamera(-1,1,1,-1,.08,420);
     videoCamera=new T.PerspectiveCamera(45,1,.025,420);camera=mapCamera;
     controls=new T.OrbitControls(camera,mapSurface);controls.enableDamping=false;controls.screenSpacePanning=true;
@@ -774,7 +776,7 @@
     showSetup(streetSetup);
     for(const child of [...map.children])if(child.isLight||child.isCamera)child.removeFromParent();
     cacheGeometry();await loadFinishes(gltf);
-    const [atlas,yard]=await Promise.all([lighting,exterior]);
+    const atlas=await lighting;
     if(atlas){
       try { atmosphere=WorkshopLight.install(T,scene,renderer,map,light,sky,bounce,ground,atlas,yard); }
       catch (error) { console.warn("Using standard lighting",error); }

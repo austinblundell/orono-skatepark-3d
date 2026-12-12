@@ -4,6 +4,21 @@ window.ParkLight = (() => {
   'use strict';
   async function texture(T, url, options = {}) {
     const t = await new T.TextureLoader().loadAsync(url);
+    // Phone GPUs can otherwise spend over 60 MiB per light atlas. Resize
+    // only secondary detail on touch screens, retaining original survey UVs.
+    const pic=t.image;
+    const size=Math.max(pic.width,pic.height);
+    if(size>2048 && matchMedia('(pointer: coarse) and (max-width: 1024px)').matches){
+      const scaled=document.createElement('canvas');
+      scaled.width=Math.round(pic.width*2048/size);
+      scaled.height=Math.round(pic.height*2048/size);
+      const ctx=scaled.getContext('2d');
+      if(ctx){
+        ctx.imageSmoothingQuality='high';
+        ctx.drawImage(pic,0,0,scaled.width,scaled.height);
+        t.image=scaled;
+      }
+    }
     t.colorSpace = options.srgb ? T.SRGBColorSpace : T.NoColorSpace;
     t.flipY = false;
     if (options.tile) t.wrapS = t.wrapT = T.RepeatWrapping;

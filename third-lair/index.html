@@ -236,7 +236,7 @@ dialog.crown-dialog {
    Sources & scale, download, Dimensions, Plan, Textures (always on), Ruler, zoom and the
    scale bar stay in the code but are not shown. */
 header .actions,.dimension-list,.scale-note,#open-dims,#orbit,#plan,#textures,#ruler-button,#in,#out,.bottom .scale,.legend-hint{display:none!important}
-.toolbar .group:first-child{display:none!important}.toolbar{justify-content:flex-end}.bottom{justify-content:flex-end!important}
+.toolbar .group:first-child,.toolbar .group:has(#tags[hidden]){display:none!important}.toolbar{justify-content:flex-end}.bottom{justify-content:flex-end!important}
 #fit-view{border-left:0!important;margin-left:0!important}
 body.map-full header,body.map-full .park-bar,body.map-full aside,body.map-full .mobile-area{display:none!important}
 body.map-full main{height:100svh!important;grid-template-columns:minmax(0,1fr)!important}

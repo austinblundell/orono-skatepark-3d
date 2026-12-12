@@ -71,13 +71,12 @@ window.HeritageDaylight = (() => {
     return 'plain';
   }
   async function load(T){
-    const [atlas,maps,grounds,flood]=await Promise.all([
+    const [atlas,maps,grounds]=await Promise.all([
       ParkLight.load(T,'lighting/cloud'),
       ParkFinish.load(T,'lighting/','cloud'),
-      HeritageGrounds.load(T),
-      ParkLight.texture(T,'st-cloud/flood.webp')
+      HeritageGrounds.load(T)
     ]);
-    maps.floodMap={value:flood};
+    maps.floodMap={value:null};
     maps.fieldLamp={value:new Float32Array(HeritageLamps.flat())};
     return {atlas,maps,grounds};
   }
@@ -85,6 +84,12 @@ window.HeritageDaylight = (() => {
     const meshes = atlas.bind(model);
     renderer.toneMapping = T.ACESFilmicToneMapping;
     const landscape=HeritageGrounds.install(T,scene,meshes,grounds,uniforms);
+    let floodPending;
+    landscape.prepareNight=()=>{
+      if(maps.floodMap.value)return;
+      return floodPending??=ParkLight.texture(T,'st-cloud/flood.webp')
+        .then(t=>{maps.floodMap.value=t;}).finally(()=>{floodPending=null;});
+    };
     landscape.mirrors=HeritageMirrors.create(T,renderer,scene);
     Object.assign(maps,landscape.mirrors.uniforms);
     landscape.lights=HeritageRain.glow(T);

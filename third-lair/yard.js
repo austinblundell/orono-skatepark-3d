@@ -97,9 +97,9 @@ window.SkateYard = (() => {
     }
     return panels;
   }
-  async function load(T,scene,renderer){
+  async function load(T,scene,renderer,uniforms){
     const [sky,leaves,grassMap]=await Promise.all([
-      ParkSky.create(T,scene,renderer,'../lighting/',['day']),
+      ParkSky.create(T,scene,renderer,'../lighting/'),
       ParkLight.texture(T,'../lighting/canopy.webp'),
       ParkLight.texture(T,'../lighting/grounds.jpg',{tile:true,anisotropy:4})
     ]);
@@ -107,13 +107,13 @@ window.SkateYard = (() => {
     const weather={sunVector:{value:sun},afterDark:{value:0},lateSun:{value:0},diffuseSky:{value:0}};
     const line=treeLine();
     const trees=ParkCanopy.build(T,line,leaves,weather);
-    const treeShadows={value:null};
+    const {treeShadows,yard,outfield}=uniforms;
+    outfield.value=grassMap;
     const props=new T.Group();
     props.add(trees,fence(T));
     props.visible=false;
     scene.add(props);
     const inside=scene.environment;
-    const yard={value:0};
     function prepare(camera,zone,plan){
       const show=zone==='yard'&&!plan&&camera.isPerspectiveCamera&&camera.position.y<16;
       if(show===props.visible)return;
@@ -129,7 +129,23 @@ window.SkateYard = (() => {
         scene.environmentIntensity=.44;
       }
     }
-    return {prepare,uniforms:{outfield:{value:grassMap},yard,treeShadows}};
+    return prepare;
   }
-  return {load,grass};
+  // Avoid allocating the outdoor sky and turf for indoor-only sessions.
+  function create(T,scene,renderer,invalidate){
+    const uniforms={yard:{value:0},outfield:{value:null},treeShadows:{value:null}};
+    let pending,show;
+    function ensure(){
+      return pending??=load(T,scene,renderer,uniforms).then(prepare=>{
+        show=prepare;
+        invalidate();
+      }).catch(error=>console.warn('Yard lighting unavailable',error));
+    }
+    function prepare(camera,zone,plan){
+      if(show)show(camera,zone,plan);
+      else if(zone==='yard'&&!plan&&camera.isPerspectiveCamera)ensure();
+    }
+    return {uniforms,prepare,ensure};
+  }
+  return {create,grass};
 })();

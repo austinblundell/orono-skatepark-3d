@@ -9,7 +9,7 @@
     <link rel="icon" href="data:," />
     <title>Heritage Park Skate Plaza · St. Cloud</title>
     <link rel="stylesheet" href="crowns/crowns.css?v=card1" />
-    <link rel="stylesheet" href="st-cloud/map.css?v=browse2" />
+    <link rel="stylesheet" href="st-cloud/map.css?v=studio2" />
     <link rel="stylesheet" href="crowns/park-shell.css?v=browse2" />
   </head>
   <body class="ps-page">
@@ -68,17 +68,23 @@
           <details id="map-options">
             <summary aria-label="Map options">Map options</summary>
             <div class="options-menu">
-              <label for="lighting">Lighting</label
-              ><select id="lighting">
-                <option value="day">Daylight</option>
-                <option value="late">Late sun</option>
-                <option value="soft">Overcast</option>
-                <option value="night">After rain · night</option>
-              </select>
               <button id="save-png" type="button">Save view as PNG</button>
               <a href="st-cloud/scene/CREDITS.txt" target="_blank" rel="noopener">Map credits</a>
             </div>
           </details>
+        </div>
+        <div class="ps-tools weather" hidden>
+          <label class="ps-group" for="lighting">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sun"/></svg>
+            <select id="lighting" aria-label="Park lighting" autocomplete="off">
+              <option value="day">Daylight</option>
+              <option value="late">Late sun</option>
+              <option value="soft">Overcast</option>
+              <option value="night">After rain · night</option>
+            </select>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-down"/></svg>
+          </label>
+          <span id="sky-status" role="status" hidden></span>
         </div>
         <!-- 2026-12-11 (user): Labels shows only at 3rd Lair; this switch (crown names) stays in the code, hidden and off. -->
         <div class="ps-tools" hidden><div class="ps-group"><button class="ps-tool" id="psLabels" aria-pressed="false" title="Show crown names">Labels<span class="ps-switch" aria-hidden="true"></span></button></div></div>
