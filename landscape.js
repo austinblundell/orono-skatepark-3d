@@ -1,5 +1,5 @@
 // Orono's surroundings, in the model's X/Z coordinates. Only the original GLB is
-// pickable. The apron and foliage never enter the survey, the BVH or the replay.
+// pickable. The apron and foliage stay outside the survey and its picking BVH.
 window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScale, skyDome }) {
   const tau = 2 * Math.PI;
   let seed = 87319;
@@ -12,8 +12,7 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
     return canvas.getContext('2d');
   }
 
-  // White arrows in the aerial are parked cars, not painted features. Trace
-  // paving and stall markings underneath them, leaving transient objects out.
+  // Paving and stall markings traced from the aerial, leaving parked cars out.
   // R = asphalt, G = concrete, B = striping. Black leaves the scanned turf.
   function pavement() {
     const g = drawing(2048);
@@ -29,10 +28,10 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
     for (const x of [-41, 17]) {
       g.fillStyle = '#000'; g.beginPath(); g.roundRect(x - 2, 38, 4, 13, 2); g.fill(); g.stroke();
     }
-    line('M-28 23 L-27 7 Q-25 -8 -10 -23 Q-2 -32 10 -42 M34 25 L34 14 Q34 -7 26 -17 L5 -48 L14 -63', 2.85, road);
-    line('M-39 24 L-12 24 L-12 19 M-37 24 L-37 32', 3.95, path);
-    line('M-27 19 L-27 26', 3.9, path);
-    line('M31 46 L31 30 L54 28', 2.4, path);
+    line('M-27 19 L-27 7 Q-25 -8 -10 -23 Q-2 -32 8 -40 M32 29 L34 14 Q34 -7 26 -17 L5 -48 L18 -66', 2.85, road);
+    line('M-39 24 L-12 24 L-12 21.5 M-37 24 L-37 32', 3.95, path);
+    line('M-27 17 L-27 26', 3.9, path);
+    line('M31 65 L31 30 L54 28', 2.4, path);
     line('M-40 37 L-40 50 M19 37 L19 51', .11, paint);
     for (let i = 0; i < 18; i++) {
       const x = -39 + 2.96 * i;
@@ -49,8 +48,22 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
     return tex;
   }
 
-  // Four different cutouts of leafy branches. Brightness here is local leaf
-  // variation. The canopy shader supplies exposure, sky fill and transmission.
+  // Break up the uniformity of turf, bare earth and worn asphalt. These are
+  // continuous, tileable octaves in world space rather than screen noise.
+  function fieldNoise() {
+    const side = 256, data = new Uint8Array(side * side);
+    for (let i = 0; i < data.length; i++) data[i] = random() * 256;
+    const tex = new T.DataTexture(data, side, side, T.RedFormat);
+    tex.minFilter = T.LinearMipmapLinearFilter;
+    tex.magFilter = T.LinearFilter;
+    tex.generateMipmaps = true;
+    tex.wrapS = tex.wrapT = T.RepeatWrapping;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  // Brightness here is leaf-to-leaf variation. At runtime we use the
+  // solar depth map for the light filtering through each crown.
   function branches() {
     const g = drawing(1024);
     for (let i = 0; i < 4; i++) {
@@ -60,15 +73,15 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
         g.save(); g.translate(x, y); g.rotate(angle);
         const k = between(.32, 1);
         g.fillStyle = 'rgb(' + [238 * k, 245 * k, 217 * k].join(',') + ')';
-        g.beginPath(); g.ellipse(0, 0, between(7, 16), between(4, 9), 0, 0, tau); g.fill();
+        g.beginPath(); g.ellipse(0, 0, between(6, 14), between(3, 7), 0, 0, tau); g.fill();
         g.restore();
       };
-      for (let j = 0; j < 22; j++) {
+      for (let j = 0; j < 19; j++) {
         const a = j * 2.4 + random(), x = Math.cos(a), y = Math.sin(a);
         const r = between(94, 221);
-        g.strokeStyle = '#6c6548'; g.lineWidth = 2;
+        g.strokeStyle = '#6c6548'; g.lineWidth = 3;
         g.beginPath(); g.moveTo(0, 0); g.lineTo(x * r, y * r); g.stroke();
-        for (let k = 0; k < 7; k++) {
+        for (let k = 0; k < 10; k++) {
           const d = between(.22, .96) * r, w = between(-.8, .8);
           const bx = x * d, by = y * d;
           const angle = a + w, length = between(22, 65);
@@ -92,50 +105,64 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
   // 2022 USGS returns. Individual crowns and understory are illustrative.
   function vegetation(ground) {
     const position = [], color = [], normal = [], uv = [], indices = [];
-    function card(p, x, y, n, rgb, tile) {
+    function card(p, x, y, n, rgb, tile, taper = 1) {
       const offset = position.length / 3;
       const u = (tile % 2) * .5, v = Math.floor(tile / 2) * .5;
       for (let j = 0; j < 4; j++) {
         const a = j & 1, b = j >> 1;
-        const q = p.clone().addScaledVector(x, a - .5).addScaledVector(y, b - .5);
+        const q = p.clone().addScaledVector(x, (a - .5) * (b ? taper : 1)).addScaledVector(y, b - .5);
         position.push(q.x, q.y, q.z); normal.push(n.x, n.y, n.z);
         color.push(rgb.r, rgb.g, rgb.b);
         uv.push(tile < 0 ? -1 : u + .003 + .494 * a, v + .003 + .494 * b);
       }
       indices.push(offset, offset + 1, offset + 2, offset + 2, offset + 1, offset + 3);
     }
-    function stem(a, b, diameter) {
+    function stem(a, b, diameter, taper = .52) {
       const mid = a.clone().lerp(b, .5);
       const along = b.clone().sub(a);
-      const wood = new T.Color().setRGB(.086, .065, .048);
-      card(mid, vec(diameter, 0, 0), along, vec(0, .3, 0), wood, -1);
-      card(mid, vec(0, 0, diameter), along, vec(0, .3, 0), wood, -1);
+      const wood = new T.Color().setRGB(.107, .080, .055);
+      card(mid, vec(diameter, 0, 0), along, vec(0, .3, 0), wood, -1, taper);
+      card(mid, vec(0, 0, diameter), along, vec(0, .3, 0), wood, -1, taper);
     }
-    const palette = [0x5d632d, 0x545e2d, 0x606c35, 0x666a3c, 0x50622f, 0x756a37, 0x515932];
+    const palette = [0x676f42, 0x5c673c, 0x607039, 0x5c6539, 0x485e35, 0x6e6c34, 0x556338];
     function tree(x, z, h, r, shrub) {
-      const foot = vec(x, ground - .24, z), trunk = foot.clone().add(vec(between(-.04, .04) * h, .58 * h, 0));
-      if (!shrub) stem(foot, trunk, h * .027);
-      const c = foot.clone().lerp(trunk, 1.15);
+      const foot = vec(x, ground - .26, z);
+      const lean = between(-.09, .09);
+      const fork = foot.clone().add(vec(lean * h * .35, .28 * h, h * between(-.018, .018)));
+      const trunk = foot.clone().add(vec(lean * h, .65 * h, between(-.07,.07) * h));
+      if (!shrub) {
+        stem(foot, fork, h * .021, .78);
+        stem(fork, trunk, h * .017);
+      }
+      const c = foot.clone().lerp(trunk, shrub ? .59 : 1);
+      const spread = between(.88, 1.22);
       const tint = new T.Color(palette[Math.floor(random() * palette.length)]);
       // Smaller overlapping lobes give the crown an irregular silhouette.
-      const count = shrub ? 6 : 23;
+      const count = shrub ? 9 : 30;
       for (let j = 0; j < count; j++) {
         const a = j * 2.39996 + between(-.42, .42), level = j / count;
-        const dr = Math.pow(1 - level, .42) * r * between(.45, .96);
-        const p = vec(c.x + dr * Math.cos(a), c.y + (level - .5) * h * .48, c.z + dr * Math.sin(a));
-        const scale = r * between(.22, .43);
-        if (!shrub) stem(foot.clone().lerp(trunk, .52 + level * .45), p, h * .009);
+        const dr = Math.pow(1 - level, .29) * r * between(.4, 1.02) * spread;
+        const p = vec(c.x + dr * Math.cos(a), c.y + (level - .5 + between(-.09,.09)) * h * .5, c.z + dr * Math.sin(a));
+        const scale = r * between(.26, .48);
+        if (!shrub) {
+          const base = fork.clone().lerp(trunk, .7 * level);
+          const elbow = base.clone().lerp(p, .55);
+          elbow.x += .11 * Math.sin(j) * r;
+          elbow.y -= .09 * r;
+          stem(base, elbow, h * .008, .55);
+          stem(elbow, p, h * .0044, .1);
+        }
         const axis = vec(Math.cos(a), between(-.4, .7) + level * .45, Math.sin(a)).normalize();
         const group = tint.clone().multiplyScalar(between(.7, 1.15));
-        for (let i = 0; i < (shrub ? 13 : 24); i++) {
+        for (let i = 0; i < (shrub ? 12 : 18); i++) {
           const heading = tau * random(), y = between(-1, 1), d = Math.sqrt(1 - y * y);
           const n = vec(d * Math.cos(heading), y, d * Math.sin(heading));
           const b = p.clone().addScaledVector(n, scale * Math.sqrt(random()));
-          const width = between(.58, 1.02) * scale;
+          const width = between(.66, 1.16) * scale;
           const right = vec(-n.z, 0, n.x).normalize().multiplyScalar(width);
           const up = vec(0, 1, 0).lerp(n, between(-.45, .85)).normalize().multiplyScalar(width);
-          const light = axis.clone().addScaledVector(n, .75).normalize();
-          const leaf = group.clone().multiplyScalar(between(.6, 1.35) * (.6 + .4 * level));
+          const light = axis.clone().addScaledVector(n, 1.02).normalize();
+          const leaf = group.clone().multiplyScalar(between(.85, 1.35) * (.75 + .25 * level));
           card(b, right, up, light, leaf, Math.floor(random() * 4));
         }
       }
@@ -143,15 +170,18 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
     // Three broken stands, leaving the lake visible through the trees on the east.
     const plant = (x, z, h, r, shrubs) => {
       tree(x, z, h, r, false);
-      for (let i = 0; i < shrubs; i++) tree(x + between(-5, 5), z + between(-4, 4), between(2, 4.8), between(1.6, 3), true);
+      for (let i = 0; i < shrubs; i++) tree(x + between(-5, 5), z + between(-4, 4), between(2.4, 5.2), between(2.6, 4.6), true);
     };
     for (let j = 0; j < 15; j++) {
       const z = -54 + j * 6.5;
-      plant(-40 - z * .75 + between(-3, 3), z, between(8, 20), between(4, 7.4), 4);
+      plant(-40 - z * .75 + between(-3, 3), z, between(9, 16.8), between(5, 7.8), 4);
     }
     for (const [x, z, h, r] of [[43, 10, 17, 6], [42, 1, 16, 7], [46, -12, 15, 6],
       [48, -32, 13, 5], [49, -46, 14, 6], [55, -51, 9, 4], [30, 65, 17, 7], [8, -61, 17, 6]]) {
       plant(x, z, h, r, z < 22 ? 2 : 0);
+    }
+    for (let j = 0; j < 8; j++) {
+      plant(12 + j * 6.8, -68 + between(-8, 4), between(7, 15), between(5, 9), 2);
     }
     const geometry = new T.BufferGeometry();
     for (const [name, data, size] of [['position', position, 3], ['color', color, 3], ['normal', normal, 3], ['uv', uv, 2]]) {
@@ -159,7 +189,8 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
     }
     geometry.setIndex(indices);
     const material = new T.ShaderMaterial({
-      uniforms: { branches: { value: branches() }, sun: { value: sunDir }, shadow: { value: false }, floorY: { value: ground } },
+      alphaToCoverage: true,
+      uniforms: { canopy: { value: null }, textureDetail: { value: skyTex }, branches: { value: branches() }, sun: { value: sunDir }, shadow: { value: false }, floorY: { value: ground } },
       side: T.DoubleSide, vertexColors: true,
       vertexShader: `
         uniform vec3 sun;
@@ -168,29 +199,62 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
         varying vec3 albedo;
         varying vec2 atlas;
         varying float haze;
+        varying vec3 world;
+        varying vec3 lightSpace;
+        varying float direct;
         void main() {
           atlas = uv;
           vec3 view = normalize(cameraPosition - position);
           float backlit = max(0., -dot(sun, view));
           float exposure = max(0., dot(normal, sun));
-          albedo = color * (vec3(.13,.17,.24) + (1.04 + .44 * backlit) * exposure);
-          haze = smoothstep(5., 160., distance(cameraPosition, position)) * .058;
+          direct = .22 + (.95 + .5 * backlit) * exposure;
+          albedo = color;
+          world = position;
+          haze = smoothstep(0., 160., distance(cameraPosition, position)) * .091;
           vec2 projected = position.xz - sun.xz * (position.y - floorY) / sun.y;
-          gl_Position = shadow ? vec4(projected / 80., 0., 1.) : projectionMatrix * modelViewMatrix * vec4(position, 1.);
+          lightSpace = vec3(projected / 160. + .5, (position.y - floorY) / 32.);
+          gl_Position = shadow ? vec4(projected / 80., -lightSpace.z, 1.) : projectionMatrix * modelViewMatrix * vec4(position, 1.);
         }`,
       fragmentShader: `
-        uniform sampler2D branches;
+        uniform sampler2D branches, canopy, textureDetail;
         uniform bool shadow;
         varying vec3 albedo;
         varying vec2 atlas;
         varying float haze;
+        varying vec3 world;
+        varying vec3 lightSpace;
+        varying float direct;
         void main() {
           vec4 texel = texture2D(branches, atlas);
           if (atlas.x < 0.) texel = vec4(1.);
-          if (texel.a < .35) discard;
-          vec3 c = albedo * texel.rgb / texel.a;
-          gl_FragColor = vec4(mix(c, vec3(.32,.46,.62), haze), 1.);
-          if (shadow) gl_FragColor = vec4(0., 0., 0., 1.);
+          float coverage = 1.;
+          if (atlas.x >= 0.) {
+            // Trilinear filtering alone turns edge-on leaves into green slivers.
+            vec3 plane = normalize(cross(dFdx(world),dFdy(world)));
+            float facing = abs(dot(plane, normalize(cameraPosition - world)));
+            vec2 card = fract(atlas * 2.) - .5;
+            float taper = 1. - smoothstep(.24, .47, length(card));
+            coverage = smoothstep(.07, .67, texel.a * taper);
+            if (!shadow) coverage *= smoothstep(.1,.42,facing);
+          }
+          if (coverage < .12) discard;
+          if (shadow) {
+            gl_FragColor = vec4(0., max(0., lightSpace.z), 0., 1.);
+            return;
+          }
+          vec2 h = texture2D(canopy, lightSpace.xy).rg;
+          float depth = 32. * (h.g - h.r - lightSpace.z);
+          float transmission = .12 + .88 * exp(-max(0., depth - .08) * .94);
+          // Use the fine leaf structure of the HDR trees to vary reflectance
+          // naturally within a spray. Coordinates stay anchored in the wood.
+          vec2 pos = vec2(world.x + .7 * world.z, world.y + .2 * world.z);
+          vec2 st = .5 + .5 * sin(pos * vec2(.83, 1.1));
+          vec3 bark = texture2D(textureDetail, vec2(.222, .523) + st * vec2(.039, .030)).rgb;
+          float tone = clamp(.50 + bark.g * 8., .52, 1.47);
+          vec3 c = albedo * texel.rgb / max(.01,texel.a) * tone;
+          c *= vec3(.18,.21,.29) + vec3(1.,.945,.81) * direct * transmission;
+          c *= .60 + .40 * smoothstep(.2, 3.5, world.y);
+          gl_FragColor = vec4(mix(c, vec3(.37,.48,.62), haze), coverage);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`
@@ -203,7 +267,7 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
   }
 
   const shared = {
-    uPaths: { value: null }, uShade: { value: null }, uSun: { value: sunDir },
+    uField: { value: null }, uPaths: { value: null }, uShade: { value: null }, uSun: { value: sunDir },
     uPhoto: { value: skyTex }, uScale: { value: skyScale },
     uRotation: { value: new T.Matrix3() },
   };
@@ -218,12 +282,14 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
     const visible = trees.visible;
     trees.visible = true;
     shadow.value = true;
+    trees.material.uniforms.canopy.value = null;
     renderer.setRenderTarget(target);
     renderer.setClearColor(0xffffff);
     renderer.render(trees, new T.Camera());
     renderer.setClearColor(color, alpha);
     renderer.setRenderTarget(previous);
     shadow.value = false;
+    trees.material.uniforms.canopy.value = target.texture;
     trees.visible = visible;
   }
 
@@ -236,7 +302,8 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
         varying vec3 site;
         uniform mat3 uRotation;
         uniform float uScale;
-        uniform sampler2D uPaths, uShade, uPhoto;
+        uniform sampler2D uPaths, uShade, uPhoto, uField;
+        float noiseAt(vec2 p, float period) { return texture2D(uField, p / (period * 256.)).r - .5; }
         uniform vec3 uSun;
         vec3 offsite(vec3 dir) {
           vec3 d = uRotation * dir;
@@ -251,16 +318,21 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
           vec3 grain = texture2D(map, mat2(.52, .74, -.74, .52) * uv2m + .7).rgb;
           float broad = texture2D(map, p * .018).g;
           float mottling = texture2D(map, p * .061 + .213).g;
-          float dry = smoothstep(.09, .43, .6 * broad + .4 * mottling);
-          vec3 turf = mix(diffuseColor.rgb, grain, .36) * mix(vec3(.67,.76,.68),vec3(1.20,.91,.87),dry);
-          vec3 walks = texture2D(uPaths, p / 128. + .5).rgb;
+          float change = noiseAt(p, 6.6) + .6 * noiseAt(p,.92) + .38 * noiseAt(p,.23);
+          float dry = smoothstep(-.015,.49, .52 * broad + .48 * mottling + .29 * change);
+          vec3 turf = mix(diffuseColor.rgb, grain, .32) * mix(vec3(.42,.52,.54),vec3(1.16,.91,1.0),dry);
+          turf *= (1. + .18 * change) * (.956 + .044 * sin(dot(p,vec2(2.7,.21))));
+          vec2 pathUv = p / 128. + .5 + .0005 * noiseAt(p, .12);
+          vec3 walks = texture2D(uPaths, pathUv).rgb;
+          float shoulder = length(texture2D(uPaths, pathUv, 4.).rg);
+          turf = mix(turf, vec3(.19,.135,.069) * (.86 + mottling), smoothstep(.015,.53,shoulder) * .75);
           walks *= 1. - smoothstep(59., 64., max(abs(p.x),abs(p.y)));
           float hard = clamp(walks.r + walks.g + walks.b, 0., 1.);
-          vec3 paving = walks.r * vec3(.15,.145,.133) + walks.g * vec3(.42,.397,.35) + walks.b * vec3(.72,.69,.59);
-          float grit = clamp(.84 + .36 * grain.g + .27 * mottling + .12 * broad, .78, 1.3);
+          vec3 paving = walks.r * vec3(.111,.105,.101) + walks.g * vec3(.42,.397,.35) + walks.b * vec3(.61,.59,.50);
+          float grit = clamp(.78 + .57 * grain.g + .32 * mottling + .14 * broad + .26 * change, .62, 1.34);
           diffuseColor.rgb = turf * (1. - hard) + paving * grit;
           float coast = 49. - 1.8*sin(p.y * .17) + 1.3*cos(p.y*.06) + 7. * smoothstep(16.,40.,p.y);
-          float lake = smoothstep(coast-.9,coast+.5,p.x+mottling) * smoothstep(-62.,-26.,p.y);
+          float lake = smoothstep(coast-.9,coast+.5,p.x+mottling) * smoothstep(-70.,-51.,p.y);
           float beach = smoothstep(31.,36.,p.y) * (1. - smoothstep(62.,70.,p.y)) * smoothstep(35.,43.,p.x);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.49,.40,.29) * grit, beach);
         `)
@@ -284,16 +356,18 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
             water += vec3(2.5) * pow(max(0.,dot(dir,uSun)), 1600.);
             outgoingLight = mix(outgoingLight, water, lake);
           }
-          outgoingLight = mix(outgoingLight, vec3(.27,.36,.48), .10 * smoothstep(15.,115.,d));
+          outgoingLight *= 1. - .24 * smoothstep(22.,75.,length(p));
+          outgoingLight = mix(outgoingLight, vec3(.24,.32,.43), .10 * smoothstep(15.,115.,d));
           #include <opaque_fragment>`);
     });
   }
 
   function attach(land, turf, ground) {
     trees = vegetation(ground);
+    shared.uField.value = fieldNoise();
     shared.uPaths.value = pavement();
     target = new T.WebGLRenderTarget(2048, 2048, {
-      depthBuffer: false, generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter,
+      depthBuffer: true, generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter,
     });
     shared.uShade.value = target.texture;
     updateSun();

@@ -424,8 +424,12 @@ const dome = new THREE.Mesh(domeGeometry(), new THREE.ShaderMaterial({
       vec3 dir = normalize(vDir);
       float shift = atan(clamp(cameraPosition.y - 1.7, -8., 100.) / 107.);
       vec2 uv = vUv;
-      uv.y += shift * (1. - smoothstep(.07,.58,abs(dir.y + sin(shift)))) * .31830989;
+      float elevation = (uv.y - .5) * 3.14159265;
+      float altitude = smoothstep(1.7, 36., cameraPosition.y);
+      float nearHorizon = 1. - smoothstep(.12,.77,abs(elevation + shift));
+      uv.y += (shift + (elevation + shift) * altitude * .28) * nearHorizon * .31830989;
       vec3 sky = texture2D(map, uv).rgb * scale;
+      sky = mix(sky, vec3(.35, .46, .58), altitude * nearHorizon * .12);
       float a = acos( clamp( dot( normalize( vDir ), sunDir ), -1.0, 1.0 ) ) / glowRadians;
       if ( a < 1.0 ) sky += texture2D( sunGlow, vec2( a, 0.5 ) ).rgb;
       gl_FragColor = vec4( sky, 1.0 );
@@ -608,6 +612,7 @@ function tuneMaterial(mt, look) {
     if (t.contrast) deepenMarks(mt, t.contrast);
     if (t.sheen !== undefined) evenSheen(mt, t.sheen);
   }
+  if (mt.name === 'turf_blades') mt.color.multiplyScalar(.65);
   shadeCreases(mt);
 }
 
