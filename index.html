@@ -119,8 +119,8 @@ async function start() {
     const go = p.place
       ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name)}&query_place_id=${p.place}`
       : `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}`;
-    const html = `<b>${esc(p.name)}</b><br><span class="t">${esc(p.town)}</span>` +
-      (p.source === "osm" ? `<br><span class="warn">From OpenStreetMap; not checked for closures.</span>` : "");
+    // No "not checked for closures" line in the popup (user, 2026-12-11).
+    const html = `<b>${esc(p.name)}</b><br><span class="t">${esc(p.town)}</span>`;
     const foot = `<a href="${go}" target="_blank" rel="noopener">Open in Google Maps</a>`;
     const f = map.data.add({ id: i, geometry: new google.maps.Data.Point({ lat: p.lat, lng: p.lon }),
                              properties: { k, title: p.name } });
