@@ -172,3 +172,42 @@ test('the park picker can look up which park crowns are at, and the visitor stat
   // Node requests carry no Cloudflare location.
   assert.deepEqual(await (await call('/crowns/region')).json(), {region: null});
 });
+
+test('rider names and credits reject obvious spam before publication or rename', async t => {
+  const {call} = setup(t);
+  for (const change of [{name: '!!!'}, {name: 'https://example.com'}, {by: 'www.example.net'},
+    {name: 'Ledge\u202e'}, {name: 'AAAAAAAAAAAA'}]) {
+    assert.equal((await call('/crowns', {...spine, ...change})).status, 400);
+  }
+  const placed = await (await call('/crowns', {...spine, name: 'Escalón nº 2'})).json();
+  const edit = {action: 'save', id: placed.crown.id, editKey: placed.editKey};
+  assert.equal((await call('/crowns/edit', {...edit, name: 'example.com'})).status, 400);
+  assert.equal((await call('/crowns/edit', {...edit, point: [1,2,3]})).status, 400);
+  const list = await (await call('/crowns?park=' + spine.park)).json();
+  assert.deepEqual(list.crowns, [placed.crown]);
+});
+
+test('a nearby name collision is blocked per park, including a move, but other obstacles can share a name', async t => {
+  const {call} = setup(t);
+  const first = await (await call('/crowns', spine)).json();
+  const repeated = {...spine, name: '  SP-ine! ', lng: spine.lng + .000005};
+  assert.equal((await call('/crowns', repeated)).status, 409);
+  assert.equal((await call('/crowns', {...repeated, park: 'different'})).status, 201);
+  const second = await (await call('/crowns', {...spine, lat: spine.lat + .000025})).json();
+  const move = {action: 'save', id: second.crown.id, editKey: second.editKey, lat: spine.lat, lng: spine.lng};
+  assert.equal((await call('/crowns/edit', move)).status, 409);
+  assert.equal((await call('/crowns/edit', {...move, name: 'West ledge'})).status, 200);
+  assert.equal((await call('/crowns/edit', {action: 'save', id: first.crown.id, editKey: first.editKey, name: 'Spine!'})).status, 200);
+  assert.equal((await (await call('/crowns/counts')).json()).counts[spine.park], 2);
+});
+
+test('duplicate model points use all three coordinates and exclude hidden crowns', async t => {
+  const {call} = setup(t);
+  const spot = {park: 'third-lair-model', name: 'Rail', point: [4,1,2]};
+  const {crown, editKey} = await (await call('/crowns', spot)).json();
+  assert.equal((await call('/crowns', {...spot, point: [4.2,1.1,2.3]})).status, 409);
+  assert.equal((await call('/crowns', {...spot, point: [4,3,2]})).status, 201);
+  assert.equal((await call('/crowns/edit', {id: crown.id, editKey, action: 'save', lat: 1, lng: 2})).status, 400);
+  for (let i = 0; i < 3; i++) await call('/crowns/flag', {id: crown.id, reason: 'wrong-spot'});
+  assert.equal((await call('/crowns', spot)).status, 201);
+});

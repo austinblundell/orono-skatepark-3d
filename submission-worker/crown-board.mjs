@@ -21,6 +21,28 @@ const shapeOf = row => { try { return row.shape ? JSON.parse(row.shape) : null; 
 const publicCrown = row => ({id: row.id, park: row.park, name: row.name, by: row.by, lat: row.lat, lng: row.lng, created: row.created,
   ...shapeOf(row)});
 
+// Keep these checks independent of the client. A rename or a move goes through
+// the same checks as a new crown, immediately before the SQLite write.
+const nameKey = text => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+const spam = text => /(?:https?:|www\.|\b[\w-]+\.(?:com|net|org|io|xyz)\b|[\u202a-\u202e\u2066-\u2069]|(.)\1{7})/iu.test(text.normalize('NFKC'));
+function near(a, b) {
+  if (a.point || b.point) {
+    return a.point && b.point && Math.hypot(...a.point.map((v, i) => v - b.point[i])) <= 1;
+  }
+  // Local metre approximation, only used to resolve a one-metre radius.
+  const east = (a.lng - b.lng) * Math.cos(a.lat * Math.PI / 180);
+  return Math.hypot(a.lat - b.lat, east) * 111320 <= 1;
+}
+function checkCrown(sql, row) {
+  const key = nameKey(row.name);
+  if (!key || spam(row.name) || spam(row.by)) return fail(400, 'Use an obstacle name and leave links and repeated characters out of the name and credit.');
+  const candidate = publicCrown(row);
+  const others = sql.exec('SELECT id,name,lat,lng,shape FROM crowns WHERE park=? AND hidden=0 AND id<>?', row.park, row.id).toArray();
+  if (others.some(other => nameKey(other.name) === key && near(candidate, publicCrown(other)))) {
+    return fail(409, 'A crown with this name already marks that spot. Open it to add a clip or choose a different spot.');
+  }
+}
+
 // One SQLite Durable Object holds every park's community crowns.
 export class CrownBoard {
   constructor(ctx) {
@@ -83,6 +105,8 @@ export class CrownBoard {
       const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
       const shape = data.point ? JSON.stringify({point: data.point, ...(data.mesh ? {mesh: data.mesh} : {})}) : null;
       const row = {id, park: data.park, name: data.name.trim(), by: data.by.trim(), lat: data.lat ?? 0, lng: data.lng ?? 0, created: Date.now(), shape};
+      const problem = checkCrown(this.sql, row);
+      if (problem) return problem;
       this.sql.exec('INSERT INTO crowns (id, park, name, by, lat, lng, created, net, shape) VALUES (?,?,?,?,?,?,?,?,?)',
         row.id, row.park, row.name, row.by, row.lat, row.lng, row.created, data.net, shape);
       return json({crown: publicCrown(row)}, 201);
@@ -97,9 +121,14 @@ export class CrownBoard {
         });
         return json({status: 'deleted'});
       }
+      if (modelPark(row.park) ? data.lat !== undefined : data.point !== undefined) {
+        return fail(400, 'Choose a position in this park’s view.');
+      }
       const name = data.name?.trim() ?? row.name;
       const lat = data.lat ?? row.lat, lng = data.lng ?? row.lng;
       const shape = data.point ? JSON.stringify({point: data.point, ...(data.mesh ? {mesh: data.mesh} : {})}) : row.shape;
+      const problem = checkCrown(this.sql, {...row, name, lat, lng, shape});
+      if (problem) return problem;
       this.sql.exec('UPDATE crowns SET name=?, lat=?, lng=?, shape=? WHERE id=?', name, lat, lng, shape, data.id);
       return json({crown: publicCrown({...row, name, lat, lng, shape})});
     }
