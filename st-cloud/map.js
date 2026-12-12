@@ -282,7 +282,7 @@
     camera.updateMatrixWorld();
   }
   function size() {
-    if (!renderer && !fallback) return;
+    if ((!renderer || !data) && !fallback) return;
     const area = $('stage'),
       vw = area.clientWidth,
       vh = area.clientHeight;
@@ -478,7 +478,7 @@
     }
     draw();
   }
-  async function init() {
+  async function init(surveyReq, modelReq) {
     renderer = new T.WebGLRenderer({
       canvas: $('map'),
       antialias: true,
@@ -537,7 +537,11 @@
     });
     lightScene('day', false);
     const lighting = HeritageDaylight.load(T).catch(error => { console.warn(error); return null; });
-    const response = await fetch(path + 'park.glb.gz');
+    const surveyPromise = surveyReq.then((r) => {
+      if (!r.ok) throw Error('Survey metadata is unavailable.');
+      return r.json();
+    });
+    const response = await modelReq;
     if (!response.ok) throw Error('Model download failed (' + response.status + ').');
     const packed = new Uint8Array(await response.arrayBuffer());
     const buffer =
@@ -547,7 +551,7 @@
           ).arrayBuffer()
         : packed.buffer;
     $('load-text').textContent = 'Drawing Heritage Park…';
-    [gltf, atmosphere] = await Promise.all([loader.parseAsync(buffer, ''), skyPromise]);
+    [gltf, atmosphere, data] = await Promise.all([loader.parseAsync(buffer, ''), skyPromise, surveyPromise]);
     model = gltf.scene;
     scene.add(model);
     model.traverse((o) => {
@@ -618,9 +622,17 @@
     size();
     const initial=query.get('view');
     setView(Object.hasOwn(views,initial) ? initial : 'whole');
-    $('loading').hidden = true;
     isReady = true;
     connect();
+    viewDirty = false;
+    activeCamera().updateMatrixWorld();
+    crowns.draw();
+    updateShadow();
+    renderScene(true);
+    window.__stCloudPreview?.dismiss();
+    $('loading').hidden = true;
+    window.__parkPerf = window.__parkPerf || {};
+    window.__parkPerf.first3d = window.__parkPerf.fullReady = Math.round(performance.now());
   }
   const partBoards = [
     ['bank-ledge', ['Bank platform']],
@@ -848,6 +860,7 @@
   }
   function showFallback(err) {
     console.warn('Using the survey aerial:', err.message);
+    window.__stCloudPreview?.dismiss();
     fallback = true;
     mode = 'aerial';
     isReady = true;
@@ -974,10 +987,9 @@
   new ResizeObserver(size).observe($('stage'));
   async function start() {
     if (!T) throw Error('The 3D renderer is unavailable.');
-    const response = await fetch(path + 'survey.json?v=studio1');
-    if (!response.ok) throw Error('Survey metadata is unavailable.');
-    data = await response.json();
-    await init();
+    const surveyReq = fetch(path + 'survey.json?v=studio1');
+    const modelReq = fetch(path + 'park.glb.gz');
+    await init(surveyReq, modelReq);
   }
   start().catch(showFallback);
 })();

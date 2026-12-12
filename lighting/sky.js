@@ -45,7 +45,7 @@ window.ParkSky = (() => {
   async function create(T,scene,renderer,path){
     const skies={},pending={};
     async function load(id){
-      const [t,hdr]=await Promise.all([ParkLight.texture(T,path+id+'.jpg'),
+      const [t,hdr]=await Promise.all([ParkLight.texture(T,path+id+'.webp'),
         new T.RGBELoader().loadAsync(path+id+'.hdr')]);
       t.wrapS=T.RepeatWrapping;
       hdr.mapping=T.EquirectangularReflectionMapping;

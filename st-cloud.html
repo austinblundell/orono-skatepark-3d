@@ -4,8 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <meta name="theme-color" content="#f7f6f1" />
-    <link rel="preload" as="fetch" href="st-cloud/scene/park.glb.gz" crossorigin>
-    <link rel="preload" as="fetch" href="st-cloud/scene/survey.json?v=studio1" crossorigin>
+    <link rel="preload" as="image" href="st-cloud/preview-wide.webp" media="(min-aspect-ratio: 98/100)" fetchpriority="high" />
+    <link rel="preload" as="image" href="st-cloud/preview-tall.webp" media="(max-aspect-ratio: 98/100)" fetchpriority="high" />
+    <link rel="preload" as="image" href="crowns/preview-crown.webp" fetchpriority="high" />
+    <link rel="preload" as="fetch" href="st-cloud/scene/survey.json?v=studio1" crossorigin />
     <link rel="icon" href="data:," />
     <title>Heritage Park Skate Plaza · St. Cloud</title>
     <link rel="stylesheet" href="crowns/crowns.css?v=card1" />
@@ -55,6 +57,13 @@
         <div id="viewport">
           <canvas id="map" aria-label="Orbit, zoom or measure the park" tabindex="0"></canvas
           ><img id="photo" alt="Aligned site reference" hidden /><span id="split" hidden></span>
+          <div id="instant-preview">
+            <picture>
+              <source media="(max-aspect-ratio: 98/100)" srcset="st-cloud/preview-tall.webp" />
+              <img src="st-cloud/preview-wide.webp" alt="Heritage Park Skate Plaza preview" decoding="async" fetchpriority="high" />
+            </picture>
+            <div class="preview-crowns" aria-label="Obstacle crowns"></div>
+          </div>
           <div id="crownLayer" class="crown-layer" hidden aria-label="Obstacle crowns"></div>
           <button
             class="crown-aim"
@@ -96,7 +105,7 @@
           ><svg viewBox="0 0 22 24" aria-hidden="true"><path id="needle" d="m11 2 6 18-6-4-6 4Z" /></svg>
         </div>
         <div id="loading" role="status">
-          <span class="spinner"></span><span id="load-text">Loading Heritage Park…</span>
+          <span class="spinner"></span><span id="load-text">Loading 3D map…</span>
         </div>
         <div id="measure-result" class="result" role="status" hidden></div>
         <div class="stage-controls">
@@ -132,27 +141,48 @@
         </div>
       </section>
     </main>
-    <script src="crowns/crown-clips.js?v=flag1"></script>
-    <script src="crowns/rider-crowns.js?v=browse2"></script>
-    <script src="crowns/park-shell.js?v=1"></script>
+    <script src="crowns/instant-preview.js?v=1"></script>
     <script src="st-cloud/spots.js?v=judged1"></script>
-    <script src="crowns/meshes.js"></script>
-    <script src="crowns/models.js"></script>
-    <script src="st-cloud/floating-crowns.js?v=orono-light1"></script>
-    <script src="st-cloud/boards.js?v=card1"></script>
-    <script src="st-cloud/scene/runtime.js?v=studio1"></script>
-    <script src="lighting/transfer.js?v=studio1"></script>
-    <script src="lighting/surface.js?v=studio1"></script>
-    <script src="lighting/solar.js?v=studio1"></script>
-    <script src="lighting/sky.js?v=studio1"></script>
-    <script src="lighting/lens.js?v=studio1"></script>
-    <script src="lighting/canopy.js?v=studio1"></script>
-    <script src="st-cloud/grove.js?v=studio1"></script>
-    <script src="st-cloud/grounds.js?v=studio1"></script>
-    <script src="st-cloud/lamps.js?v=studio1"></script>
-    <script src="st-cloud/reflections.js?v=studio1"></script>
-    <script src="st-cloud/rain.js?v=studio1"></script>
-    <script src="st-cloud/daylight.js?v=studio1"></script>
-    <script src="st-cloud/map.js?v=studio1"></script>
+    <script>
+      (() => {
+        const builtIn = (window.StCloudCrownSpots || []).filter((s) => !s.redirectTo);
+        let pinsOn = true, enabled = null;
+        try {
+          const p = JSON.parse(localStorage.getItem('mob:st-cloud:pins:v1'));
+          if (p === false) pinsOn = false;
+          const e = JSON.parse(localStorage.getItem('mob:st-cloud:crowns:v2'));
+          if (Array.isArray(e)) enabled = new Set(e);
+        } catch {}
+        window.__stCloudPreview = window.MobInstantPreview.mount(document.getElementById('instant-preview'), {
+          wide: { w: 1280, h: 659, focal: 1.411956, ortho: false, pv: [1.427482,0.395253,0.128027,0.128008,0,1.905802,-0.738037,-0.737928,0.275763,-2.046015,-0.662728,-0.662629,-1.298522,-0.729877,93.833861,93.889882] },
+          tall: { w: 390, h: 727, focal: 1.411956, ortho: false, pv: [0.831672,-1.896987,-0.723834,-0.723726,0,2.069734,-0.680404,-0.680303,-5.19795,-0.303518,-0.115813,-0.115796,-0.488607,1.205031,157.254154,157.30073] },
+          tallMedia: '(max-aspect-ratio: 98/100)',
+          spots: enabled ? builtIn.filter((s) => enabled.has(s.id)) : builtIn,
+          crownsVisible: pinsOn,
+        });
+      })();
+    </script>
+    <script defer src="crowns/crown-clips.js?v=flag1"></script>
+    <script defer src="crowns/rider-crowns.js?v=browse2"></script>
+    <script defer src="crowns/park-shell.js?v=1"></script>
+    <script defer src="crowns/meshes.js"></script>
+    <script defer src="crowns/models.js"></script>
+    <script defer src="st-cloud/floating-crowns.js?v=orono-light1"></script>
+    <script defer src="st-cloud/boards.js?v=card1"></script>
+    <script defer src="st-cloud/scene/runtime.js?v=studio1"></script>
+    <script defer src="lighting/transfer.js?v=studio1"></script>
+    <script defer src="lighting/surface.js?v=studio1"></script>
+    <script defer src="lighting/solar.js?v=studio1"></script>
+    <script defer src="lighting/sky.js?v=studio1"></script>
+    <script defer src="lighting/lens.js?v=studio1"></script>
+    <script defer src="lighting/canopy.js?v=studio1"></script>
+    <script defer src="st-cloud/grove.js?v=studio1"></script>
+    <script defer src="st-cloud/grounds.js?v=studio1"></script>
+    <script defer src="st-cloud/lamps.js?v=studio1"></script>
+    <script defer src="st-cloud/reflections.js?v=studio1"></script>
+    <script defer src="st-cloud/rain.js?v=studio1"></script>
+    <script defer src="st-cloud/daylight.js?v=studio1"></script>
+    <script defer src="st-cloud/map.js?v=studio1"></script>
+    <script defer src="crowns/prefetch.js?v=1"></script>
   </body>
 </html>

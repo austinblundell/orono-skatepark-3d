@@ -79,7 +79,7 @@ window.HeritageGrounds = (() => {
   `;
   async function load(T){
     const [groundShade,turfMap,trees]=await Promise.all([
-      ParkLight.texture(T,'st-cloud/shade.webp'),ParkLight.texture(T,'lighting/grounds.jpg',{tile:true,anisotropy:8}),
+      ParkLight.texture(T,'st-cloud/shade.webp'),ParkLight.texture(T,'lighting/grounds.webp',{tile:true,anisotropy:8}),
       ParkLight.texture(T,'lighting/canopy.webp')
     ]);
     return {groundShade:{value:groundShade},turfMap:{value:turfMap},trees};

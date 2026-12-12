@@ -32,9 +32,12 @@ window.ParkLight = (() => {
   }
   async function load(T, prefix) {
     const [coords, illumination] = await Promise.all([
-      fetch(prefix + '.uv').then(response => {
+      fetch(prefix + '.uv.gz').then(async response => {
         if (!response.ok) throw Error('Missing light coordinates');
-        return response.arrayBuffer();
+        const packed = new Uint8Array(await response.arrayBuffer());
+        return packed[0] === 0x1f && packed[1] === 0x8b
+          ? new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+          : packed.buffer;
       }),
       texture(T, prefix + '-light.webp'),
     ]);

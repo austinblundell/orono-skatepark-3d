@@ -96,15 +96,33 @@
     return button;
   }
   const buttonOf=id=>[...crownPins].find(([,entry])=>entry.spot.id===id)?.[0];
-  async function loadRiders(){
-    if(!window.MobRiderCrowns||!markers)return;
-    let list;
-    try{list=await MobRiderCrowns.list(riderPark);}catch{return;}
+  let cachedRiders=null;
+  function applyRiders(list){
+    if(!Array.isArray(list))return;
     for(const [button,entry] of [...crownPins])if(entry.spot.rider){entry.pin.remove();crownPins.delete(button);}
     for(const crown of list)if(Array.isArray(crown.point))addPin(MobRiderCrowns.spotOf(crown,riderPlace));
-    invalidate();
+    window.__lairPreview?.setSpots([...crownPins.values()].map(e=>e.spot));
+    if(markers)invalidate();
     if(board.open&&activeBoardSpot?.rider){const again=buttonOf(activeBoardSpot.id);if(again)openBoard(again);else board.close();}
   }
+  async function loadRiders(){
+    if(!window.MobRiderCrowns)return;
+    let list;
+    try{list=await MobRiderCrowns.list(riderPark);}catch{return;}
+    cachedRiders=list;
+    applyRiders(list);
+  }
+  const initialRiders=(window.__lairRidersPromise
+    ? window.__lairRidersPromise.then(list=>list||(window.MobRiderCrowns?MobRiderCrowns.list(riderPark).catch(()=>null):null))
+    : (window.MobRiderCrowns?MobRiderCrowns.list(riderPark).catch(()=>null):Promise.resolve(null)))
+    .then(list=>{
+      if(!list)return null;
+      cachedRiders=list;
+      applyRiders(list);
+      return list;
+    });
+  window.__lairPreview?.onCrownClick(s=>{const btn=buttonOf(s.id);if(btn)openBoard(btn);});
+  window.__lairPreview?.onLabelClick(id=>selectArea(id));
   function placingNotice(text){
     notice(text);
     const cancel=document.createElement("button");
@@ -179,6 +197,7 @@
   $("crowns").onclick=()=>{
     crownsOn=!crownsOn;pressed($("crowns"),crownsOn);
     try { localStorage.setItem(crownPreference,crownsOn?"on":"off"); } catch {}
+    window.__lairPreview?.setCrownsVisible(crownsOn);
     invalidate();
   };
   const imperial = metres => {
@@ -512,7 +531,7 @@
     return 2*camera.position.distanceTo(controls.target)*Math.tan(camera.getEffectiveFOV()*Math.PI/360);
   }
   $("orbit").onclick=()=>setView(false);$("plan").onclick=()=>setView(true);
-  $("tags").onclick=()=>{labels=!labels;pressed($("tags"),labels);invalidate();};
+  $("tags").onclick=()=>{labels=!labels;pressed($("tags"),labels);window.__lairPreview?.setLabelsVisible(labels);invalidate();};
   function showFinish(){
     for(const [mesh,pair] of finishes){
       const surface=pair.textured;
@@ -751,9 +770,12 @@
     const bowlPlan=location.hash==="#indoor-bowl";
     selectArea(bowlPlan?"bowl":"all");
     const lighting=WorkshopLight.load(T).catch(error=>{console.warn(error);return null;});
-    const response=await fetch("terrain.glb?v=plain2");
+    const response=await fetch("terrain.glb.gz?v=fast1");
     if(!response.ok)throw Error("The terrain is unavailable.");
-    modelBytes=new Uint8Array(await response.arrayBuffer());
+    const packed=new Uint8Array(await response.arrayBuffer());
+    modelBytes=packed[0]===0x1f&&packed[1]===0x8b
+      ? new Uint8Array(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer())
+      : packed;
     $("download").disabled=false;
     renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:"high-performance"});
     renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
@@ -769,7 +791,7 @@
     controls=new T.OrbitControls(camera,mapSurface);controls.enableDamping=false;controls.screenSpacePanning=true;
     controls.minZoom=.45;controls.maxZoom=32;controls.zoomSpeed=1.17;
     controls.addEventListener("change",invalidate);
-    const gltf=await new T.GLTFLoader().parseAsync(modelBytes.buffer,"");
+    const gltf=await new T.GLTFLoader().setMeshoptDecoder(T.MeshoptDecoder).parseAsync(modelBytes.buffer,"");
     map=gltf.scene;scene.add(map);
     const street=map.children.find(group=>group.userData.area==="street");
     const contest=gltf.scenes.find(group=>group.userData.streetSetup==="august");
@@ -787,10 +809,11 @@
       catch (error) { console.warn("Using standard lighting",error); }
     }
     atmosphere?.setLayout(streetSetup,matchedPlacement);
-    markers=HeritageMarkers.create(T,scene,invalidate);buildCrownPins();loadRiders();
+    markers=HeritageMarkers.create(T,scene,invalidate);buildCrownPins();
+    if(cachedRiders)applyRiders(cachedRiders);
     resize();new ResizeObserver(resize).observe(stage);
     if(bowlPlan)selectArea("bowl");
-    $("loading").hidden=true;setView(bowlPlan);
+    setView(bowlPlan);
     const focus={"#euro-gap":"Euro gap step-up","#shop-ledge":"Shop ledge length","#contest-hubba":"Contest hubba grind length","#ditch-ledge":"Ditch grind edge length","#west-ramps":"Tall west quarter rise","#west-wall":"Full quarter width"};
     if(location.hash==="#street-2026")selectArea("street");
     for(const btn of $("ride-list").children)btn.disabled=false;
@@ -798,12 +821,18 @@
     if(location.hash.startsWith("#ride="))ride(location.hash.slice(6));
     else if($("zone-select").value.startsWith("ride:"))ride($("zone-select").value.slice(5));
     if(focus[location.hash])chooseDimension(rows.find(r=>r.label===focus[location.hash]));
+    viewDirty=false;camera.updateMatrixWorld();overlays();layoutCrowns();present(camera,true);markers?.render(renderer,camera);
+    window.__lairPreview?.dismiss();
+    $("loading").hidden=true;
+    window.__parkPerf=window.__parkPerf||{};
+    window.__parkPerf.first3d=window.__parkPerf.fullReady=Math.round(performance.now());
     canvas.addEventListener("webglcontextlost",event=>{
       event.preventDefault();
       notice("The graphics context was interrupted. Reload the map to restore the 3D view.");
     });
   }
   start().catch(err=>{
+    window.__lairPreview?.dismiss();
     document.documentElement.dataset.streetMap="unavailable";
     document.dispatchEvent(new Event("street-map-unavailable"));
     console.error(err);

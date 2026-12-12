@@ -101,7 +101,7 @@ window.SkateYard = (() => {
     const [sky,leaves,grassMap]=await Promise.all([
       ParkSky.create(T,scene,renderer,'../lighting/'),
       ParkLight.texture(T,'../lighting/canopy.webp'),
-      ParkLight.texture(T,'../lighting/grounds.jpg',{tile:true,anisotropy:4})
+      ParkLight.texture(T,'../lighting/grounds.webp',{tile:true,anisotropy:4})
     ]);
     const sun=new T.Vector3(-.46,1,-.69).normalize();
     const weather={sunVector:{value:sun},afterDark:{value:0},lateSun:{value:0},diffuseSky:{value:0}};

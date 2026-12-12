@@ -563,11 +563,23 @@ body.ps-page { background: #f7f6f1; }
 .stage-head, .stage-controls, .north { display: none !important; }
 #stage.labels-on .crown-target::after { display: block; }
 #loading {
-  background: #eeeee6 url(scene/references/aerial.jpg) center / cover;
-  align-items: flex-start;
-  padding-top: 24px;
+  inset: 14px auto auto 50%;
+  transform: translateX(-50%);
+  background: none;
+  padding: 0;
+  z-index: 5;
 }
-#load-text { padding: 10px 15px; border-radius: 9px; background: #fbfaf5f5; color: #202b28; }
+#load-text {
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: #fbfaf5eb;
+  border: 1px solid #b4c1b088;
+  box-shadow: 0 2px 10px #18211c18;
+  color: #202b28;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
 #loading .spinner { display: none; }
 
 /* A single light selector leaves the older survey controls tucked away. */

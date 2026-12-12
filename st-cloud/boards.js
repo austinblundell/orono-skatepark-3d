@@ -184,6 +184,7 @@
     }
     rank();
     if (active) active = byId(active.id);
+    window.__stCloudPreview?.setSpots(spots.filter(visible));
     viewer?.draw();
   }
   function rank() {
@@ -623,6 +624,7 @@
     pinsOn = !pinsOn;
     save(pinKey, pinsOn);
     $('togglePins').setAttribute('aria-pressed', String(pinsOn));
+    window.__stCloudPreview?.setCrownsVisible(pinsOn);
     viewer?.draw();
   };
   back.onclick = () => show('spots');
@@ -644,6 +646,7 @@
     const before = active && JSON.stringify(active.clips);
     const edition = active?.edition;
     rank();
+    window.__stCloudPreview?.setSpots(spots.filter(visible));
     viewer?.draw();
     if (!lightbox.open || view === 'suggest') return;
     const selected = active && byId(active.id);
@@ -680,10 +683,18 @@
     const crown = byId(params.get('crown'));
     if (crown && !lightbox.open) show('board', crown);
   });
+  window.__stCloudPreview?.onCrownClick((s) => {
+    const found = byId(s.id);
+    if (found) show('board', found);
+  });
   window.HeritageCrowns = {
     draw,
     exportMarkers,
     targetAt,
+    openSpot(id) {
+      const s = byId(id);
+      if (s) show('board', s);
+    },
     openTarget(target) {
       const s = byId(target?.dataset.spot);
       if (s && !layer.hidden && !s.pin.hidden) show('board', s, s.target);

@@ -4,10 +4,10 @@ window.ParkFinish = (() => {
   'use strict';
   async function load(T, prefix, park) {
     const [grain, travel, slab, wood] = await Promise.all([
-      ParkLight.texture(T, prefix + 'age.jpg', {tile:true,anisotropy:4}),
+      ParkLight.texture(T, prefix + 'age.webp', {tile:true,anisotropy:4}),
       ParkLight.texture(T, prefix + park + '-travel.webp', {anisotropy:8}),
-      ParkLight.texture(T, prefix + 'slab.jpg', {tile:true,anisotropy:8}),
-      park === 'lair' ? ParkLight.texture(T, 'veneer.jpg', {tile:true,anisotropy:8}) : null
+      ParkLight.texture(T, prefix + 'slab.webp', {tile:true,anisotropy:8}),
+      park === 'lair' ? ParkLight.texture(T, 'veneer.webp', {tile:true,anisotropy:8}) : null
     ]);
     return {
       ageing:{value:grain}, wheelMarks:{value:travel}, pores:{value:slab}, veneer:{value:wood},
