@@ -272,6 +272,7 @@ body.map-full #app { grid-template-rows: 0 0 minmax(0, 1fr); }
 <script src="crowns/park-shell.js?v=1"></script>
 <script src="crowns/park-crowns.js?v=card1"></script>
 <script src="sky.js"></script>
+<script src="landscape.js"></script>
 <script>window.PARK_DATA = {"astra-6.2-max-textured": {"url": "park.glb", "bytes": 53460088, "notes": "Orono Park Skate Park in Elk River, Minnesota. Dimensions are in metres. The tree panorama uses Autumn Park from Poly Haven (CC0)."}}</script>
 <script>
 // If the viewer's module never starts (no network for the three.js CDN), say so instead of leaving a blank page.
@@ -418,7 +419,13 @@ const dome = new THREE.Mesh(domeGeometry(), new THREE.ShaderMaterial({
     uniform sampler2D map; uniform float scale; uniform vec3 sunDir; uniform sampler2D sunGlow; uniform float glowRadians;
     varying vec2 vUv; varying vec3 vDir;
     void main() {
-      vec3 sky = texture2D( map, vUv ).rgb * scale;
+      // Project the treeline onto the far edge of the grass. As the camera
+      // rises, the horizon drops in the frame while the sun stays at infinity.
+      vec3 dir = normalize(vDir);
+      float shift = atan(clamp(cameraPosition.y - 1.7, -8., 100.) / 107.);
+      vec2 uv = vUv;
+      uv.y += shift * (1. - smoothstep(.07,.58,abs(dir.y + sin(shift)))) * .31830989;
+      vec3 sky = texture2D(map, uv).rgb * scale;
       float a = acos( clamp( dot( normalize( vDir ), sunDir ), -1.0, 1.0 ) ) / glowRadians;
       if ( a < 1.0 ) sky += texture2D( sunGlow, vec2( a, 0.5 ) ).rgb;
       gl_FragColor = vec4( sky, 1.0 );
@@ -509,6 +516,7 @@ function aimSun(bearing) {
   dome.rotation.y = turn; dome.updateMatrixWorld();
   scene.environmentRotation.y = turn;
   fitSun();
+  surroundings.updateSun();
 }
 
 // Creases: corners, the foot of a ledge and the underside of the table see less of the sky, so the sky lights them
@@ -590,22 +598,6 @@ function evenSheen(mt, share) {
         roughnessFactor = mix( uSheenMean, roughnessFactor, uSheenKeep );`);
   });
 }
-// Grass: the same picture again much larger, as broad lighter and darker patches. Without it a lawn is one flat
-// green and its picture visibly repeats every few metres.
-function patchGrass(mt) {
-  if (!mt.isMeshStandardMaterial || !mt.map) return;
-  const mean = { value: new V3().fromArray(averageColour(mt.map)) };
-  rework(mt, 'grass', shader => {
-    shader.uniforms.uGrassMean = mean;
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', 'uniform vec3 uGrassMean;\n#include <common>')
-      .replace('#include <map_fragment>', `#include <map_fragment>
-        #ifdef USE_MAP
-          vec3 broad = texture2D( map, vMapUv * 0.071 + 0.37 ).rgb * texture2D( map, vMapUv.yx * 0.23 + 0.11 ).rgb / ( uGrassMean * uGrassMean );
-          diffuseColor.rgb *= mix( vec3( 1.0 ), broad, 0.6 );
-        #endif`);
-  });
-}
 function tuneMaterial(mt, look) {
   for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
     if (mt[k]) mt[k].anisotropy = MAX_ANISO;
@@ -616,7 +608,6 @@ function tuneMaterial(mt, look) {
     if (t.contrast) deepenMarks(mt, t.contrast);
     if (t.sheen !== undefined) evenSheen(mt, t.sheen);
   }
-  if (mt.name === 'grass') patchGrass(mt);
   shadeCreases(mt);
 }
 
@@ -720,7 +711,8 @@ function updateLand(m) {
 // a world, its grass carries on from its outer edge: level with the edge where they meet, easing down to flat
 // ground, and running out until it fades into the far field of the sky picture. It is scenery: it has no part
 // name, cannot be measured and is not walked on.
-const LAND = { ease: 16, fine: 0.5, far: 1100, fadeFrom: 260, fadeTo: 900 };
+const surroundings = OronoLandscape(THREE, {renderer, sunDir, rework, skyTex, skyScale: SKY.scale, skyDome: dome});
+const LAND = { ease: 16, fine: 0.5, far: 240, fadeFrom: 77, fadeTo: 136 };
 const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 function patchy(x, z) {   // soft blotches, 0 to 1
   const cell = (i, j) => { const s = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return s - Math.floor(s); };
@@ -900,10 +892,10 @@ function buildLand(m) {
   const mat = turf.material.clone();
   Object.assign(mat, { name: 'land', vertexColors: true, transparent: true, side: turf.material.userData.side0, wireframe: turf.material.userData.wire0 });
   shadeCreases(mat);
-  patchGrass(mat); patchGrass(turf.material);   // the same patches on both, so they run across the join
   const land = new THREE.Mesh(g, mat);
   land.name = ''; land.receiveShadow = true; land.castShadow = false;
   land.raycast = () => {};
+  surroundings.attach(land, turf, flat);
   return land;
 }
 
@@ -1111,7 +1103,7 @@ function placePerson() {
 
 const toggles = { film: canFilm, land: false, shadows: true, wire: false, backfaces: false, grid: false, person: false, names: true };
 const TOGGLES = [
-  ...(canFilm ? [['film', 'Film look (shaded creases, glow)']] : []), ['land', 'Grass around the park'],
+  ...(canFilm ? [['film', 'Film look (shaded creases, glow)']] : []), ['land', 'Paths, trees and lakeshore'],
   ['shadows', 'Shadows'], ['wire', 'Wireframe'], ['backfaces', 'Show back faces'],
   ['grid', 'Ground grid (1 m squares)'], ['person', 'Person for scale (1.75 m)'], ['names', 'Part names on hover'],
 ];
@@ -1228,9 +1220,11 @@ function makeFilm() {
       creaseShade.uCreaseSize.value.set(w, h);
     },
     shade() {
-      const sky = dome.visible;
+      const sky = dome.visible, trees = surroundings.foliage;
       dome.visible = false;
+      if (trees) trees.visible = false; // A depth-only override would turn foliage into solid squares.
       creases.render(renderer, null, null);
+      if (trees) trees.visible = true;
       dome.visible = sky;
     },
     metered() {   // how bright the last view measured (a white card in the sun is 1)
