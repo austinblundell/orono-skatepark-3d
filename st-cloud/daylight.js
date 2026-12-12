@@ -16,7 +16,7 @@ window.HeritageDaylight = (() => {
       sky: 0xe5efff, ground: 0xd4bea4, fill: 1.16, env: .82, exposure: 1.02,
     },
   };
-  const uniforms = {lateSun:{value:0}, diffuseSky:{value:0}};
+  const uniforms = {lateSun:{value:0}, diffuseSky:{value:0},afterDark:{value:0},sunVector:{value:new ParkThree.Vector3()}};
   const film = `
     float lumaPark = dot(gl_FragColor.rgb,vec3(.2126,.7152,.0722));
     gl_FragColor.rgb = mix(vec3(lumaPark), gl_FragColor.rgb, 1.105);
@@ -39,6 +39,8 @@ window.HeritageDaylight = (() => {
     #endif
   `;
   function setLight(id) {
+    uniforms.sunVector.value.fromArray(presets[id].dir).normalize();
+    uniforms.afterDark.value = Number(id === 'night');
     uniforms.lateSun.value = Number(id === 'late');
     uniforms.diffuseSky.value = Number(id === 'soft');
   }
@@ -65,12 +67,13 @@ window.HeritageDaylight = (() => {
     return 'plain';
   }
   async function load(T){
-    const [atlas,maps]=await Promise.all([ParkLight.load(T,'lighting/cloud'),ParkFinish.load(T,'lighting/','cloud')]);
-    return {atlas,maps};
+    const [atlas,maps,grounds]=await Promise.all([ParkLight.load(T,'lighting/cloud'),ParkFinish.load(T,'lighting/','cloud'),HeritageGrounds.load(T)]);
+    return {atlas,maps,grounds};
   }
-  function install(T,renderer,model,{atlas,maps}) {
+  function install(T,renderer,scene,model,{atlas,maps,grounds}) {
     const meshes = atlas.bind(model);
     renderer.toneMapping = T.ACESFilmicToneMapping;
+    const landscape=HeritageGrounds.install(T,scene,meshes,grounds,uniforms);
     for (const mesh of meshes) {
       const m = mesh.material;
       const surface = !!mesh.geometry.attributes.transferUV;
@@ -79,17 +82,21 @@ window.HeritageDaylight = (() => {
         m.aoMapIntensity = .12;
       }
       if (!m.isMeshStandardMaterial) continue;
-      const kind=coat(m);
+      const scenery=HeritageGrounds.patch(m.name);
+      const kind=scenery?.key || coat(m);
       const layer=ParkFinish.layer(kind==='trowel'||kind==='terracotta'?'stone':kind);
       if(kind==='trowel')layer.albedo=tint+layer.albedo;
       if(kind==='terracotta')layer.albedo=tintClay+layer.albedo;
+      if(scenery)layer.albedo=scenery.albedo;
       ParkLight.patch(m, {
         ...layer,
         key:'heritage/'+kind, transfer:surface ? atlas.illumination : null,
-        uniforms:{...uniforms,...maps}, declarations:'uniform float lateSun, diffuseSky;'+ParkFinish.declarations,
-        lighting:surface ? lighting : '', film
+        uniforms:{...uniforms,...maps,groundShade:grounds.groundShade,turfMap:grounds.turfMap},
+        declarations:'uniform float lateSun, diffuseSky;'+ParkFinish.declarations+HeritageGrounds.declarations,
+        lighting:(surface ? lighting : '')+(scenery?.lighting||''), film
       });
     }
+    return landscape;
   }
   return {load, install, setLight, presets};
 })();

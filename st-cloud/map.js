@@ -22,7 +22,7 @@
     coping: ['Coping detail', [-39.92, 2.36, 9.72], [-42.18, 1.18, 11.6], 46],
     tile: ['Pool tile detail', [-41.31, 1.43, 10.92], [-42.52, 1.18, 10.59], 46],
   };
-  let renderer, scene, camera, planCam, model, controls, gltf, ktx, atmosphere, sun, hemi;
+  let renderer, scene, camera, planCam, model, controls, gltf, ktx, atmosphere, landscape, sun, hemi;
   let mode = 'orbit',
     current = 'whole',
     shot = null,
@@ -89,6 +89,7 @@
   function updateWeather() {
     const aerial = mode === 'aerial';
     if (atmosphere) atmosphere.dome.visible = !aerial;
+    if (landscape) landscape.trees.visible = !aerial;
     scene.background = new T.Color(aerial ? 0xdde3dc : 0xbcd4ea);
     const tint = {day:0xcddce6, late:0xeac9a7, soft:0xc2cbd1, night:0x394253}[light];
     const density = light === 'night' ? .0075 : light === 'soft' ? .00445 : .00385;
@@ -520,7 +521,7 @@
     });
     const atlas = await lighting;
     if (atlas) {
-      try { HeritageDaylight.install(T, renderer, model, atlas); }
+      try { landscape = HeritageDaylight.install(T, renderer, scene, model, atlas); }
       catch (error) { console.warn('Using live shadows', error); }
     }
     try {
