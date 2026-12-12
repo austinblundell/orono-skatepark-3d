@@ -22,7 +22,7 @@
     coping: ['Coping detail', [-39.92, 2.36, 9.72], [-42.18, 1.18, 11.6], 46],
     tile: ['Pool tile detail', [-41.31, 1.43, 10.92], [-42.52, 1.18, 10.59], 46],
   };
-  let renderer, scene, camera, planCam, model, controls, gltf, ktx, skyImage, sun, hemi, envTarget;
+  let renderer, scene, camera, planCam, model, controls, gltf, ktx, atmosphere, sun, hemi;
   let mode = 'orbit',
     current = 'whole',
     shot = null,
@@ -69,12 +69,11 @@
     if (!p) return;
     light = id;
     HeritageDaylight.setLight(id);
-    const yaw = 1.05 - Math.atan2(p.dir[2], p.dir[0]);
-    scene.environmentRotation.y = yaw;
-    scene.backgroundRotation.y = yaw;
     sun.color.setHex(p.colour);
     sun.intensity = p.power;
     sun.userData.direction = v(p.dir).normalize();
+    atmosphere?.set(id, sun.userData.direction);
+    updateWeather();
     hemi.color.setHex(p.sky);
     hemi.groundColor.setHex(p.ground);
     hemi.intensity = p.fill;
@@ -86,6 +85,14 @@
     updateShadow();
     if (persist) save();
     draw();
+  }
+  function updateWeather() {
+    const aerial = mode === 'aerial';
+    if (atmosphere) atmosphere.dome.visible = !aerial;
+    scene.background = new T.Color(aerial ? 0xdde3dc : 0xbcd4ea);
+    const tint = {day:0xcddce6, late:0xeac9a7, soft:0xc2cbd1, night:0x394253}[light];
+    const density = light === 'night' ? .0075 : light === 'soft' ? .00445 : .00385;
+    scene.fog = aerial ? null : new T.FogExp2(tint, density);
   }
   function updateShadow() {
     if (!sun?.userData.direction) return;
@@ -352,15 +359,8 @@
             : views[key][0];
     $('orbit').setAttribute('aria-pressed', String(mode === 'orbit'));
     $('aerial').setAttribute('aria-pressed', String(mode === 'aerial'));
-    scene.background =
-      mode === 'aerial' || (mode === 'orbit' && key === 'whole')
-        ? new T.Color(0xdde3dc)
-        : skyImage || new T.Color(0xc7dbdf);
     if (contextMesh) contextMesh.visible = mode !== 'aerial';
-    scene.fog =
-      mode === 'aerial'
-        ? null
-        : new T.FogExp2(key === 'whole' ? 0xe6eadd : 0xc5d0c9, key === 'whole' ? 0.0018 : 0.0035);
+    updateWeather();
     $('wipe').value = 50;
     compare();
     shadowAnchor = null;
@@ -480,18 +480,9 @@
       .setWorkerLimit(prefersPhone.matches ? 1 : 2)
       .detectSupport(renderer);
     const loader = new T.GLTFLoader().setKTX2Loader(ktx).setMeshoptDecoder(T.MeshoptDecoder);
-    const envPromise = new T.RGBELoader().loadAsync(path + 'daylight.hdr').then((t) => {
-      t.mapping = T.EquirectangularReflectionMapping;
-      const gen = new T.PMREMGenerator(renderer);
-      envTarget = gen.fromEquirectangular(t);
-      scene.environment = envTarget.texture;
-      gen.dispose();
-      t.dispose();
-    });
-    const skyPromise = new T.TextureLoader().loadAsync(path + 'sky.jpg').then((t) => {
-      t.mapping = T.EquirectangularReflectionMapping;
-      t.colorSpace = T.SRGBColorSpace;
-      skyImage = t;
+    const skyPromise = ParkSky.create(T, scene, renderer, 'lighting/').catch(error => {
+      console.warn('Using a plain sky', error);
+      return null;
     });
     lightScene('day', false);
     const lighting = HeritageDaylight.load(T).catch(error => { console.warn(error); return null; });
@@ -505,7 +496,7 @@
           ).arrayBuffer()
         : packed.buffer;
     $('load-text').textContent = 'Drawing Heritage Park…';
-    [gltf] = await Promise.all([loader.parseAsync(buffer, ''), envPromise, skyPromise]);
+    [gltf, atmosphere] = await Promise.all([loader.parseAsync(buffer, ''), skyPromise]);
     model = gltf.scene;
     scene.add(model);
     model.traverse((o) => {
@@ -533,8 +524,9 @@
       catch (error) { console.warn('Using live shadows', error); }
     }
     try {
-      lightScene(localStorage.getItem(storeKey) || 'day', false);
-    } catch {}
+      const selected = localStorage.getItem(storeKey);
+      lightScene(Object.hasOwn(HeritageDaylight.presets, selected) ? selected : 'day', false);
+    } catch { lightScene('day', false); }
     options();
     $('orbit').onclick = () => setView('whole');
     $('aerial').onclick = () => setView('aerial');
@@ -740,8 +732,7 @@
     focusName = name;
     setView('whole');
     current = 'spot';
-    scene.background = skyImage || new T.Color(0xc7dbdf);
-    scene.fog = new T.FogExp2(0xc5d0c9, 0.0035);
+    updateWeather();
     camera.userData.moved = true;
     const t = v(point);
     controls.target.copy(t);
