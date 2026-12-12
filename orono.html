@@ -273,6 +273,8 @@ body.map-full #app { grid-template-rows: 0 0 minmax(0, 1fr); }
 <script src="crowns/park-crowns.js?v=card1"></script>
 <script src="sky.js"></script>
 <script src="landscape.js"></script>
+<script src="surfaces.js"></script>
+<script src="finishes.js"></script>
 <script>window.PARK_DATA = {"astra-6.2-max-textured": {"url": "park.glb", "bytes": 53460088, "notes": "Orono Park Skate Park in Elk River, Minnesota. Dimensions are in metres. The tree panorama uses Autumn Park from Poly Haven (CC0)."}}</script>
 <script>
 // If the viewer's module never starts (no network for the three.js CDN), say so instead of leaving a blank page.
@@ -602,7 +604,8 @@ function evenSheen(mt, share) {
         roughnessFactor = mix( uSheenMean, roughnessFactor, uSheenKeep );`);
   });
 }
-function tuneMaterial(mt, look) {
+const finishLoad = OronoFinishes(THREE, { renderer, rework });
+function tuneMaterial(mt, look, finishes) {
   for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
     if (mt[k]) mt[k].anisotropy = MAX_ANISO;
   }
@@ -614,6 +617,7 @@ function tuneMaterial(mt, look) {
   }
   if (mt.name === 'turf_blades') mt.color.multiplyScalar(.65);
   shadeCreases(mt);
+  finishes.apply(mt);
 }
 
 // ---------------------------------------------------------------- models
@@ -671,6 +675,7 @@ async function loadModel(m) {
   const gltf = await loader.loadAsync(m.data.url);
   const root = gltf.scene || (gltf.scenes && gltf.scenes[0]);
   if (!root) throw new Error('the glTF has no scene');
+  const finishes = await finishLoad;
   m.root = root;
   m.group.add(root);
   m.group.updateMatrixWorld(true);
@@ -687,7 +692,7 @@ async function loadModel(m) {
     for (const mt of [].concat(o.material)) {
       if (!mt || seen.has(mt)) continue;
       seen.add(mt); m.materials.push(mt);
-      tuneMaterial(mt, m.entry.look);
+      tuneMaterial(mt, m.entry.look, finishes);
       mt.userData.side0 = mt.side; mt.userData.wire0 = !!mt.wireframe;
       // a build loaded after the display switches were changed starts out matching them
       if (toggles.wire) mt.wireframe = true;
