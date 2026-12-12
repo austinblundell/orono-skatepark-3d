@@ -274,6 +274,7 @@ body.map-full #app { grid-template-rows: 0 0 minmax(0, 1fr); }
 <script src="sky.js"></script>
 <script src="landscape.js"></script>
 <script src="surfaces.js"></script>
+<script src="lightmaps.js"></script>
 <script src="finishes.js"></script>
 <script>window.PARK_DATA = {"astra-6.2-max-textured": {"url": "park.glb", "bytes": 53460088, "notes": "Orono Park Skate Park in Elk River, Minnesota. Dimensions are in metres. The tree panorama uses Autumn Park from Poly Haven (CC0)."}}</script>
 <script>
@@ -604,7 +605,7 @@ function evenSheen(mt, share) {
         roughnessFactor = mix( uSheenMean, roughnessFactor, uSheenKeep );`);
   });
 }
-const finishLoad = OronoFinishes(THREE, { renderer, rework });
+const finishLoad = OronoFinishes(THREE, { renderer, rework, sunDir, skyColour: SKY_COLOUR });
 function tuneMaterial(mt, look, finishes) {
   for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
     if (mt[k]) mt[k].anisotropy = MAX_ANISO;
@@ -672,10 +673,12 @@ function ensureLoaded(m) {
 }
 
 async function loadModel(m) {
-  const gltf = await loader.loadAsync(m.data.url);
+  const bytes = await new THREE.FileLoader().setResponseType('arraybuffer').loadAsync(m.data.url);
+  const gltf = await loader.parseAsync(bytes, '');
   const root = gltf.scene || (gltf.scenes && gltf.scenes[0]);
   if (!root) throw new Error('the glTF has no scene');
   const finishes = await finishLoad;
+  m.updateLighting = await finishes.bind(root, bytes);
   m.root = root;
   m.group.add(root);
   m.group.updateMatrixWorld(true);
@@ -684,7 +687,8 @@ async function loadModel(m) {
   root.traverse(o => {
     if (!o.isMesh) return;
     meshes++;
-    o.castShadow = o.receiveShadow = true;
+    o.receiveShadow = true;
+    o.castShadow = [].concat(o.material).some(mt => !mt.transparent);
     const g = o.geometry, pos = g && g.attributes.position;
     if (!pos) return;
     verts += pos.count;
@@ -1310,6 +1314,10 @@ function render() {
     crowns.project(persp, W, H, active.root);
   } else crowns.hide();
   const show = v => { for (const m of ALL) m.group.visible = m === v.model; aimCamera(v.w / v.h); };
+  if (active?.updateLighting) {
+    active.traced = active.updateLighting(single && toggles.shadows && !toggles.person
+      && !toggles.wire && !viewer.replay?.state.open);
+  }
   // One model on screen: its shadows are redrawn only when something other than the camera has changed.
   // Several: each has its own shadows, redrawn for its turn.
   const shadows = () => { if (!single || shadowsDirty) { renderer.shadowMap.needsUpdate = true; shadowsDirty = false; } };

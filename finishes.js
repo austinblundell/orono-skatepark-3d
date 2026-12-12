@@ -1,6 +1,6 @@
 // Independent of the colour atlas. UV0 follows the material in metres, UV1
 // carries the surveyed joints and markings, and the wheel tracks cross pours.
-window.OronoFinishes = async function (T, { renderer, rework }) {
+window.OronoFinishes = async function (T, { renderer, rework, sunDir, skyColour }) {
   const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   async function texture(url, repeat = false, mono = false) {
     const t = await new T.TextureLoader().loadAsync(url);
@@ -62,9 +62,69 @@ window.OronoFinishes = async function (T, { renderer, rework }) {
     });
   }
 
+  // The direct term replaces just the default sun's shadow lookup. Diffuse
+  // and specular response still use the current camera and the detail normal.
+  const bake = window.OronoLightmaps;
+  const maps = bake ? await Promise.all(bake.pages.map(url => texture(url)))
+    .catch(error => { console.warn('Using live shadows', error); return []; }) : [];
+  const enabled = { value: 0 };
+  const originalSun = new T.Vector3().fromArray(bake?.sun || [0,0,0]);
+  const direct = T.ShaderChunk.lights_fragment_begin.replace(
+    /getShadow\( directionalShadowMap\[ i \][^;]+?vDirectionalShadowCoord\[ i \] \)/,
+    '(uTrace > .5 ? rays.r : $&)'
+  );
+  const sky = new T.Vector3().fromArray(bake?.sky || [1,1,1]);
+  const gray = sky.dot(new T.Vector3(.2126, .7152, .0722));
+  sky.lerp(new T.Vector3(gray, gray, gray), 1 - skyColour).multiplyScalar(1 / Math.PI);
+
+  function lighting(mt) {
+    const page = / \/ area (\d+)$/.exec(mt.name);
+    const map = page && maps[Number(page[1]) - 1];
+    if (!map || !mt.map || mt.map.channel !== 1 || direct === T.ShaderChunk.lights_fragment_begin) return;
+    rework(mt, 'irradiance', shader => {
+      Object.assign(shader.uniforms, {
+        uLightAtlas: { value: map }, uTrace: enabled, uDiffuseSky: { value: sky }
+      });
+      shader.fragmentShader = `
+        uniform sampler2D uLightAtlas;
+        uniform vec3 uDiffuseSky;
+        uniform float uTrace;
+      ` + shader.fragmentShader
+        .replace('#include <lights_fragment_begin>', `
+          vec3 rays = texture2D(uLightAtlas, vMapUv).rgb;
+          ${direct}`)
+        .replace('#include <lights_fragment_end>', `
+          #include <lights_fragment_end>
+          if (uTrace > .5) {
+            vec3 fill = rays.g * uDiffuseSky + .5 * rays.b * vec3(1.075, 1., .90);
+            reflectedLight.indirectDiffuse = material.diffuseColor * fill;
+            reflectedLight.indirectSpecular *= mix(.38, 1., rays.g);
+          }`)
+        // The observed horizon already includes contact occlusion. Keep
+        // only a small screen-space term for sub-texel cracks and creases.
+        .replace(').r, uCreaseOn );', ').r, uCreaseOn * (1. - .78 * uTrace) );');
+    });
+  }
+
+  // Check the actual GLB before using its unwrap. Keep interactive shadows
+  // whenever the model, displayed parts or light differ from the bake.
+  async function bind(root, bytes) {
+    if (!maps.length || !crypto.subtle) return;
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    if (Array.from(hash, b => b.toString(16).padStart(2, '0')).join('') !== bake.model) return;
+    const parts = [];
+    root.traverse(part => parts.push(part));
+    return allowed => {
+      enabled.value = allowed && originalSun.distanceToSquared(sunDir) < 1e-8
+        && parts.every(part => part.visible) ? 1 : 0;
+      return enabled.value === 1;
+    };
+  }
+
   function apply(mt) {
     if (!mt.isMeshStandardMaterial) return;
     concrete(mt);
+    lighting(mt);
   }
-  return { apply };
+  return { apply, bind };
 };
