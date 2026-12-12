@@ -318,7 +318,7 @@
     const clips = clipsFor(park, crown), photos = photosOf(park, crown);
     const noClips = state.clipState === 'loading' ? 'Loading clips…'
       : state.clipState === 'down' ? 'The clip queue could not be reached, so clips are missing here.'
-      : 'No clips on this crown yet.';
+      : null;
     $('#boardView').replaceChildren(
       el('div', { class: 'board-head' },
         el('button', { class: 'back', type: 'button', onclick: closeCrown }, '‹ All crowns'),
@@ -326,7 +326,7 @@
           el('div', {}, el('p', { class: 'kicker' }, titleOf(crown) + ' · ' + park.name), el('h2', {}, crown.name))),
         crown.detail ? el('p', { class: 'detail' }, crown.detail) : null,
         crown.shared ? el('p', { class: 'detail' }, 'Placed by ' + (crown.by || 'a rider') + ' on ' +
-          new Date(crown.created).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + '. Live for everyone.') : null,
+          new Date(crown.created).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + '.') : null,
         crown.goal ? el('p', { class: 'goal' }, crown.goal) : null,
         el('div', { class: 'actions' },
           state.map ? el('button', { class: 'btn gold', type: 'button', onclick: () => flyTo(crown) }, 'Find on map') : null,
@@ -337,9 +337,9 @@
           crown.shared ? el('button', {class: 'btn', type: 'button', onclick: e => deleteShared(crown, e.currentTarget)}, 'Remove crown') : null) : null,
         crown.shared ? flagBox(crown) : null),
       el('div', { class: 'section' }, el('p', { class: 'kicker' }, 'Clips · ' + clips.length), clipForm(park, crown),
-        clips.length ? clips.map(clipCard) : el('p', { class: 'empty' }, crown.custom ? 'Clips open once a crown is on the shared map.' : crown.shared ? 'No clips on this crown yet.' : noClips)),
+        clips.length ? clips.map(clipCard) : (empty => empty && el('p', { class: 'empty' }, empty))(crown.custom ? 'Clips open once a crown is on the shared map.' : crown.shared ? null : noClips)),
       el('div', { class: 'section' }, el('p', { class: 'kicker' }, 'Photos · ' + photos.length),
-        photos.length ? photos.map(photo => shot(photo, crown.id, false)) : el('p', { class: 'empty' }, 'No rider photos on this crown yet.')));
+        photos.length ? photos.map(photo => shot(photo, crown.id, false)) : null));
     $('#scroll').scrollTop = 0;
   }
 

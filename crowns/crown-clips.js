@@ -150,7 +150,7 @@ window.MobCrownClips = (() => {
       <div class="crown-clip-fields" hidden><p class="crown-clip-name"></p>
         <label>Trick name<input name="trick" type="text" maxlength="80" required></label>
         <label>Skater name<input name="skater" type="text" maxlength="40" autocomplete="nickname" required></label>
-        <p>Your clip goes live on this crown as soon as it uploads. Votes set its score.</p>
+        <p>Votes set its score.</p>
         <button type="submit">Post clip</button></div><p role="status"></p>`;
     section.prepend(form);
     const {clip: fileInput, skater, trick} = form.elements;

@@ -336,9 +336,8 @@ window.MobParkCrowns = (() => {
     function realStandings(spot) {
       const board = boardOf(spot);
       if (!board?.entries.length) {
-        const empty = document.createElement('p');
-        empty.textContent = spot.judged && !board ? 'Session standings unavailable.' : 'No scores yet.';
-        body.append(empty);
+        // No "No scores yet." line (user, 2026-12-11); a missing session board still says so.
+        if (spot.judged && !board) body.append(Object.assign(document.createElement('p'), {textContent: 'Session standings unavailable.'}));
         return;
       }
       for (const [i, entry] of board.entries.entries()) {

@@ -415,7 +415,6 @@
     if (s.rider) {
       body.append(actions);
       body.append(MobRiderCrowns.details(s, { onMove: (spot) => begin(spot.name, spot), onChanged: () => loadRiders() }));
-      if (!s.clips.length) body.append(element('p', '', 'No clips yet.'));
       return;
     }
     actions.append(action(s.suggested ? 'Edit position' : 'Suggest a move', () => begin(s.name, s)));
@@ -441,7 +440,6 @@
       return;
     }
     if (s.crown?.goal) body.append(element('p', 'crown-condition', s.crown.goal));
-    if (!s.clips.length) body.append(element('p', '', 'No clips yet.'));
   }
   function suggestion() {
     if (window.MobRiderCrowns) {

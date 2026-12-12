@@ -44,7 +44,7 @@ window.MobRiderCrowns = (() => {
   function spotOf(crown, place) {
     return {id: 'board:' + crown.id, sid: crown.id, name: crown.name, by: crown.by, created: crown.created,
       point: crown.point, mesh: crown.mesh, rider: true, place,
-      detail: 'Placed by ' + (crown.by || 'a rider') + ' · live for everyone'};
+      detail: 'Placed by ' + (crown.by || 'a rider')};
   }
   async function list(park) { return (await call('?park=' + encodeURIComponent(park))).crowns || []; }
   async function place({park, name, by, point, mesh}) {
@@ -63,7 +63,7 @@ window.MobRiderCrowns = (() => {
   }
 
   // "Crown name" and "Credit to" before the rider taps the model.
-  function addForm(onChoose, {cls = 'crown-suggestion-form', intro = 'Name the obstacle, then tap its spot on the 3D map. It goes live for everyone at once.'} = {}) {
+  function addForm(onChoose, {cls = 'crown-suggestion-form', intro = 'Name the obstacle, then tap its spot on the 3D map.'} = {}) {
     const name = el('input', {type: 'text', maxlength: 60, required: true, placeholder: 'e.g. Hubba ledge'});
     const by = el('input', {type: 'text', maxlength: 40, autocomplete: 'nickname', placeholder: 'Your skater name', value: store.get(byKey, '')});
     const form = el('form', {class: cls},
@@ -83,7 +83,7 @@ window.MobRiderCrowns = (() => {
   function details(spot, {onMove, onChanged, linkClass = 'crown-suggest-link'}) {
     const box = el('div', {class: 'rider-crown'});
     const when = spot.created ? ' on ' + new Date(spot.created).toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'}) : '';
-    box.append(el('p', {class: 'rider-crown-credit'}, 'Placed by ' + (spot.by || 'a rider') + when + '. Live for everyone.'));
+    box.append(el('p', {class: 'rider-crown-credit'}, 'Placed by ' + (spot.by || 'a rider') + when + '.'));
     const status = el('p', {class: 'rider-crown-status', role: 'status'});
     const action = (label, run) => el('button', {type: 'button', class: linkClass, onclick: run}, label);
     if (canEdit(spot)) {

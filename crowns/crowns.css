@@ -111,7 +111,10 @@ dialog.crown-dialog {
 .crown-nav { display: flex; gap: 4px; margin-top: 16px; }
 .crown-dialog .crown-nav button { padding: 6px 13px; border: 1px solid #4d5147; border-radius: 6px; font-size: 13px; font-weight: 650; }
 .crown-dialog .crown-nav [aria-pressed=true] { border-color: var(--gold); background: var(--gold); color: #292311; }
-.crown-body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 20px; scrollbar-color: #626659 transparent; }
+.crown-body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 20px 20px; scrollbar-color: #626659 transparent; }
+/* 2026-12-11 (user): the card's bottom spacing matches its top, so the last row of links adds none of its own. */
+.crown-body .rider-crown:last-child { margin-bottom: 0; }
+.crown-body .rider-crown > .crown-review-actions:nth-last-child(2) { padding-bottom: 0; }
 .crown-list-head { display: flex; justify-content: space-between; gap: 8px; padding: 12px 0 8px; color: var(--ash); }
 .crown-list-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--seam); }
 .crown-dialog .crown-list-spot { flex: 1; padding: 10px 0; text-align: left; }
