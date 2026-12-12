@@ -324,6 +324,23 @@ test('old test profiles are deleted once with their votes, and real votes stay',
   assert.equal((await board()).clips[a].votes, 3);
 });
 
+test('a named voter reset deletes only that name\'s votes and keeps the profile', async t => {
+  const {db, publish, votes, restart, board} = setup(t);
+  const a = publish('manny-pad', 'Kickflip', 'Ana');
+  const b = publish('manny-pad', 'Heelflip', 'Ben');
+  await votes(a, b, 3);
+  const matchup = db.prepare('SELECT matchup FROM matchup_votes LIMIT 1').get().matchup;
+  db.exec("INSERT INTO voters (id,name,token,tester,created) VALUES ('me1','Austin','x1',0,1), ('me2',' austin ','x2',0,1)");
+  db.prepare("INSERT INTO matchup_votes (matchup,voter,pick,created) VALUES (?,'me1','a',?), (?,'me2','b',?)").run(matchup, Date.now(), matchup, Date.now());
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM matchup_votes').get().n, 5);
+  db.exec("DELETE FROM vote_resets WHERE tag='reset-austin-2026-12-11'");
+  restart();
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM matchup_votes WHERE voter IN ('me1','me2')").get().n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM matchup_votes').get().n, 3);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM voters WHERE id IN ('me1','me2')").get().n, 2);
+  assert.equal((await board()).clips[a].votes, 3);
+});
+
 test('a score the reviewer types becomes where the clip starts', async t => {
   const {q, db, publish, votes, board, stored} = setup(t);
   const clip = publish('manny-pad', 'Kickflip', 'Ana');
@@ -381,7 +398,7 @@ test('the switch to one fit deletes every vote and starts every score over, once
   assert.deepEqual([stored('x'), stored('y')], [{rating: null, points: 300, provisional: 1, start: null}, {rating: null, points: 300, provisional: 1, start: null}]);
   const clips = (await board()).clips;
   assert.deepEqual([clips.x.votes, clips.x.scored, stored('x').points, stored('x').start], [0, false, 300, null]);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vote_resets').get().n, 5);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vote_resets').get().n, 6);
 });
 
 test('the old same-spot challenge votes are discarded once and scores start over', async t => {
@@ -404,7 +421,7 @@ test('upgrade tags run once, and votes cast after them survive restarts', async 
   await votes(a, b, 3);
   restart();
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM matchup_votes').get().n, 3);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vote_resets').get().n, 5);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vote_resets').get().n, 6);
   assert.equal((await board()).clips[a].votes, 3);
 });
 

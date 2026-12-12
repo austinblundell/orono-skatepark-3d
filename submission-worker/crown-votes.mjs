@@ -34,7 +34,10 @@ const likely = 1.2816;
 // the owner's test profiles and their votes, since voting is for real now.
 // 'fit-2026-12-11' started every score over when one fit of all votes replaced matchup steps.
 // 'reset-2026-12-11b' cleared the test votes the owner cast after launch.
-const upgrades = [['2026-12-11', 'wipe'], ['fit-2026-12-11', 'wipe'], ['reset-2026-12-11b', 'wipe'], ['reset-2026-12-11c', 'wipe'], ['no-testers-2026-12-11', 'testers']];
+// 'voter:<name>' deletes every vote cast by profiles with that name and keeps the profiles; the owner asked
+// to reset the votes of "Austin" on 2026-12-11.
+const upgrades = [['2026-12-11', 'wipe'], ['fit-2026-12-11', 'wipe'], ['reset-2026-12-11b', 'wipe'], ['reset-2026-12-11c', 'wipe'], ['no-testers-2026-12-11', 'testers'],
+  ['reset-austin-2026-12-11', 'voter:Austin']];
 export const siteURL = 'https://austinblundell.github.io/orono-skatepark-3d/';
 
 export const ratingOf = points => startRating + 800 * Math.log10(Math.max(points, 1) / provisionalPoints);
@@ -223,6 +226,12 @@ export class CrownVotes {
         if (kind === 'wipe') {
           sql.exec('DELETE FROM matchup_votes');
           sql.exec('DELETE FROM matchups');
+        }
+        if (kind.startsWith('voter:')) {
+          const key = nameKey(kind.slice(6));
+          for (const {id} of sql.exec('SELECT id, name FROM voters').toArray().filter(v => nameKey(v.name) === key)) {
+            sql.exec('DELETE FROM matchup_votes WHERE voter=?', id);
+          }
         }
         if (kind === 'testers') {
           sql.exec('DELETE FROM matchup_votes WHERE voter IN (SELECT id FROM voters WHERE tester=1)');
