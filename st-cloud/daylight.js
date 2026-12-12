@@ -11,6 +11,10 @@ window.HeritageDaylight = (() => {
       dir: [.90, .31, -.32], colour: 0xffba76, power: 4.16,
       sky: 0xd7e5ff, ground: 0xd5a684, fill: .58, env: .51, exposure: 1.00,
     },
+    night: {
+      dir: [.28, 1.48, -.55], colour: 0xa3b7ed, power: .036,
+      sky: 0x9abaff, ground: 0x727496, fill: .127, env: .048, exposure: 1.15,
+    },
     soft: {
       dir: [.28, 1.48, -.55], colour: 0xfff6ea, power: .39,
       sky: 0xe5efff, ground: 0xd4bea4, fill: 1.16, env: .82, exposure: 1.02,
@@ -67,13 +71,22 @@ window.HeritageDaylight = (() => {
     return 'plain';
   }
   async function load(T){
-    const [atlas,maps,grounds]=await Promise.all([ParkLight.load(T,'lighting/cloud'),ParkFinish.load(T,'lighting/','cloud'),HeritageGrounds.load(T)]);
+    const [atlas,maps,grounds,flood]=await Promise.all([
+      ParkLight.load(T,'lighting/cloud'),
+      ParkFinish.load(T,'lighting/','cloud'),
+      HeritageGrounds.load(T),
+      ParkLight.texture(T,'st-cloud/flood.webp')
+    ]);
+    maps.floodMap={value:flood};
+    maps.fieldLamp={value:new Float32Array(HeritageLamps.flat())};
     return {atlas,maps,grounds};
   }
   function install(T,renderer,scene,model,{atlas,maps,grounds}) {
     const meshes = atlas.bind(model);
     renderer.toneMapping = T.ACESFilmicToneMapping;
     const landscape=HeritageGrounds.install(T,scene,meshes,grounds,uniforms);
+    landscape.lights=HeritageRain.glow(T);
+    scene.add(landscape.lights);
     for (const mesh of meshes) {
       const m = mesh.material;
       const surface = !!mesh.geometry.attributes.transferUV;
@@ -88,12 +101,13 @@ window.HeritageDaylight = (() => {
       if(kind==='trowel')layer.albedo=tint+layer.albedo;
       if(kind==='terracotta')layer.albedo=tintClay+layer.albedo;
       if(scenery)layer.albedo=scenery.albedo;
+      const flood=surface?HeritageRain.apply(layer,kind,m.name.startsWith('Lighting · opal')):'';
       ParkLight.patch(m, {
         ...layer,
-        key:'heritage/'+kind, transfer:surface ? atlas.illumination : null,
+        key:'heritage/'+kind+(m.name.startsWith('Lighting · opal')?'/lens':''), transfer:surface ? atlas.illumination : null,
         uniforms:{...uniforms,...maps,groundShade:grounds.groundShade,turfMap:grounds.turfMap},
-        declarations:'uniform float lateSun, diffuseSky;'+ParkFinish.declarations+HeritageGrounds.declarations,
-        lighting:(surface ? lighting : '')+(scenery?.lighting||''), film
+        declarations:'uniform float lateSun, diffuseSky;'+ParkFinish.declarations+HeritageGrounds.declarations+HeritageRain.declarations,
+        lighting:(surface ? lighting : '')+(scenery?.lighting||'')+flood, film
       });
     }
     return landscape;

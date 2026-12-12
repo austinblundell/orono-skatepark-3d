@@ -11,6 +11,11 @@
   const world = (u, y, w) => [(u - 810) * 0.07618, y - 324, (w - 355) * 0.07618];
   const views = {
     whole: ['Whole park'],
+    skate: ['Across the pyramid', [-10.3,2.05,7], [7,.45,-6], 53],
+    landing: ['Stair landing', [13.17,1.27,7.77], [17.34,.93,3.82], 50],
+    ground: ['East deck', [21.6,2.55,4.78], [11.58,1,4.13], 46],
+    corner: ['At the deep end', [-42.35,2.52,9.7], [-35.3,.4,8.7], 53],
+    along: ['Along the plaza', [-21,2.1,-1], [-.4,.38,.6], 49],
     plaza: ['Central plaza', world(685, 332.7, 480), world(875, 324.4, 332), 47],
     bowl: ['West bowl', world(488, 335.0, 570), world(366, 324.1, 419), 48],
     east: ['East court', world(1168, 333.1, 477), world(1347, 325.0, 258), 49],
@@ -89,7 +94,10 @@
   function updateWeather() {
     const aerial = mode === 'aerial';
     if (atmosphere) atmosphere.dome.visible = !aerial;
-    if (landscape) landscape.trees.visible = !aerial;
+    if (landscape) {
+      landscape.trees.visible = !aerial;
+      landscape.lights.visible = light === 'night' && !aerial;
+    }
     scene.background = new T.Color(aerial ? 0xdde3dc : 0xbcd4ea);
     const tint = {day:0xcddce6, late:0xeac9a7, soft:0xc2cbd1, night:0x394253}[light];
     const density = light === 'night' ? .0075 : light === 'soft' ? .00445 : .00385;
@@ -524,10 +532,10 @@
       try { landscape = HeritageDaylight.install(T, renderer, scene, model, atlas); }
       catch (error) { console.warn('Using live shadows', error); }
     }
-    try {
-      const selected = localStorage.getItem(storeKey);
-      lightScene(Object.hasOwn(HeritageDaylight.presets, selected) ? selected : 'day', false);
-    } catch { lightScene('day', false); }
+    const query=new URLSearchParams(location.search);
+    let selected=query.get('light');
+    if (!selected) try { selected=localStorage.getItem(storeKey); } catch {}
+    lightScene(Object.hasOwn(HeritageDaylight.presets, selected) ? selected : 'day', false);
     options();
     $('orbit').onclick = () => setView('whole');
     $('aerial').onclick = () => setView('aerial');
@@ -562,7 +570,8 @@
       draw();
     });
     size();
-    setView('whole');
+    const initial=query.get('view');
+    setView(Object.hasOwn(views,initial) ? initial : 'whole');
     $('loading').hidden = true;
     isReady = true;
     connect();
