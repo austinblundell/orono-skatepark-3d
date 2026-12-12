@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import worker from './worker.mjs';
+import {sessionCookie} from './review-auth.mjs';
 
 test('anonymous creation, movement, approval lock and retries', async t => {
   const issues = [];
@@ -81,4 +82,22 @@ test('visitors propose moves for built-in and approved crowns; only the owner ca
     assert.deepEqual(read().point, move.point);
   }
   assert.equal((await submit({...request, id: 'unknown-crown'})).status, 400);
+});
+
+test('the voting report requires a private session and allows same-origin video', async () => {
+  const queue = {fetch: () => Response.json({}, {headers: {'Access-Control-Allow-Origin': '*'}})};
+  const env = {REVIEW_PASSWORD: 'test', CLIP_QUEUE: {idFromName: () => 1, get: () => queue}};
+  const read = (path, headers) => worker.fetch(new Request('https://park.test/review/voting' + path, {headers}), env);
+  const owner = {Cookie: (await sessionCookie(env.REVIEW_PASSWORD)).split(';')[0]};
+  const review = await worker.fetch(new Request('https://park.test/review', {headers: owner}), env);
+  assert.match(await review.text(), /href="\/review\/voting"/);
+  for (const path of ['', '.js', '/list']) {
+    assert.equal((await read(path)).status, path ? 401 : 303);
+    const response = await read(path, owner);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'), null);
+    if (!path) assert.match(response.headers.get('Content-Security-Policy'), /media-src 'self';/);
+    if (path === '.js') new Function(await response.text()); // Parse the browser script without running it.
+  }
 });

@@ -308,6 +308,39 @@ test('the crown goes to the best scored clip at the spot, never an unscored one'
   assert.deepEqual([clips[other].status, clips[other].alone, clips[other].byDefault], ['crown', true, false]);
 });
 
+test('private voting history links picks to profiles, even when names match, without exposing tokens', async t => {
+  const {publish, profile, pairId, board, call} = setup(t);
+  const a = publish('rail', 'Boardslide', 'Ana'), b = publish('gap', 'Ollie', 'Ben');
+  const voters = await Promise.all([profile('Alex'), profile('Alex'), profile('Alex')]);
+  const matchup = pairId(a, b);
+  for (const [i, clip] of [a, b].entries()) {
+    assert.equal((await call('/votes/ballot', {token: voters[i].token, matchup, clip})).status, 200);
+  }
+  const {data: list} = await call('/review/voting/list');
+  const [pair] = list.matchups;
+  assert.deepEqual(pair.ballots.map(v => [v.voter, pair[v.pick]]), [[voters[0].voter.id, a], [voters[1].voter.id, b]]);
+  assert.deepEqual(voters.map(v => list.voters.find(p => p.id === v.voter.id).ballots), [1, 1, 0]);
+  assert.ok(!JSON.stringify(list).includes('token'));
+  const publicData = JSON.stringify(await board());
+  for (const v of voters) assert.ok(!publicData.includes(v.voter.id));
+});
+
+test('the owner can inspect older votes and profiles beyond the former list limits', async t => {
+  const {db, publish, call, pairId} = setup(t);
+  const ids = Array.from({length: 26}, (_, i) => publish('ledge', 'Ollie', 'Skater ' + i));
+  let count = 0;
+  for (const [i, a] of ids.entries()) for (const b of ids.slice(i + 1)) {
+    const id = 'v' + ++count;
+    db.prepare('INSERT INTO voters (id,name,token,created) VALUES (?,?,?,?)').run(id, id, id, count);
+    db.prepare("INSERT INTO matchup_votes (matchup,voter,pick,created) VALUES (?,?,'b',?)").run(pairId(a, b), id, count);
+  }
+  const {data} = await call('/review/voting/list');
+  assert.equal(data.voters.length, count);
+  assert.equal(data.matchups.length, count);
+  assert.equal(data.matchups[0].latest, count);
+  assert.equal(data.matchups.at(-1).ballots[0].voter, 'v1');
+});
+
 test('test profiles can no longer be made, and a reset clears every vote', async t => {
   const {q, db, publish, votes, board, stored} = setup(t);
   const first = publish('manny-pad', 'Kickflip', 'Ana');

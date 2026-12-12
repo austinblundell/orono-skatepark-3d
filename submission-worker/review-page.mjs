@@ -13,6 +13,7 @@ button[type=submit]{background:#f6cd64;color:#211c10;border-color:#f6cd64}
 form{align-items:end}form label{display:grid;gap:.25rem}input{box-sizing:border-box;width:8rem}input[name=trick]{width:min(18rem,100%)}
 #status{color:#f6cd64;min-height:1.5em}summary{cursor:pointer}small{color:#cbd0c4}
 </style><main><header><h1>Crown clip review</h1><div class="tools">
+<a href="/review/voting" style="color:#f6cd64">Crown voting</a>
 <button id="refresh">Refresh</button><button id="intake" disabled></button></div></header>
 <p id="status" role="status">Loading clips…</p><section aria-label="Score pending review" id="pending"></section>
 <details><summary>Published clips</summary><section id="scored"></section></details></main>

@@ -9,7 +9,7 @@ function page(content, script = false) {
   return new Response(content, {headers: {
     'Content-Type': script ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8',
     'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
-    'Content-Security-Policy': "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"}});
+    'Content-Security-Policy': "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; media-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"}});
 }
 
 function network(request) {

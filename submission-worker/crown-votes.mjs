@@ -501,14 +501,18 @@ export class CrownVotes {
       high: pointsOf(theta[i] + likely * spread[i]), start: this.startOf(model, i)}));
     const matchups = this.sql.exec(`SELECT m.id, m.a, m.b, m.aTrick, m.bTrick, m.aSkater, m.bSkater, m.aSpot, m.bSpot,
         a.trick AS aTrickNow, b.trick AS bTrickNow, a.skater AS aSkaterNow, b.skater AS bSkaterNow,
-        a.spotName AS aSpotNow, b.spotName AS bSpotNow, (SELECT MAX(created) FROM matchup_votes v WHERE v.matchup=m.id) AS latest
+        a.spotName AS aSpotNow, b.spotName AS bSpotNow, v.latest
       FROM matchups m LEFT JOIN clips a ON a.id=m.a LEFT JOIN clips b ON b.id=m.b
-      WHERE EXISTS (SELECT 1 FROM matchup_votes v WHERE v.matchup=m.id) ORDER BY latest DESC LIMIT 300`).toArray();
-    const ballots = this.sql.exec(`SELECT m.matchup, m.pick, m.created, v.name, v.tester FROM matchup_votes m
-      LEFT JOIN voters v ON v.id=m.voter ORDER BY m.created`).toArray();
-    const voters = this.sql.exec(`SELECT v.id, v.name, v.tester, v.created, (SELECT COUNT(*) FROM matchup_votes m WHERE m.voter=v.id) AS ballots
-      FROM voters v ORDER BY v.created DESC LIMIT 200`).toArray();
-    return {clips: scores, matchups: matchups.map(m => ({...m, ballots: ballots.filter(b => b.matchup === m.id)})), voters,
+      JOIN (SELECT matchup, MAX(created) AS latest FROM matchup_votes GROUP BY matchup) v ON v.matchup=m.id
+      ORDER BY v.latest DESC, m.id DESC`).toArray();
+    // The owner's history must include every ballot, even for older pairs and names shared by several profiles.
+    const byPair = new Map(matchups.map(m => [m.id, {...m, ballots: []}]));
+    const ballots = this.sql.exec(`SELECT m.matchup, m.voter, m.pick, m.created, v.name, v.tester FROM matchup_votes m
+      LEFT JOIN voters v ON v.id=m.voter ORDER BY m.created, m.rowid`).toArray();
+    for (const vote of ballots) byPair.get(vote.matchup)?.ballots.push(vote);
+    const voters = this.sql.exec(`SELECT v.id, v.name, v.tester, v.created, COUNT(m.matchup) AS ballots
+      FROM voters v LEFT JOIN matchup_votes m ON m.voter=v.id GROUP BY v.id ORDER BY v.created DESC, v.id`).toArray();
+    return {clips: scores, matchups: [...byPair.values()], voters,
       rules: {scoredAt, settledAt, votesPerClipEach, startPoints: provisionalPoints}};
   }
 
