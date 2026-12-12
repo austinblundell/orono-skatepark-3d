@@ -5,7 +5,7 @@ export {
   ACESFilmicToneMapping, NeutralToneMapping, EquirectangularReflectionMapping, PCFSoftShadowMap, LoadingManager,
   TextureLoader, FogExp2, RepeatWrapping, LinearFilter, LinearMipmapLinearFilter,
   Vector2, Object3D, Matrix3, Quaternion, PlaneGeometry, BackSide, FrontSide, AdditiveBlending,
-  ShaderMaterial, HalfFloatType, WebGLRenderTarget, CubeCamera, WebGLCubeRenderTarget,
+  ShaderMaterial, HalfFloatType, DepthTexture, UnsignedIntType, WebGLRenderTarget, CubeCamera, WebGLCubeRenderTarget,
   NoColorSpace, UnsignedByteType, DataTexture, ColorManagement
 } from 'three';
 export { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';

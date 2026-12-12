@@ -28,7 +28,7 @@
     coping: ['Coping detail', [-39.92, 2.36, 9.72], [-42.18, 1.18, 11.6], 46],
     tile: ['Pool tile detail', [-41.31, 1.43, 10.92], [-42.52, 1.18, 10.59], 46],
   };
-  let renderer, scene, camera, planCam, model, controls, gltf, ktx, atmosphere, landscape, sun, hemi;
+  let renderer, scene, lens, camera, planCam, model, controls, gltf, ktx, atmosphere, landscape, sun, hemi;
   let mode = 'orbit',
     current = 'whole',
     shot = null,
@@ -171,7 +171,11 @@
   function reflectWetGround(cam) {
     landscape?.mirrors?.update(cam, light === 'night' && mode !== 'aerial', prefersPhone.matches);
   }
-  function renderScene() {
+  function present(cam,refresh=true) {
+    if(lens && mode==='orbit')lens.render(cam,refresh,false,light==='night');
+    else renderer.render(scene,cam);
+  }
+  function renderScene(refresh=true) {
     const cam = activeCamera(), photo = $('photo');
     reflectWetGround(cam);
     const split = mode === 'aerial' && !photo.hidden && photo.complete && photo.naturalWidth
@@ -188,7 +192,7 @@
       }
       renderer.setScissorTest(false);
     } else {
-      renderer.render(scene, cam);
+      present(cam,refresh);
     }
     markers.render(renderer, cam);
   }
@@ -207,6 +211,7 @@
     requestAnimationFrame((now) => {
       scheduled = false;
       if (!model || contextLost || document.hidden) return;
+      const refresh=viewDirty;
       if (viewDirty) {
         viewDirty = false;
         if (mode === 'orbit' && controls.enabled) controls.update();
@@ -220,7 +225,7 @@
         $('needle').style.transform = 'rotate(' + Math.atan2(north.dot(right), north.dot(up)) + 'rad)';
       }
       const spinning = markers?.spin(now, !reducedMotion.matches && !crowns.boardOpen);
-      renderScene();
+      renderScene(refresh);
       if (spinning && !scheduled) spinTimer = setTimeout(scheduleFrame, Math.max(0, 1000 / 24 - (performance.now() - now)));
     });
   }
@@ -487,6 +492,7 @@
     renderer.shadowMap.type = T.PCFSoftShadowMap;
     renderer.shadowMap.autoUpdate = false;
     scene = new T.Scene();
+    lens = ParkLens.create(T, renderer, scene);
     camera = new T.PerspectiveCamera(42, 1, 0.035, 470);
     planCam = new T.OrthographicCamera(
       (-1620 * 0.07618) / 2,
@@ -597,6 +603,7 @@
       e.preventDefault();
       contextLost = true;
       landscape?.mirrors?.clear();
+      lens?.reset();
       clearTimeout(spinTimer);
       markers.spin(0, false);
       $('loading').hidden = false;

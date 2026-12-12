@@ -9,7 +9,7 @@
   const offsets = {street:[5,-46],bowl:[9,-27],mini:[18,32],ditch:[-29,-22],yard:[-14,31]};
   let zone = "all", plan = false, labels = true, measuring = false, selection = null;
   let camera, controls, scene, renderer, light, sky, bounce, map, modelBytes, frame = 0;
-  let atmosphere,ground,mapCamera, videoCamera, activeShot=null, detailRow=null;
+  let lens,atmosphere,ground,mapCamera, videoCamera, activeShot=null, detailRow=null;
   let custom = [], pointerDown = null, dragMax = 0, moved = false;
   const groups = new Map(), meshLists = new Map(), vertexLists = new Map();
   const labelButtons = new Map();
@@ -668,17 +668,21 @@
     if(!map||frame||document.hidden||renderer.getContext().isContextLost())return;
     frame=requestAnimationFrame(draw);
   }
+  function present(active,dirty=true){
+    atmosphere?.prepare(active,zone,plan);
+    if(lens)lens.render(active,dirty,zone!=='yard',false);
+    else renderer.render(scene,active);
+  }
   function draw(now){
     frame=0;
-    const active=camera;
+    const active=camera,refresh=viewDirty;
     if(viewDirty){
       viewDirty=false;active.updateMatrixWorld();
       overlays();
       layoutCrowns();
     }
     const spinning=markers?.spin(now,!reducedMotion.matches&&!document.querySelector("dialog[open]"));
-    atmosphere?.prepare(active,zone,plan);
-    renderer.render(scene,active);
+    present(active,refresh);
     markers?.render(renderer,active);
     if(spinning)spinTimer=setTimeout(scheduleFrame,Math.max(0,1000/24-(performance.now()-now)));
   }
@@ -758,6 +762,7 @@
     renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
     scene=new T.Scene();scene.background=new T.Color(0xe4e3db);
     surroundings();
+    lens=ParkLens.create(T,renderer,scene);
     const yard=SkateYard.create(T,scene,renderer,invalidate);
     mapCamera=new T.OrthographicCamera(-1,1,1,-1,.08,420);
     videoCamera=new T.PerspectiveCamera(45,1,.025,420);camera=mapCamera;

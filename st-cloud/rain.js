@@ -134,6 +134,11 @@ window.HeritageRain = (() => {
           float glass=exp(-d*d*592.)*.776;
           float streak=exp(-abs(ray.x)*5.-abs(ray.y)*211.)*.275;
           float halo=(soft+glass+streak)*(1.-smoothstep(.59,1.,d))*intensity;
+          // The display path blends into sRGB, the HDR target into linear
+          // light. Deliver the same falloff to both.
+          #ifndef TONE_MAPPING
+            halo=pow(max(0.,halo),1.62)*.64;
+          #endif
           gl_FragColor=vec4(vec3(1.,.947,.864),halo);
         }`
     });
