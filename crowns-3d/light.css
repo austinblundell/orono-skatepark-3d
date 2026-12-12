@@ -78,3 +78,6 @@ a.btn { color: var(--paper); }
 #tools button.ps-tool:hover { background: #e3e7df; }
 #tools button.ps-tool[aria-pressed=true] { background: #2b4139; color: #fff; }
 @media (max-width: 650px) { #tools { top: 12px; right: 10px; } }
+
+/* 2026-12-11 (user): no "Opens Google's own page…" line and no park note under the Google Maps button. */
+.park p.gmaps-note, .park p.park-note { display: none !important; }
