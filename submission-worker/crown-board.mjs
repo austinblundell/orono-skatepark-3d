@@ -6,6 +6,7 @@ import {isOwner, sign} from './review-auth.mjs';
 
 export const maxCrownsPerPark = 100;
 export const flagsToHide = 3;
+const removedCrowns = ['75fbb9296715b0d1', '8ff4c59ba49b57c8'];
 const reasons = ['not-an-obstacle', 'duplicate', 'wrong-spot', 'bad-name'];
 const parkId = /^[a-z0-9][a-z0-9-]{0,119}$/;
 const crownId = /^[0-9a-f]{16}$/;
@@ -37,6 +38,12 @@ export class CrownBoard {
       );`);
     if (!this.sql.exec('PRAGMA table_info(crowns)').toArray().some(column => column.name === 'shape')) {
       this.sql.exec('ALTER TABLE crowns ADD COLUMN shape TEXT');
+    }
+    // Test crowns the owner asked to take off (2026-12-11): Wallington, NJ and Point Roberts, WA back to no crowns.
+    // Ids are random, so removing these exact ones on every start never touches a later crown.
+    for (const id of removedCrowns) {
+      this.sql.exec('DELETE FROM flags WHERE crown=?', id);
+      this.sql.exec('DELETE FROM crowns WHERE id=?', id);
     }
   }
 
