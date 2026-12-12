@@ -155,27 +155,15 @@ async function start() {
   };
   let sharedCounts = null;
   let refreshPopup;
+  // Every park's popup has the gold button (user, 2026-12-11): "See the N crowns", or "Add crowns" when it has
+  // none, with no line of text under it. Hand-built parks open their own page; the rest open the Google 3D page.
+  // Machine-placed crowns count only at the MobCrownParks; rider crowns count everywhere.
   const crownPart = p => {
-    // Machine-placed crowns show only at the MobCrownParks; riders can add crowns at any park.
-    if (!window.MobCrownParks.has(p.p3d)) {
-      if (!p.p3d) return "";
-      const shared = sharedCounts?.[p.p3d] || 0;
-      if (shared) return `<a class="cta" href="${crownPage(p)}">${shared === 1 ? "See 1 crown" : `See the ${shared} crowns`}</a>` +
-        `<div class="by">Placed by riders</div>`;
-      return `<a href="${crownPage(p)}">View park in 3D</a> · <a href="${crownPage(p, true)}">Add crowns</a>`;
-    }
-    const shared = sharedCounts?.[p.p3d] || 0;
-    const total = p.crowns + shared;
-    const community = shared ? `${shared} community crown${shared === 1 ? "" : "s"} placed by riders` : "";
-    // Parks mapped by hand have their own 3D page with clips and leaderboards.
-    const onPage = p.crowns + modelCrowns(p, sharedCounts);
-    if (p.page) return `<a class="cta" href="${p.page}">${onPage ? (onPage === 1 ? "See 1 crown" : `See the ${onPage} crowns`) : "Open the 3D park · Add crowns"}</a><div class="by">Mapped by hand by Make or Bail · clips and leaderboards</div>` +
-      (shared ? `<a href="${crownPage(p)}">${community}</a>` : "");
     if (!p.p3d) return "";
-    if (total) return `<a class="cta" href="${crownPage(p)}">${total === 1 ? "See 1 crown" : `See the ${total} crowns`}</a>` +
-      `<div class="by">${community || (p.by === "hand" ? "Placed by Make or Bail" : "Placed by computer from air photos · not yet confirmed by riders")}</div>`;
-    if (!sharedCounts) return `<a class="cta" href="${crownPage(p)}">View or add crowns</a>`;
-    return `<a class="cta quiet" href="${crownPage(p, true)}">No crowns yet · Add crowns</a>`;
+    const ours = window.MobCrownParks.has(p.p3d) ? p.crowns : 0;
+    const total = p.page ? ours + modelCrowns(p, sharedCounts) : ours + (sharedCounts?.[p.p3d] || 0);
+    const href = p.page || crownPage(p, !total);
+    return `<a class="cta" href="${href}">${total ? (total === 1 ? "See 1 crown" : `See the ${total} crowns`) : "Add crowns"}</a>`;
   };
   const open = x => {
     const far = map.getZoom() < DOTS_BELOW;
