@@ -4,12 +4,12 @@ window.HeritageDaylight = (() => {
   'use strict';
   const presets = {
     day: {
-      dir: [.551, .789334, .270], colour: 0xffe6c9, power: 3.68,
-      sky: 0xbedcff, ground: 0xd6ba99, fill: .62, env: .62, exposure: .985,
+      dir: [.551, .789334, .270], colour: 0xffe6c9, power: 3.24,
+      sky: 0xdceaff, ground: 0xd6ba99, fill: .713, env: .654, exposure: .936,
     },
     late: {
-      dir: [.90, .31, -.32], colour: 0xffad65, power: 4.65,
-      sky: 0xb1caff, ground: 0xd5a684, fill: .48, env: .46, exposure: 1.07,
+      dir: [.90, .31, -.32], colour: 0xffba76, power: 4.16,
+      sky: 0xd7e5ff, ground: 0xd5a684, fill: .58, env: .51, exposure: 1.00,
     },
     soft: {
       dir: [.28, 1.48, -.55], colour: 0xfff6ea, power: .39,
@@ -27,7 +27,7 @@ window.HeritageDaylight = (() => {
     float contact = smoothstep(0.,1.,transferLight.g);
     float skyVisibility = .048+.952*pow(transferLight.g,1.62);
     float direct = mix(sunVisibility, mix(.27,1.,contact),diffuseSky);
-    vec3 skylight = mix(vec3(.78,.91,1.17),vec3(.75,.845,1.12),lateSun);
+    vec3 skylight = mix(vec3(.925,.964,1.04),vec3(.945,.948,1.08),lateSun);
     // The ground returns warm light, even on vertical cuts hidden from the sky.
     reflectedLight.indirectDiffuse *= skyVisibility * mix(skylight,vec3(.925,.97,1.055),diffuseSky);
     reflectedLight.indirectSpecular *= mix(.12,1.,skyVisibility);
@@ -42,7 +42,33 @@ window.HeritageDaylight = (() => {
     uniforms.lateSun.value = Number(id === 'late');
     uniforms.diffuseSky.value = Number(id === 'soft');
   }
-  function install(T,renderer,model,atlas) {
+  // Preserve measured court boundaries. The pink, sand and untinted panels
+  // already have separate survey colours, so classify before lighting.
+  const tint=`
+    vec3 ink = diffuseColor.rgb;
+    float pink = smoothstep(.17,.34,1.-ink.g/max(ink.r,.001));
+    float warm = smoothstep(.04,.125,1.-ink.b/max(ink.r,.001));
+    vec3 natural = vec3(.785,.769,.747);
+    vec3 sand = vec3(.87,.793,.69);
+    vec3 brick = vec3(.819,.561,.394);
+    diffuseColor.rgb *= mix(mix(natural,sand,warm),brick,pink);
+  `;
+  const tintClay=`
+    diffuseColor.rgb *= vec3(.873,.518,.37);
+  `;
+  function coat(m) {
+    const name=m.name;
+    if (/^(Brushed steel|Coping ·|Rail ·|Graphite enamel|Black plate)/.test(name)) return 'metal';
+    if (/^(Rose stamped)/.test(name)) return 'terracotta';
+    if (/^(Court ·|Bowl · dry|Plaza \||Cut concrete|Transition \|)/.test(name)) return 'trowel';
+    if (/^(Form-cast|Exposed aggregate|Formwork|Grey granite|Pool · site|Pool · plaster|Seat ·|West |Pavilion · herringbone|Pool · chalked)/.test(name)) return 'stone';
+    return 'plain';
+  }
+  async function load(T){
+    const [atlas,maps]=await Promise.all([ParkLight.load(T,'lighting/cloud'),ParkFinish.load(T,'lighting/','cloud')]);
+    return {atlas,maps};
+  }
+  function install(T,renderer,model,{atlas,maps}) {
     const meshes = atlas.bind(model);
     renderer.toneMapping = T.ACESFilmicToneMapping;
     for (const mesh of meshes) {
@@ -53,12 +79,17 @@ window.HeritageDaylight = (() => {
         m.aoMapIntensity = .12;
       }
       if (!m.isMeshStandardMaterial) continue;
+      const kind=coat(m);
+      const layer=ParkFinish.layer(kind==='trowel'||kind==='terracotta'?'stone':kind);
+      if(kind==='trowel')layer.albedo=tint+layer.albedo;
+      if(kind==='terracotta')layer.albedo=tintClay+layer.albedo;
       ParkLight.patch(m, {
-        key:'heritage', transfer:surface ? atlas.illumination : null,
-        uniforms, declarations:'uniform float lateSun, diffuseSky;',
+        ...layer,
+        key:'heritage/'+kind, transfer:surface ? atlas.illumination : null,
+        uniforms:{...uniforms,...maps}, declarations:'uniform float lateSun, diffuseSky;'+ParkFinish.declarations,
         lighting:surface ? lighting : '', film
       });
     }
   }
-  return {install, setLight, presets};
+  return {load, install, setLight, presets};
 })();

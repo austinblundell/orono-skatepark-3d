@@ -494,7 +494,7 @@
       skyImage = t;
     });
     lightScene('day', false);
-    const lighting = ParkLight.load(T, 'lighting/cloud').catch(error => { console.warn(error); return null; });
+    const lighting = HeritageDaylight.load(T).catch(error => { console.warn(error); return null; });
     const response = await fetch(path + 'park.glb.gz');
     if (!response.ok) throw Error('Model download failed (' + response.status + ').');
     const packed = new Uint8Array(await response.arrayBuffer());
