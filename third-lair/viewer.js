@@ -726,7 +726,7 @@
   document.addEventListener("close",invalidate,true);
   reducedMotion.addEventListener("change",invalidate);
   async function readModel(mobile = false) {
-    const response=await fetch(mobile ? "terrain-mobile.glb.gz" : "terrain.glb.gz?v=fast1");
+    const response=await fetch(mobile ? "terrain-mobile.glb.gz" : "terrain.glb.gz?v=jpg2");
     if(!response.ok)throw Error("The terrain is unavailable.");
     return ParkLight.readBinary(response);
   }

@@ -84,7 +84,7 @@ window.MobPrefetch = (() => {
       addLink('prefetch', 'st-cloud/scene/runtime.js?v=studio1', 'script');
     } else if (id === 'third-lair') {
       addLink('prefetch', 'third-lair/', 'document');
-      addLink('prefetch', full ? 'third-lair/terrain.glb.gz?v=fast1' : 'third-lair/terrain-mobile.glb.gz', 'fetch');
+      addLink('prefetch', full ? 'third-lair/terrain.glb.gz?v=jpg2' : 'third-lair/terrain-mobile.glb.gz', 'fetch');
       addLink('prefetch', 'st-cloud/scene/runtime.js?v=studio1', 'script');
     }
   }
