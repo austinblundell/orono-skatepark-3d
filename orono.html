@@ -251,7 +251,7 @@ body.map-full #app { grid-template-rows: 0 0 minmax(0, 1fr); }
       <div id="loading">Loading…</div>
       <!-- 2026-12-11 (user): Labels shows only at 3rd Lair; this switch (crown names) stays in the code, hidden and off. -->
       <div class="ps-tools" hidden><div class="ps-group"><button class="ps-tool" id="psLabels" aria-pressed="false" title="Show crown names">Labels<span class="ps-switch" aria-hidden="true"></span></button></div></div>
-      <div class="ps-bottom"><div class="ps-group"><button class="ps-tool" id="psCrowns" aria-pressed="true" title="Show or hide crowns">Crowns<span class="ps-switch" aria-hidden="true"></span></button><button class="ps-tool ps-icon" id="psFull" aria-pressed="false" aria-label="Fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/></svg></button></div></div>
+      <div class="ps-bottom"><div class="ps-group"><button class="ps-tool" id="psRain" aria-pressed="false" title="Rain-darkened concrete and puddles" hidden>After rain<span class="ps-switch" aria-hidden="true"></span></button><button class="ps-tool" id="psCrowns" aria-pressed="true" title="Show or hide crowns">Crowns<span class="ps-switch" aria-hidden="true"></span></button><button class="ps-tool ps-icon" id="psFull" aria-pressed="false" aria-label="Fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/></svg></button></div></div>
     </div>
     <section id="photos" hidden>
       <div class="ph-head"><b id="phName"></b><span class="spacer"></span><button class="icon" id="phPrev" title="Previous photo ([)">‹</button><button class="icon" id="phNext" title="Next photo (])">›</button><button class="icon" id="phClose" title="Close (P)">×</button></div>
@@ -276,6 +276,7 @@ body.map-full #app { grid-template-rows: 0 0 minmax(0, 1fr); }
 <script src="surfaces.js"></script>
 <script src="lightmaps.js"></script>
 <script src="finishes.js"></script>
+<script src="rain.js"></script>
 <script>window.PARK_DATA = {"astra-6.2-max-textured": {"url": "park.glb", "bytes": 53460088, "notes": "Orono Park Skate Park in Elk River, Minnesota. Dimensions are in metres. The tree panorama uses Autumn Park from Poly Haven (CC0)."}}</script>
 <script>
 // If the viewer's module never starts (no network for the three.js CDN), say so instead of leaving a blank page.
@@ -611,6 +612,7 @@ function evenSheen(mt, share) {
         roughnessFactor = mix( uSheenMean, roughnessFactor, uSheenKeep );`);
   });
 }
+const rain = canFilm ? OronoRain(THREE, { renderer, scene, rework, creaseShade }) : null;
 const finishLoad = OronoFinishes(THREE, { renderer, rework, sunDir, skyColour: SKY_COLOUR, canFilm });
 function tuneMaterial(mt, look, finishes) {
   for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
@@ -625,6 +627,7 @@ function tuneMaterial(mt, look, finishes) {
   if (mt.name === 'turf_blades') mt.color.multiplyScalar(.65);
   shadeCreases(mt);
   finishes.apply(mt);
+  rain?.apply(mt);
 }
 
 // ---------------------------------------------------------------- models
@@ -1123,10 +1126,10 @@ function placePerson() {
   person.position.set(t.x, g ?? 0, t.z);
 }
 
-const toggles = { film: canFilm, land: false, shadows: true, wire: false, backfaces: false, grid: false, person: false, names: true };
+const toggles = { film: canFilm, rain: !!rain && qs.get('weather') === 'rain', land: false, shadows: true, wire: false, backfaces: false, grid: false, person: false, names: true };
 const TOGGLES = [
   ...(canFilm ? [['film', 'Film look (shaded creases, glow)']] : []), ['land', 'Paths, trees and lakeshore'],
-  ['shadows', 'Shadows'], ['wire', 'Wireframe'], ['backfaces', 'Show back faces'],
+  ...(rain ? [['rain', 'After rain']] : []), ['shadows', 'Shadows'], ['wire', 'Wireframe'], ['backfaces', 'Show back faces'],
   ['grid', 'Ground grid (1 m squares)'], ['person', 'Person for scale (1.75 m)'], ['names', 'Part names on hover'],
 ];
 function applyToggle(k) {
@@ -1333,6 +1336,10 @@ function render() {
   if (film) {
     const backdrop = scene.background;
     scene.background = null;
+    const wet = toggles.rain && single && dome.visible && !toggles.wire && !viewer.replay?.state.open;
+    const dirty = shadowsDirty;
+    if (wet) { show(views[0]); shadows(); }
+    rain?.update(persp, wet, dirty);
     const creases = toggles.film && single;
     if (creases) { show(views[0]); shadows(); film.shade(); }
     creaseShade.uCreaseOn.value = creases ? 1 : 0;
@@ -1806,6 +1813,10 @@ function wireUI() {
   MobParkShell.picker($('#parkPick'), 'orono');
   MobParkShell.toggle($('#psLabels'), null, on => { $('#stage').classList.toggle('labels-on', on); }, false);
   MobParkShell.toggle($('#psCrowns'), 'mob:park:crowns', on => { $('#stage').classList.toggle('crowns-off', !on); needsRender = true; });
+  if (rain) {
+    $('#psRain').hidden = false;
+    MobParkShell.toggle($('#psRain'), null, on => { toggles.rain = on; needsRender = true; }, toggles.rain);
+  }
   MobParkShell.fullscreen($('#psFull'), () => resize());
 }
 
