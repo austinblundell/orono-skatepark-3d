@@ -11,8 +11,8 @@
   photos) and the <script> tags that bring in each model (viewer/data/<slug>.js holds the .glb as base64 and the
   model's notes) and the sky (viewer/data/sky.js, from viewer/sky.py), so the page opens straight from disk without
   a server. three.js comes from jsDelivr.
-  Models open against the painted horizon, lit by the photographed afternoon sky. Each entry supplies its
-  daylight colour corrections (`look`). The panorama and grass outside the model are separate display options.
+  The default environment uses measured sun and sky from a single HDR panorama. The painted horizon
+  and the cutaway are still available for inspection.
 -->
 <style>
 :root {
@@ -226,8 +226,8 @@ body.map-full #app { grid-template-rows: 0 0 minmax(0, 1fr); }
         <section data-pane="model">
           <div class="sect" id="environmentLabel">Background</div>
           <div id="environment" role="radiogroup" aria-labelledby="environmentLabel">
-            <label class="tog"><input type="radio" name="environment" value="plain" checked>Plain horizon</label>
-            <label class="tog"><input type="radio" name="environment" value="panorama">360° tree panorama</label>
+            <label class="tog"><input type="radio" name="environment" value="plain">Plain horizon</label>
+            <label class="tog"><input type="radio" name="environment" value="panorama" checked>360° tree panorama</label>
           </div>
           <div id="info"></div><div id="toggles"></div>
         </section>
@@ -336,7 +336,7 @@ try {
 const stage = $('#stage'), canvas = $('#c'), labelsEl = $('#labels'), tip = $('#tip');
 // Drawing "on film" (see the film section) keeps brightness as real numbers until the last step, which needs a
 // graphics card that can draw into that kind of picture. Nearly all can. ?film=off draws straight to the screen.
-const EXPOSURE = 1.1;   // how long the camera's shutter stays open, in effect: sunlit concrete lands near sRGB 190
+const EXPOSURE = 1.04;   // how long the camera's shutter stays open, in effect: sunlit concrete lands near sRGB 190
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 const canFilm = qs.get('film') !== 'off' && (renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'));
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -345,7 +345,7 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.shadowMap.autoUpdate = false;   // the park stands still: shadows are redrawn when something changes, not every frame
 renderer.setClearColor(0x000000, 0);
-const MAX_ANISO = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+const MAX_ANISO = Math.min(16, renderer.capabilities.getMaxAnisotropy());
 
 const scene = new THREE.Scene();
 function paintedSky() {
@@ -436,7 +436,7 @@ const BOUNCE = [0.33, 0.315, 0.29];
 // A clear sky's light is strongly blue, and on its own it turns every shadow electric blue. Real shade also
 // catches warm light bounced around off everything the sun hits, and in photographs of this park the shadows on
 // the concrete are a soft blue-grey. So the sky's light keeps only this much of its colour.
-const SKY_COLOUR = 0.45;
+const SKY_COLOUR = 0.73;
 const LUMA = [0.2126, 0.7152, 0.0722], luma = c => c[0] * LUMA[0] + c[1] * LUMA[1] + c[2] * LUMA[2];
 function skyLight() {
   const c = document.createElement('canvas'); c.width = 1024; c.height = 512;
@@ -475,26 +475,30 @@ renderer.toneMappingExposure = EXPOSURE;
 const sun = new THREE.DirectionalLight(new THREE.Color().fromArray(SKY.sun.color), SKY.sun.light);
 sun.castShadow = true;
 sun.shadow.mapSize.set(4096, 4096);
-sun.shadow.bias = -0.0004;
-sun.shadow.normalBias = 0.03;
+sun.shadow.bias = -0.000075;
+sun.shadow.normalBias = 0.009;
 scene.add(sun, sun.target);
 let litBox = null, shadowsDirty = true;
 function fitSun(box = litBox) {
   if (!box) return;
   litBox = box;
-  // a quarter wider than the park, so the lamp posts' shadows land on the grass beyond it
-  const c = box.getCenter(new V3()), r = Math.max(5, box.getSize(new V3()).length() / 2) * (toggles.land ? 1.25 : 1);
+  // Fit in light space. The grass outside the cut has no casters of its own.
+  const c = box.getCenter(new V3()), r = Math.max(5, box.getSize(new V3()).length() / 2);
   sun.target.position.copy(c);
   sun.position.copy(c).addScaledVector(sunDir, r * 2);
   const sc = sun.shadow.camera;
-  sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.near = 0.1; sc.far = r * 4;
+  sc.position.copy(sun.position);
+  sc.lookAt(c);
+  sc.updateMatrixWorld();
+  const b = box.clone().applyMatrix4(sc.matrixWorldInverse).expandByScalar(1);
+  sc.left = b.min.x; sc.right = b.max.x; sc.top = b.max.y; sc.bottom = b.min.y;
+  sc.near = Math.max(0.1, -b.max.z); sc.far = -b.min.z + 4;
   sc.updateProjectionMatrix();
   sun.target.updateMatrixWorld();
   shadowsDirty = true;
 }
 // The sun's compass bearing: 180 is due south, 270 due west (up on the map is north). Turning the sun turns the
-// whole sky with it. Its height is the photographed sky's. It starts in the south-west (237), the angle picked
-// on 2026-12-03.
+// whole sky with it. Its elevation comes from the calibrated HDR panorama.
 const sunKey = 'orono-sun';
 let sunBearing;
 function aimSun(bearing) {
@@ -1137,7 +1141,7 @@ function setBackdrop(value) {
 //   glow      the sun and the brightest glints spread a little light around themselves, as in a lens.
 //   develop   bright areas roll off towards white instead of clipping. With the film look on, shadows lean a
 //             little cool and highlights warm, and the corners darken slightly. Fine grain stops the sky banding.
-const USUAL_VIEW = 0.22;   // what the light meter reads on an ordinary view of the park with the sun behind the camera
+const USUAL_VIEW = 0.26;   // what the light meter reads on an ordinary view of the park with the sun behind the camera
 function makeFilm() {
   const picture = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
   picture.scissorTest = true;
@@ -1197,15 +1201,17 @@ function makeFilm() {
       void main() {
         vec4 sampleColour = texture2D( tPicture, vUv );
         if ( sampleColour.a == 0.0 ) discard;
-        // A camera stops down when it is pointed at something bright and opens up in the shade. This goes part
-        // of the way: a view twice as bright as usual is exposed about a third less.
-        float open = clamp( pow( uUsual / exp( texture2D( tMetered, vec2( 0.5 ) ).r ), 0.55 ), 0.55, 1.5 );
+        // Hold the daylight exposure steady as the camera moves from bright
+        // concrete to a view framed by dark trees or the shelter.
+        float open = clamp( pow( uUsual / exp( texture2D( tMetered, vec2( 0.5 ) ).r ), 0.26 ), 0.84, 1.22 );
         vec3 c = ACESFilmicToneMapping( max( sampleColour.rgb / sampleColour.a, 0.0 ) * uWhite * open );
         if ( uLook > 0.5 ) {
           float l = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
-          c = mix( vec3( l ), c, 1.08 );
-          c *= mix( vec3( 0.97, 1.0, 1.04 ), vec3( 1.03, 1.0, 0.96 ), smoothstep( 0.05, 0.7, l ) );
-          c *= 1.0 - 0.16 * smoothstep( 0.6, 1.5, length( vUv - 0.5 ) * 2.0 );
+          // Keep paint and bark visible in the toe of the curve.
+          c = mix( vec3( l ), c, 1.06 );
+          c += ( vec3( 0.005, 0.007, 0.010 ) + 0.08 * c ) * ( 1.0 - smoothstep( 0.0, 0.18, l ) );
+          c *= mix( vec3( 0.98, 1.0, 1.025 ), vec3( 1.035, 1.0, 0.96 ), smoothstep( 0.05, 0.7, l ) );
+          c *= 1.0 - 0.105 * smoothstep( 0.6, 1.5, length( vUv - 0.5 ) * 2.0 );
         }
         c = sRGBTransferOETF( vec4( clamp( c, 0.0, 1.0 ), 1.0 ) ).rgb;
         gl_FragColor = vec4( c + ( grain( gl_FragCoord.xy ) - 0.5 ) / 255.0, sampleColour.a );
@@ -1817,8 +1823,12 @@ if (hasData && models.every(m => m.missing)) {
     dataMode = other; models = entries.map(e => pick(e)); active = pick(active.entry);
   }
 }
-buildTabs(); buildPhotos(); wireUI(); setBackdrop('plain');
-aimSun(qs.has('sun') ? +qs.get('sun') : store.get(sunKey, 237));
+buildTabs(); buildPhotos(); wireUI();
+const landscape = !!SKY.jpg && !SKY.picture && qs.get('background') !== 'plain';
+$('#environment input[value="' + (landscape ? 'panorama' : 'plain') + '"]').checked = true;
+setBackdrop(landscape ? 'panorama' : 'plain');
+toggles.land = landscape;
+aimSun(qs.has('sun') ? +qs.get('sun') : store.get(sunKey, 138));
 if (toggles.film) prepareFilm();
 buildToggles(); updateDataUI();
 updateHelp(); resize();
