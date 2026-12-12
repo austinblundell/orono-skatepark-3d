@@ -459,7 +459,7 @@ test('take clips for a rider-placed crown on the Google 3D page, named by the cr
   assert.deepEqual((await q.feed().json()).scores.map(c => c.spot), ['board:0123456789abcdef']);
 });
 
-test('with review off, a finished upload is live at once with the provisional score and sends no email', async t => {
+test('with review off, a finished upload is live at once with the provisional score and emails the owner a heads-up', async t => {
   const {q, db, reserve, put, storage} = setup(t, {});
   const mail = [];
   t.mock.method(globalThis, 'fetch', async (_, init) => { mail.push(init); return Response.json({id: 'sent'}); });
@@ -472,9 +472,30 @@ test('with review off, a finished upload is live at once with the provisional sc
   assert.deepEqual(await q.feed().json(), {pending: [], scores: [{id, spot: 'the-gap', skater: 'Clip skater', trick: 'Kickflip', points: 300, provisional: 1, created}]});
   const get = new Request('https://park.test', {headers: {Range: 'bytes=0-9'}});
   assert.equal(q.video(get, id, false).status, 206);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM clip_emails').get().n, 0);
-  assert.equal(await storage.getAlarm(), null);
+  // One heads-up per upload, sent by the alarm, naming the skater, trick and crown with a link to watch.
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM clip_emails').get().n, 1);
+  assert.ok(await storage.getAlarm() <= Date.now());
   assert.equal(mail.length, 0);
+  await q.alarm();
+  assert.equal(mail.length, 1);
+  const body = JSON.parse(mail[0].body);
+  assert.deepEqual(body.to, ['owner@example.org']);
+  assert.match(body.subject, /^New clip · Clip skater · /);
+  assert.match(body.text, /^Clip skater posted Kickflip on .+ It is live now\./);
+  assert.ok(body.text.includes('/clips/media/' + id));
+  assert.match(body.text, /To take a clip down, open your clip list:\n.*\/review\/open#[a-f0-9]{64}/);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM clip_emails').get().n, 0);
+  assert.equal(db.prepare('SELECT notified FROM clips WHERE id=?').get(id).notified, 1);
+  await q.alarm();
+  assert.equal(mail.length, 1);
+  // A clip removed before its email goes out sends nothing.
+  const second = await (await reserve({spot: 'black-ledge', trick: 'Heelflip'})).json();
+  const putSecond = await put(second.id);
+  assert.equal(putSecond.status, 201);
+  assert.equal(q.review({action: 'remove'}, second.id).status, 200);
+  await q.alarm();
+  assert.equal(mail.length, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM clip_emails').get().n, 0);
   // The owner can still take a live clip down.
   assert.equal(q.review({action: 'remove'}, id).status, 200);
   assert.equal(q.video(get, id, false).status, 404);

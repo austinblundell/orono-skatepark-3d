@@ -27,7 +27,8 @@ const ttl = 5 * 60000;
 const pending = 'Score pending review';
 const live = 'Live on this crown';
 // Owner review of clips is off unless REVIEW_CLIPS is 'on'. Off, a finished upload is published at once
-// with the provisional score and votes settle it; no review email is sent. The review code stays for 'on'.
+// with the provisional score and votes settle it, and the owner gets a heads-up email for every upload
+// (user, 2026-12-11: "a notification any time someone uploads"). The review code stays for 'on'.
 export const reviewing = env => env?.REVIEW_CLIPS === 'on';
 const storageFullMessage = 'There is not enough clip storage for this video. Choose a smaller file or free space in the review queue.';
 class ClipStorageFull extends Error {}
@@ -98,10 +99,11 @@ export class ClipQueue {
       });
     }
     this.votes = new CrownVotes(ctx, this.sql);
-    // With review off, publish anything still waiting and drop its review emails.
+    // With review off, publish anything still waiting and drop its review emails. Upload notices for clips that
+    // are already live stay queued.
     if (!reviewing(env)) ctx.storage.transactionSync(() => {
+      this.sql.exec("DELETE FROM clip_emails WHERE id IN (SELECT id FROM clips WHERE state='pending')");
       this.sql.exec("UPDATE clips SET state='scored', trick=submittedTrick, points=?, provisional=1 WHERE state='pending'", provisionalPoints);
-      this.sql.exec('DELETE FROM clip_emails');
     });
     // Bring pending submissions forward from the previous six-hour schedule.
     const {due} = this.sql.exec('SELECT MIN(retryAt) AS due FROM clip_emails').one();
@@ -209,6 +211,7 @@ export class ClipQueue {
         if (!reviewing(this.env)) {
           this.sql.exec("UPDATE clips SET state='scored',duration=?,mime=?,hash=?,trick=submittedTrick,points=?,provisional=1 WHERE id=?",
             media.duration, media.type, hash, provisionalPoints, id);
+          this.sql.exec('INSERT INTO clip_emails (id,spot) VALUES (?,?)', id, clip.spot);
           if (this.sql.databaseSize > this.storageLimit()) throw new ClipStorageFull();
           return json({id, status: live}, 201);
         }
@@ -221,7 +224,7 @@ export class ClipQueue {
       });
       // Schedule on the same turn as the SQLite commit. The output gate
       // waits for the alarm write before acknowledging the upload.
-      if (saved.ok && reviewing(this.env)) await this.ctx.storage.setAlarm(Date.now());
+      if (saved.ok) await this.ctx.storage.setAlarm(Date.now());
       return saved;
     } finally {
       this.sql.exec("DELETE FROM clips WHERE id=? AND state='uploading'", id);
@@ -245,8 +248,17 @@ export class ClipQueue {
       now + next.retryDelay, Math.min(next.retryDelay * 2, 6 * 3600000), next.id);
     await this.scheduleNextEmail();
     const crown = builtIn.get(next.spot) || boardCrown(this.sql, next) || community;
-    const sent = await this.sendEmail('clip-' + next.id, 'New crown clip · ' + crown.queue,
-      'A new clip was submitted to ' + crown.name + ' at ' + crown.park + '.');
+    const clip = this.sql.exec('SELECT state,skater,submittedTrick FROM clips WHERE id=?', next.id).toArray()[0];
+    let sent;
+    if (reviewing(this.env)) {
+      sent = await this.sendEmail('clip-' + next.id, 'New crown clip · ' + crown.queue,
+        'A new clip was submitted to ' + crown.name + ' at ' + crown.park + '.');
+    } else if (clip?.state === 'scored') {
+      // Review off: the clip is already live, so this is a heads-up with a link to watch it.
+      sent = await this.sendEmail('clip-' + next.id, 'New clip · ' + clip.skater + ' · ' + crown.queue,
+        clip.skater + ' posted ' + clip.submittedTrick + ' on ' + crown.name + ' at ' + crown.park + '. It is live now.\n\n' +
+        'Watch it:\n' + reviewURL.replace(/\/review$/, '/clips/media/') + next.id, 'To take a clip down, open your clip list:');
+    } else sent = true; // Taken down before the email went out: nothing to tell.
     if (!sent) return;
     this.ctx.storage.transactionSync(() => {
       this.sql.exec('UPDATE clips SET notified=1 WHERE id=?', next.id);
@@ -255,7 +267,7 @@ export class ClipQueue {
     await this.scheduleNextEmail();
   }
 
-  async sendEmail(key, subject, message) {
+  async sendEmail(key, subject, message, linkLine = 'Open your private review queue:') {
     const now = Date.now();
     const token = await sign(this.env.REVIEW_PASSWORD, 'email-link/' + key);
     const hash = await digest(new TextEncoder().encode(token));
@@ -265,7 +277,7 @@ export class ClipQueue {
       Authorization: 'Bearer ' + this.env.RESEND_API_KEY, 'Content-Type': 'application/json', 'Idempotency-Key': key
     }, body: JSON.stringify({
       from: this.env.REVIEW_FROM || 'Orono Park <onboarding@resend.dev>', to: [this.env.REVIEW_EMAIL], subject,
-      text: message + '\n\nOpen your private review queue:\n' + reviewURL + '/open#' + token +
+      text: message + '\n\n' + linkLine + '\n' + reviewURL + '/open#' + token +
         '\n\nTap Open review queue to sign in. This link works once and expires in seven days.'
     })});
     if (!notice.ok) console.error('Crown review email failed', notice.status);
