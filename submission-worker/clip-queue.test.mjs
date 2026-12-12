@@ -15,7 +15,7 @@ import {isOwner} from './review-auth.mjs';
 
 const sample = readFileSync(new URL('../crowns/manny-pad-try-1.mp4', import.meta.url));
 const config = JSON.parse(readFileSync(new URL('./wrangler.jsonc', import.meta.url)));
-function setup(t) {
+function setup(t, extra = {REVIEW_CLIPS: 'on'}) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   let alarm = null;
@@ -39,7 +39,7 @@ function setup(t) {
   };
   let ready;
   const ctx = {storage, blockConcurrencyWhile: fn => { ready = fn(); }};
-  const q = new ClipQueue(ctx, {...config.vars, GITHUB_TOKEN: 'test', REVIEW_PASSWORD: 'test-password', RESEND_API_KEY: 'test-key', REVIEW_EMAIL: 'owner@example.org'});
+  const q = new ClipQueue(ctx, {...config.vars, GITHUB_TOKEN: 'test', REVIEW_PASSWORD: 'test-password', RESEND_API_KEY: 'test-key', REVIEW_EMAIL: 'owner@example.org', ...extra});
   const reserve = data => q.reserve({spot: 'the-gap', size: sample.length, skater: 'Clip skater',
     trick: 'Kickflip', suggestedPoints: 500, ...data});
   const put = (id, bytes = sample) => q.fetch(new Request('https://park.test/clips/upload/' + id, {method: 'PUT', body: bytes}));
@@ -457,4 +457,38 @@ test('take clips for a rider-placed crown on the Google 3D page, named by the cr
   assert.equal(db.prepare('SELECT spotName FROM clips WHERE id=?').get(other.id).spotName, 'Euro Gap (big) (co-thornton-park)');
   q.review({action: 'score', points: 400}, id);
   assert.deepEqual((await q.feed().json()).scores.map(c => c.spot), ['board:0123456789abcdef']);
+});
+
+test('with review off, a finished upload is live at once with the provisional score and sends no email', async t => {
+  const {q, db, reserve, put, storage} = setup(t, {});
+  const mail = [];
+  t.mock.method(globalThis, 'fetch', async (_, init) => { mail.push(init); return Response.json({id: 'sent'}); });
+  const {id} = await (await reserve()).json();
+  const first = await put(id);
+  assert.equal(first.status, 201);
+  assert.equal((await first.json()).status, 'Live on this crown');
+  assert.equal((await (await put(id)).json()).status, 'Live on this crown');
+  const {created} = db.prepare('SELECT created FROM clips WHERE id=?').get(id);
+  assert.deepEqual(await q.feed().json(), {pending: [], scores: [{id, spot: 'the-gap', skater: 'Clip skater', trick: 'Kickflip', points: 300, provisional: 1, created}]});
+  const get = new Request('https://park.test', {headers: {Range: 'bytes=0-9'}});
+  assert.equal(q.video(get, id, false).status, 206);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM clip_emails').get().n, 0);
+  assert.equal(await storage.getAlarm(), null);
+  assert.equal(mail.length, 0);
+  // The owner can still take a live clip down.
+  assert.equal(q.review({action: 'remove'}, id).status, 200);
+  assert.equal(q.video(get, id, false).status, 404);
+});
+
+test('turning review off publishes clips that were waiting and drops their emails', async t => {
+  const {q, db, reserve, put, restart} = setup(t);
+  const {id} = await (await reserve({trick: 'Heelflip'})).json();
+  assert.equal((await put(id)).status, 201);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM clip_emails').get().n, 1);
+  delete q.env.REVIEW_CLIPS;
+  const after = await restart();
+  const row = db.prepare('SELECT state,trick,points,provisional FROM clips WHERE id=?').get(id);
+  assert.deepEqual({...row}, {state: 'scored', trick: 'Heelflip', points: 300, provisional: 1});
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM clip_emails').get().n, 0);
+  assert.deepEqual((await after.feed().json()).pending, []);
 });

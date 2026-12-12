@@ -206,3 +206,8 @@ a.btn { display: inline-block; color: var(--paper); text-decoration: none; }
 .crown-clip-box .crown-clip-count { margin: 0 0 8px; color: var(--ash); }
 .crown-clip-box [role=status] { margin: 0; color: var(--gold); }
 .crown-clip-box [role=status]:empty, .crown-clip-count:empty { display: none; }
+
+/* + Add a crown, Upload a clip and Vote: always in the masthead */
+.top-actions { margin-top: 11px; }
+.top-actions .mob-park-actions { gap: 7px; }
+.top-actions .btn { padding: 7px 12px; font-size: 14px; }

@@ -25,6 +25,10 @@ const cleanPlace = value => typeof value === 'string' && value.trim().length > 0
 const chunkSize = MiB / 2;
 const ttl = 5 * 60000;
 const pending = 'Score pending review';
+const live = 'Live on this crown';
+// Owner review of clips is off unless REVIEW_CLIPS is 'on'. Off, a finished upload is published at once
+// with the provisional score and votes settle it; no review email is sent. The review code stays for 'on'.
+export const reviewing = env => env?.REVIEW_CLIPS === 'on';
 const storageFullMessage = 'There is not enough clip storage for this video. Choose a smaller file or free space in the review queue.';
 class ClipStorageFull extends Error {}
 const issueAPI = 'https://api.github.com/repos/' + repo + '/issues';
@@ -94,6 +98,11 @@ export class ClipQueue {
       });
     }
     this.votes = new CrownVotes(ctx, this.sql);
+    // With review off, publish anything still waiting and drop its review emails.
+    if (!reviewing(env)) ctx.storage.transactionSync(() => {
+      this.sql.exec("UPDATE clips SET state='scored', trick=submittedTrick, points=?, provisional=1 WHERE state='pending'", provisionalPoints);
+      this.sql.exec('DELETE FROM clip_emails');
+    });
     // Bring pending submissions forward from the previous six-hour schedule.
     const {due} = this.sql.exec('SELECT MIN(retryAt) AS due FROM clip_emails').one();
     if (due !== null) ctx.blockConcurrencyWhile(async () => {
@@ -168,7 +177,7 @@ export class ClipQueue {
     if (!clip) return fail(404, 'This upload has expired. Choose the clip again.');
     if (clip.state === 'pending' || clip.state === 'scored') {
       if (!clip.notified && await this.ctx.storage.getAlarm() === null) await this.scheduleNextEmail();
-      return json({id, status: clip.state === 'pending' ? pending : 'Scored'});
+      return json({id, status: clip.state === 'pending' ? pending : reviewing(this.env) ? 'Scored' : live});
     }
     if (clip.state !== 'reserved' || Date.now() - clip.created >= ttl) return fail(409, 'This upload is in progress or has expired.');
     this.sql.exec("UPDATE clips SET state='uploading' WHERE id=?", id);
@@ -197,6 +206,12 @@ export class ClipQueue {
         for (let start = 0; start < bytes.length; start += chunkSize) {
           this.sql.exec('INSERT INTO media VALUES (?,?,?)', id, start / chunkSize, bytes.subarray(start, start + chunkSize));
         }
+        if (!reviewing(this.env)) {
+          this.sql.exec("UPDATE clips SET state='scored',duration=?,mime=?,hash=?,trick=submittedTrick,points=?,provisional=1 WHERE id=?",
+            media.duration, media.type, hash, provisionalPoints, id);
+          if (this.sql.databaseSize > this.storageLimit()) throw new ClipStorageFull();
+          return json({id, status: live}, 201);
+        }
         this.sql.exec("UPDATE clips SET state='pending',duration=?,mime=?,hash=? WHERE id=?", media.duration, media.type, hash, id);
         this.sql.exec('INSERT INTO clip_emails (id,spot) VALUES (?,?)', id, clip.spot);
         // SQLite pages and indexes can take more space than the file itself.
@@ -206,7 +221,7 @@ export class ClipQueue {
       });
       // Schedule on the same turn as the SQLite commit. The output gate
       // waits for the alarm write before acknowledging the upload.
-      if (saved.ok) await this.ctx.storage.setAlarm(Date.now());
+      if (saved.ok && reviewing(this.env)) await this.ctx.storage.setAlarm(Date.now());
       return saved;
     } finally {
       this.sql.exec("DELETE FROM clips WHERE id=? AND state='uploading'", id);

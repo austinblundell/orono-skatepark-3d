@@ -12,7 +12,13 @@ const crownId = /^[0-9a-f]{16}$/;
 const clean = (value, max, min = 0) => typeof value === 'string' && value.trim().length >= min && value.length <= max &&
   !/[\u0000-\u001f\u007f-\u009f<>]/u.test(value);
 const angle = (value, limit) => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= limit;
-const publicCrown = row => ({id: row.id, park: row.park, name: row.name, by: row.by, lat: row.lat, lng: row.lng, created: row.created});
+// Crowns on a hand-built park page (park id ending in -model, such as orono-model) sit on that page's 3D model:
+// they carry the model point (and the mesh it was placed on) instead of a map position.
+const modelPark = park => park.endsWith('-model');
+const modelPoint = value => Array.isArray(value) && value.length === 3 && value.every(n => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) < 100000);
+const shapeOf = row => { try { return row.shape ? JSON.parse(row.shape) : null; } catch { return null; } };
+const publicCrown = row => ({id: row.id, park: row.park, name: row.name, by: row.by, lat: row.lat, lng: row.lng, created: row.created,
+  ...shapeOf(row)});
 
 // One SQLite Durable Object holds every park's community crowns.
 export class CrownBoard {
@@ -29,6 +35,9 @@ export class CrownBoard {
       CREATE TABLE IF NOT EXISTS flags (
         crown TEXT NOT NULL, net TEXT NOT NULL, reason TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (crown, net)
       );`);
+    if (!this.sql.exec('PRAGMA table_info(crowns)').toArray().some(column => column.name === 'shape')) {
+      this.sql.exec('ALTER TABLE crowns ADD COLUMN shape TEXT');
+    }
   }
 
   async fetch(request) {
@@ -60,9 +69,10 @@ export class CrownBoard {
       const count = this.sql.exec('SELECT COUNT(*) AS n FROM crowns WHERE park=? AND hidden=0', data.park).one().n;
       if (count >= maxCrownsPerPark) return fail(409, `This park already has ${maxCrownsPerPark} crowns.`);
       const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
-      const row = {id, park: data.park, name: data.name.trim(), by: data.by.trim(), lat: data.lat, lng: data.lng, created: Date.now()};
-      this.sql.exec('INSERT INTO crowns (id, park, name, by, lat, lng, created, net) VALUES (?,?,?,?,?,?,?,?)',
-        row.id, row.park, row.name, row.by, row.lat, row.lng, row.created, data.net);
+      const shape = data.point ? JSON.stringify({point: data.point, ...(data.mesh ? {mesh: data.mesh} : {})}) : null;
+      const row = {id, park: data.park, name: data.name.trim(), by: data.by.trim(), lat: data.lat ?? 0, lng: data.lng ?? 0, created: Date.now(), shape};
+      this.sql.exec('INSERT INTO crowns (id, park, name, by, lat, lng, created, net, shape) VALUES (?,?,?,?,?,?,?,?,?)',
+        row.id, row.park, row.name, row.by, row.lat, row.lng, row.created, data.net, shape);
       return json({crown: publicCrown(row)}, 201);
     }
     if (path === '/edit') {
@@ -77,8 +87,9 @@ export class CrownBoard {
       }
       const name = data.name?.trim() ?? row.name;
       const lat = data.lat ?? row.lat, lng = data.lng ?? row.lng;
-      this.sql.exec('UPDATE crowns SET name=?, lat=?, lng=? WHERE id=?', name, lat, lng, data.id);
-      return json({crown: publicCrown({...row, name, lat, lng})});
+      const shape = data.point ? JSON.stringify({point: data.point, ...(data.mesh ? {mesh: data.mesh} : {})}) : row.shape;
+      this.sql.exec('UPDATE crowns SET name=?, lat=?, lng=?, shape=? WHERE id=?', name, lat, lng, shape, data.id);
+      return json({crown: publicCrown({...row, name, lat, lng, shape})});
     }
     if (path === '/flag') {
       const crown = this.sql.exec('SELECT * FROM crowns WHERE id=?', data.id).toArray()[0];
@@ -166,12 +177,16 @@ export async function crownRoute(request, env) {
   if (request.method !== 'POST' || !['/crowns', '/crowns/flag', '/crowns/edit'].includes(path)) return fail(404, 'Unknown route.');
   const data = await readJSON(request);
   if (path === '/crowns') {
+    const onModel = parkId.test(data?.park || '') && modelPark(data.park);
     if (!data || !parkId.test(data.park || '') || !clean(data.name, 60, 1) || !clean(data.by ?? '', 40) ||
-        !angle(data.lat, 90) || !angle(data.lng, 180)) return fail(400, 'Name the crown (up to 60 characters) and place it in the park.');
+        (onModel ? !modelPoint(data.point) || (data.mesh !== undefined && !clean(data.mesh, 200, 1))
+          : !angle(data.lat, 90) || !angle(data.lng, 180))) return fail(400, 'Name the crown (up to 60 characters) and place it in the park.');
     if (!(await env.VISITOR_LIMIT.limit({key: 'crown/' + net})).success || !(await env.QUEUE_LIMIT.limit({key: 'crowns'})).success) {
       return fail(429, 'Too many new crowns at once. Try again in a minute.');
     }
-    const result = await inner('/place', {park: data.park, name: data.name, by: data.by ?? '', lat: data.lat, lng: data.lng, net});
+    const result = await inner('/place', onModel
+      ? {park: data.park, name: data.name, by: data.by ?? '', point: data.point, mesh: data.mesh, net}
+      : {park: data.park, name: data.name, by: data.by ?? '', lat: data.lat, lng: data.lng, net});
     if (!result.ok || !env.REVIEW_PASSWORD) return result;
     const {crown} = await result.json();
     return json({crown, editKey: await editKey(crown.id)}, 201);
@@ -182,10 +197,12 @@ export async function crownRoute(request, env) {
     const bytes = new TextEncoder();
     if (!crypto.subtle.timingSafeEqual(bytes.encode(await editKey(data.id)), bytes.encode(data.editKey))) return fail(403, 'Editing permission required.');
     if (data.action === 'delete') return inner('/edit', {id: data.id, action: 'delete'});
-    if (data.action !== 'save' || (data.name === undefined && data.lat === undefined) ||
+    if (data.action !== 'save' || (data.name === undefined && data.lat === undefined && data.point === undefined) ||
         (data.name !== undefined && !clean(data.name, 60, 1)) ||
-        ((data.lat !== undefined || data.lng !== undefined) && (!angle(data.lat, 90) || !angle(data.lng, 180)))) return fail(400, 'Check the crown name and position.');
-    return inner('/edit', {id: data.id, name: data.name, lat: data.lat, lng: data.lng});
+        ((data.lat !== undefined || data.lng !== undefined) && (!angle(data.lat, 90) || !angle(data.lng, 180))) ||
+        (data.point !== undefined && !modelPoint(data.point)) ||
+        (data.mesh !== undefined && (data.point === undefined || !clean(data.mesh, 200, 1)))) return fail(400, 'Check the crown name and position.');
+    return inner('/edit', {id: data.id, name: data.name, lat: data.lat, lng: data.lng, point: data.point, mesh: data.mesh});
   }
   if (!data || !crownId.test(data.id || '') || !reasons.includes(data.reason)) return fail(400, 'Choose a crown and a reason.');
   if (!(await env.VISITOR_LIMIT.limit({key: 'flag/' + net})).success) return fail(429, 'Too many flags at once. Try again in a minute.');
@@ -231,10 +248,13 @@ const reviewScript = `(() => {
       p.textContent = (c.hidden ? 'HIDDEN · ' : c.kept ? 'Kept by you · ' : '') + 'Park ' + c.park + ' · placed by ' + (c.by || 'a rider') +
         ' · ' + new Date(c.created).toLocaleString() + (flags ? ' · flags: ' + flags : '');
       const link = document.createElement('a');
-      link.href = 'https://www.google.com/maps/search/?api=1&query=' + c.lat + ',' + c.lng; link.target = '_blank'; link.rel = 'noopener';
-      link.textContent = 'Spot on Google Maps';
+      const page = {'orono-model': '', 'st-cloud-model': 'st-cloud.html', 'third-lair-model': 'third-lair/'}[c.park];
+      link.href = page !== undefined ? 'https://austinblundell.github.io/orono-skatepark-3d/' + page + '?crown=board:' + c.id
+        : 'https://www.google.com/maps/search/?api=1&query=' + c.lat + ',' + c.lng;
+      link.target = '_blank'; link.rel = 'noopener';
+      link.textContent = page !== undefined ? 'Open on the park page' : 'Spot on Google Maps';
       const tools = document.createElement('div'); tools.className = 'tools';
-      if (!c.hidden) {
+      if (!c.hidden && !c.point) {
         const edit = document.createElement('button');
         edit.textContent = 'Edit on park map';
         edit.onclick = async () => {

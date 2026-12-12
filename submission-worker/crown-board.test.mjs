@@ -17,7 +17,7 @@ function setup(t, {limited = false} = {}) {
       exec(query, ...params) {
         if (!params.length && query.includes('CREATE TABLE')) { db.exec(query); return; }
         const statement = db.prepare(query);
-        if (/^\s*SELECT/i.test(query)) {
+        if (/^\s*(SELECT|PRAGMA)/i.test(query)) {
           const rows = statement.all(...params);
           return {toArray: () => rows, one() { assert.equal(rows.length, 1); return rows[0]; }};
         }
@@ -140,4 +140,25 @@ test('the clip queue can look up a live crown but not a hidden one', async t => 
   assert.equal((await look('0000000000000000')).status, 404);
   for (let i = 0; i < 3; i++) await call('/crowns/flag', {id: placed.crown.id, reason: 'duplicate'});
   assert.equal((await look(placed.crown.id)).status, 404);
+});
+
+test('a crown on a hand-built park page keeps its spot on the 3D model', async t => {
+  const {call} = setup(t);
+  const on = {park: 'zz-test-model', name: 'Ledge', by: 'Rider', point: [1.5, 0.25, -3], mesh: 'Concrete_12'};
+  assert.equal((await call('/crowns', {...on, point: [1, 2]})).status, 400);
+  assert.equal((await call('/crowns', {...on, point: [1, 2, 1e6]})).status, 400);
+  assert.equal((await call('/crowns', {...on, point: undefined, lat: 45, lng: -93})).status, 400);
+  assert.equal((await call('/crowns', {...on, mesh: 'bad\nmesh'})).status, 400);
+  const placed = await call('/crowns', on);
+  assert.equal(placed.status, 201);
+  const {crown, editKey} = await placed.json();
+  assert.deepEqual([crown.point, crown.mesh, crown.lat, crown.lng], [[1.5, 0.25, -3], 'Concrete_12', 0, 0]);
+  const list = await (await call('/crowns?park=zz-test-model')).json();
+  assert.deepEqual(list.crowns.map(c => [c.name, c.point, c.mesh]), [['Ledge', [1.5, 0.25, -3], 'Concrete_12']]);
+  const moved = await call('/crowns/edit', {id: crown.id, editKey, action: 'save', point: [2, 0, 2], mesh: 'Concrete_9'});
+  assert.equal(moved.status, 200);
+  assert.deepEqual((await moved.json()).crown.point, [2, 0, 2]);
+  assert.equal((await call('/crowns/edit', {id: crown.id, editKey, action: 'save', mesh: 'Only_mesh'})).status, 400);
+  const map = await call('/crowns', {park: 'zz-test-park', name: 'Map crown', by: '', lat: 45, lng: -93});
+  assert.equal((await map.json()).crown.point, undefined, 'map crowns carry no model point');
 });

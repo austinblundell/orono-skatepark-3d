@@ -18,6 +18,10 @@
   const draftKey = idPrefix + 'suggested-spot:v1:';
   const enabledKey = idPrefix + 'crowns:v2';
   const pinKey = idPrefix + 'pins:v1';
+  // Crowns riders add are live on the shared crown board (crowns/rider-crowns.js) under 'st-cloud-model'.
+  const riderPark = 'st-cloud-model', riderPlace = 'Heritage Park, St. Cloud, Minnesota';
+  const riderShownKey = idPrefix + 'rider-shown:';
+  let riders = [];
   const legacyEnabled = read(idPrefix + 'crowns:v1', null);
   const newIds = ['pool-blocks', 'two-stairs', 'stair-bank'];
   const defaults = Array.isArray(legacyEnabled)
@@ -58,7 +62,7 @@
   const back = find('.crown-back'),
     record = find('.crown-record');
   const byId = (id) => spots.find((s) => s.id === canonical(id));
-  const visible = (s) => (s.suggested ? s.onMap : enabled.has(s.id));
+  const visible = (s) => (s.suggested || s.rider ? s.onMap : enabled.has(s.id));
   const isPoint = (v, n) =>
     Array.isArray(v) && v.length === n && v.every((x) => Number.isFinite(x) && Math.abs(x) < 100000);
 
@@ -96,6 +100,7 @@
   }
   function clips(spot) {
     if (!clipStore || spot.suggested) return [];
+    if (spot.rider) return clipStore.board({ id: spot.id }, { entries: [] }).entries.sort(clipStore.standingOrder || clipStore.newestFirst);
     return [queueId(spot.id), ...queueAliases(spot.id)]
       .flatMap((id) => clipStore.board({ id }, { entries: [] }).entries)
       .sort(clipStore.standingOrder || clipStore.newestFirst);
@@ -157,7 +162,10 @@
       const move = read(movedKey + data.id, null);
       return { ...data, point: isPoint(move, 2) ? fromLegacy(move) : data.point, moved: isPoint(move, 2) };
     });
-    spots = [...items, ...readDrafts()];
+    const riderSpots = riders
+      .filter((c) => isPoint(c.point, 3))
+      .map((c) => ({ ...MobRiderCrowns.spotOf(c, riderPlace), onMap: read(riderShownKey + c.id, true) }));
+    spots = [...items, ...readDrafts(), ...riderSpots];
     layer.replaceChildren();
     for (const spot of spots) {
       const pin = element('div', 'crown-pin');
@@ -320,7 +328,7 @@
       count.textContent = spots.filter(visible).length + ' of ' + spots.length + ' on map';
     };
     head.append(
-      action('Suggest a spot', () => show('suggest')),
+      action('+ Add a crown', () => show('suggest')),
       count,
     );
     body.append(head);
@@ -335,7 +343,7 @@
           'span',
           '',
           n
-            ? n + ' reviewed clip' + (n === 1 ? '' : 's') + ' · ' + clipStore.pointsText(s.clips[0])
+            ? n + ' clip' + (n === 1 ? '' : 's') + ' · ' + clipStore.pointsText(s.clips[0])
             : s.detail,
         ),
       );
@@ -353,7 +361,10 @@
       cb.checked = visible(s);
       cb.setAttribute('aria-label', 'Show ' + s.name + ' on map');
       cb.onchange = () => {
-        if (s.suggested) {
+        if (s.rider) {
+          s.onMap = cb.checked;
+          save(riderShownKey + s.sid, cb.checked);
+        } else if (s.suggested) {
           s.onMap = cb.checked;
           if (!saveDraft(s)) {
             cb.checked = s.onMap = !cb.checked;
@@ -374,11 +385,12 @@
   }
   function standings(s) {
     const existing = body.querySelector('.crown-clip-box');
+    const uploadId = s.rider ? s.id : queueId(s.id);
     const upload =
       !s.suggested &&
-      (existing?.dataset.spot === queueId(s.id)
+      (existing?.dataset.spot === uploadId
         ? existing
-        : clipStore?.form({ id: queueId(s.id), previousIds: queueAliases(s.id) }));
+        : clipStore?.form(s.rider ? { id: s.id, place: s.place } : { id: queueId(s.id), previousIds: queueAliases(s.id) }));
     // Keep the live file input and in-progress upload attached while the feed refreshes.
     if (upload && existing === upload) {
       while (upload.previousSibling) upload.previousSibling.remove();
@@ -400,6 +412,12 @@
         focusSpot(s);
       }),
     );
+    if (s.rider) {
+      body.append(actions);
+      body.append(MobRiderCrowns.details(s, { onMove: (spot) => begin(spot.name, spot), onChanged: () => loadRiders() }));
+      if (!s.clips.length) body.append(element('p', '', 'No clips yet.'));
+      return;
+    }
     actions.append(action(s.suggested ? 'Edit position' : 'Suggest a move', () => begin(s.name, s)));
     if (s.moved)
       actions.append(
@@ -423,9 +441,13 @@
       return;
     }
     if (s.crown?.goal) body.append(element('p', 'crown-condition', s.crown.goal));
-    if (!s.clips.length) body.append(element('p', '', 'No reviewed clips yet.'));
+    if (!s.clips.length) body.append(element('p', '', 'No clips yet.'));
   }
   function suggestion() {
+    if (window.MobRiderCrowns) {
+      body.replaceChildren(MobRiderCrowns.addForm((name, by) => begin(name, null, by)));
+      return;
+    }
     body.innerHTML =
       '<form class="crown-suggestion-form"><label>Spot name<input maxlength="60" required></label><p>Name the spot, then tap its surface on the map. Drafts stay in this browser.</p><button type="submit">Choose location</button></form>';
     const form = body.firstElementChild,
@@ -443,7 +465,7 @@
   function showEdition(s) {
     lightbox.dataset.edition = s.edition;
     find('.crown-medal').src = medal(s);
-    find('.crown-kicker').textContent = s.suggested ? 'Suggested spot' : editions[s.edition];
+    find('.crown-kicker').textContent = s.rider ? 'Rider crown' : s.suggested ? 'Suggested spot' : editions[s.edition];
   }
   let view = 'spots';
   function show(next, s, source, refresh = false) {
@@ -462,7 +484,7 @@
       standings(s);
     } else {
       delete lightbox.dataset.edition;
-      title.textContent = next === 'suggest' ? 'Suggest a spot' : 'Park crowns';
+      title.textContent = next === 'suggest' ? 'Add a crown' : 'Park crowns';
       if (next === 'suggest') suggestion();
       else directory();
     }
@@ -482,14 +504,14 @@
     hint.hidden = aim.hidden = true;
     viewer?.draw();
   }
-  function begin(name, spot) {
+  function begin(name, spot, by = '') {
     if (!viewer) {
       body.append(element('p', '', 'The map is opening. Try again in a moment.'));
       return;
     }
     if (!viewer.showPins()) viewer.overview();
     viewer.stopMeasuring();
-    placing = { name, spot };
+    placing = { name, spot, by };
     lightbox.close();
     stage.classList.add('crown-placing');
     hint.hidden = aim.hidden = false;
@@ -509,8 +531,12 @@
       hint.firstElementChild.textContent = 'Choose a surface inside the map.';
       return true;
     }
-    const { name, spot } = placing;
+    const { name, spot, by } = placing;
     const point = hit.point;
+    if (window.MobRiderCrowns && (!spot || spot.rider)) {
+      placeRider(name, spot, by, point);
+      return true;
+    }
     const id = spot?.id || 'suggested-' + crypto.getRandomValues(new Uint32Array(4)).join('-');
     const ok =
       spot && !spot.suggested
@@ -524,6 +550,35 @@
     rebuild();
     show('board', byId(id));
     return true;
+  }
+  // New crowns and moves of rider crowns go to the shared crown board and are live at once.
+  async function placeRider(name, spot, by, point) {
+    hint.firstElementChild.textContent = (spot ? 'Moving “' : 'Placing “') + name + '”…';
+    try {
+      const id = spot
+        ? (await MobRiderCrowns.edit(spot, { point }), spot.id)
+        : 'board:' + (await MobRiderCrowns.place({ park: riderPark, name, by, point })).id;
+      endPlace();
+      await loadRiders();
+      const placed = byId(id);
+      if (placed) show('board', placed);
+    } catch (error) {
+      hint.firstElementChild.textContent = error.message;
+    }
+  }
+  async function loadRiders() {
+    if (!window.MobRiderCrowns) return;
+    try {
+      riders = await MobRiderCrowns.list(riderPark);
+    } catch {
+      return;
+    }
+    rebuild();
+    if (lightbox.open && view !== 'suggest') {
+      const selected = active && byId(active.id);
+      if (active && !selected) show('spots', null, null, true);
+      else show(view, selected, null, true);
+    }
   }
   hint.querySelector('button').onclick = () => {
     const s = placing?.spot;
@@ -603,6 +658,16 @@
     $('parkPick').value = 'st-cloud.html';
   });
   rebuild();
+  // + Add a crown, Upload a clip and Vote sit in the header from the start.
+  const top =
+    window.MobRiderCrowns &&
+    MobRiderCrowns.actions($('parkCrowns').parentElement, {
+      buttonClass: 'park-act',
+      crowns: () => ranked.map((s) => ({ spot: s, name: s.name, detail: s.detail })).filter((c) => !c.spot.suggested),
+      add: () => show('suggest', null, top.addButton),
+      open: (s) => show('board', s, top.upload),
+    });
+  if (top) $('parkCrowns').after(top.wrap);
   const params = new URLSearchParams(location.search);
   const wanted = byId(params.get('spot') || params.get('reviewSpot'));
   if (wanted) {
@@ -610,6 +675,10 @@
     show('board', wanted);
   }
   clipStore?.sync();
+  loadRiders().then(() => {
+    const crown = byId(params.get('crown'));
+    if (crown && !lightbox.open) show('board', crown);
+  });
   window.HeritageCrowns = {
     draw,
     exportMarkers,

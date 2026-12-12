@@ -79,6 +79,14 @@ window.MobParkCrowns = (() => {
       if (pin) show('board', pin.spot, pin.button);
     });
     suggestions.button.onclick = () => show('suggest', null, suggestions.button);
+    // + Add a crown, Upload a clip and Vote sit in the page header from the start.
+    const top = window.MobRiderCrowns && MobRiderCrowns.actions(launcher.parentElement, {
+      buttonClass: launcher.className.replace(/\bon\b/, '').trim() || 'btn',
+      crowns: () => pins.map(p => ({spot: p.spot, name: p.spot.name, detail: p.spot.detail})),
+      add: () => show('suggest', null, top.addButton),
+      open: spot => show('board', spot, top.upload),
+    });
+    if (top) { launcher.after(top.wrap); suggestions.button.remove(); }
 
     // OrbitControls captures pointers on the shared surface. Remember a crown
     // press through capture, while leaving drags, wheel and pinches to the camera.
@@ -278,7 +286,7 @@ window.MobParkCrowns = (() => {
       return pins.filter(p => onMap(p.spot)).length + ' of ' + pins.length + ' on map';
     }
     function spotList() {
-      body.innerHTML = '<div class="crown-list-head"><button class="crown-suggest-link" type="button">Suggest a spot</button><span class="crown-count"></span></div>';
+      body.innerHTML = '<div class="crown-list-head"><button class="crown-suggest-link" type="button">+ Add a crown</button><span class="crown-count"></span></div>';
       find('.crown-suggest-link').onclick = () => show('suggest');
       suggestions.reviewTools(find('.crown-list-head'));
       const count = find('.crown-count');
@@ -411,8 +419,8 @@ window.MobParkCrowns = (() => {
       back.hidden = !board && !suggesting;
 
       medal.hidden = kicker.hidden = record.hidden = detail.hidden = !board;
-      find('.crown-foot').hidden = !board || !spot.suggested;
-      title.textContent = suggesting ? 'Suggest a spot' : board ? spot.name : 'Park crowns';
+      find('.crown-foot').hidden = !board || !spot.suggested || !!spot.rider;
+      title.textContent = suggesting ? 'Add a crown' : board ? spot.name : 'Park crowns';
       if (board) {
         const previewEdition = editionOf(spot);
         dialog.dataset.edition = previewEdition;
@@ -429,7 +437,7 @@ window.MobParkCrowns = (() => {
         record.querySelector('strong').textContent = leader ? MobCrownClips.pointsText(leader) : '';
         detail.textContent = spot.detail;
         if (spot.suggested) {
-          kicker.textContent = spot.confirmed ? 'Confirmed spot' : 'Suggested spot';
+          kicker.textContent = spot.rider ? 'Rider crown' : spot.confirmed ? 'Confirmed spot' : 'Suggested spot';
           detail.hidden = true;
           find('.crown-foot').textContent = spot.detail;
         }

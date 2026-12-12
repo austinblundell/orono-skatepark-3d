@@ -1,5 +1,5 @@
-// Shared by the session viewer and the public park. Only reviewed entries
-// are merged into standings. Pending footage is visible in the owner's inbox.
+// Shared by the session viewer and the public park. Clips go live when they finish uploading
+// (owner review is off in the worker); votes settle their scores.
 window.MobCrownClips = (() => {
   const endpoint = 'https://orono-crown-submissions.submission-worker.workers.dev/clips';
   const votesEndpoint = endpoint.replace(/\/clips$/, '/votes');
@@ -139,7 +139,7 @@ window.MobCrownClips = (() => {
     section.dataset.spot = spot.id;
     if (spot.previousIds?.length) section.dataset.previousSpots = spot.previousIds.join(' ');
     section.innerHTML = '<p class="crown-clip-count" aria-live="polite"></p>';
-    if (spot.suggested && !spot.issue) {
+    if (spot.suggested && !spot.issue && !spot.rider) {
       section.append('Submit this spot to the shared map to open clip uploads.');
       return section;
     }
@@ -150,8 +150,8 @@ window.MobCrownClips = (() => {
       <div class="crown-clip-fields" hidden><p class="crown-clip-name"></p>
         <label>Trick name<input name="trick" type="text" maxlength="80" required></label>
         <label>Skater name<input name="skater" type="text" maxlength="40" autocomplete="nickname" required></label>
-        <p>Only the reviewer can watch your clip until they publish its score.</p>
-        <button type="submit">Submit for review</button></div><p role="status"></p>`;
+        <p>Your clip goes live on this crown as soon as it uploads. Votes set its score.</p>
+        <button type="submit">Post clip</button></div><p role="status"></p>`;
     section.prepend(form);
     const {clip: fileInput, skater, trick} = form.elements;
     if (profiles.active()) skater.value = profiles.active().name;
@@ -208,7 +208,7 @@ window.MobCrownClips = (() => {
         }
         status.textContent = 'Uploading clip…';
         const result = await request('/upload/' + ticket, {method: 'PUT', headers: {'Content-Type': 'application/octet-stream'}, body: file});
-        status.textContent = 'Clip submitted.';
+        status.textContent = 'Clip posted.';
         section.querySelector('.crown-clip-count').textContent = result.status + '.';
         form.reset(); showFile(); ticket = selected = null;
         if (profiles.active()) skater.value = profiles.active().name;
@@ -287,7 +287,7 @@ window.MobCrownClips = (() => {
   function card(entry, rank) {
     const el = document.createElement('article');
     el.className = 'crown-run';
-    el.innerHTML = '<div class="crown-run-head"><strong></strong><span class="crown-real">Reviewed</span><span class="crown-run-points"></span></div><video controls playsinline preload="none"></video>';
+    el.innerHTML = '<div class="crown-run-head"><strong></strong><span class="crown-real">Real clip</span><span class="crown-run-points"></span></div><video controls playsinline preload="none"></video>';
     const s = entry.standing;
     el.querySelector('strong').textContent = (s ? (s.rank ? '#' + s.rank + ' ' : '') : '#' + rank + ' ') + entry.skater;
     if (s?.status === 'crown') el.querySelector('.crown-real').textContent = 'Crown';
@@ -302,7 +302,7 @@ window.MobCrownClips = (() => {
     }
     if (s) player.before(...(s.settled ? [] : [voteStatus(entry)]), voteMath(entry));
     player.src = endpoint + '/media/' + entry.clipId;
-    player.setAttribute('aria-label', 'Reviewed clip by ' + entry.skater);
+    player.setAttribute('aria-label', 'Clip by ' + entry.skater);
     return el;
   }
   return {board, form, card, sync, showScore, pointsText, needsVotes, newestFirst, standingOrder, profiles, votesEndpoint, voteURL};

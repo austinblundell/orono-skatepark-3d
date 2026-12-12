@@ -6,6 +6,13 @@ window.MobCrownSuggestions = (() => {
   const issuesURL = 'https://github.com/' + repo + '/issues';
   const endpoint = 'https://orono-crown-submissions.submission-worker.workers.dev/submissions';
   let community = new Map(), loading, lastLoad = 0, loadError = '';
+  // Crowns riders add now go straight onto the shared crown board (rider-crowns.js), live for everyone.
+  // Suggestions sent to GitHub before that still load from the issues.
+  const riderPark = 'orono-model', riderPlace = 'Orono Park, Elk River, Minnesota';
+  let riders = [];
+  // Owner review of spots is off: no GitHub suggestions, move proposals or approval links are shown, and old
+  // browser drafts stay hidden. Rider crowns are live at once. Set true to bring the GitHub review flow back.
+  const reviewSpots = false;
   const visibilityKey = id => 'mob:orono:spot-visible:' + id;
 
   function sync(force = false) {
@@ -13,6 +20,7 @@ window.MobCrownSuggestions = (() => {
     if (!force && Date.now() - lastLoad < 60000) return;
     lastLoad = Date.now();
     loading = (async () => {
+      const riderLoad = window.MobRiderCrowns ? MobRiderCrowns.list(riderPark).then(list => { riders = list; }, () => {}) : null;
       try {
         const issues = [];
         for (let page = 1; ; page++) {
@@ -26,9 +34,15 @@ window.MobCrownSuggestions = (() => {
         community = catalog(issues);
         loadError = '';
       } catch (_) { loadError = 'Could not load community spots. Try refreshing.'; }
-      finally { loading = null; window.dispatchEvent(new Event('orono-spots-updated')); }
+      finally { await riderLoad; loading = null; window.dispatchEvent(new Event('orono-spots-updated')); }
     })();
     return loading;
+  }
+
+  // Reload only the rider crowns, so an edit shows at once without waiting on GitHub or an older load.
+  async function refreshRiders() {
+    try { riders = await MobRiderCrowns.list(riderPark); } catch (_) {}
+    window.dispatchEvent(new Event('orono-spots-updated'));
   }
 
   function approvalURL(spot, action = 'approve') {
@@ -50,7 +64,7 @@ window.MobCrownSuggestions = (() => {
   function read() {
     const spots = [];
     try {
-      for (const key of Object.keys(localStorage)) {
+      for (const key of reviewSpots ? Object.keys(localStorage) : []) {
         if (!key.startsWith(prefix + 'suggested-') || community.has(key.slice(prefix.length))) continue;
         let saved;
         try { saved = JSON.parse(localStorage.getItem(key)); } catch (_) { continue; }
@@ -69,13 +83,20 @@ window.MobCrownSuggestions = (() => {
       if (spot.closed && !spot.confirmed) continue;
       let onMap = true;
       try { onMap = localStorage.getItem(visibilityKey(spot.id)) !== 'false'; } catch (_) {}
-      spots.push({...spot, onMap, detail: spot.confirmed ? 'Confirmed spot' : 'Pending approval'});
+      spots.push({...spot, onMap, detail: spot.confirmed ? 'Confirmed spot' : reviewSpots ? 'Pending approval' : 'Rider spot'});
+    }
+    for (const crown of riders) {
+      if (!crown.mesh || !Array.isArray(crown.point)) continue;
+      const spot = MobRiderCrowns.spotOf(crown, riderPlace);
+      let onMap = true;
+      try { onMap = localStorage.getItem(visibilityKey(spot.id)) !== 'false'; } catch (_) {}
+      spots.push({...spot, suggested: true, onMap});
     }
     return spots;
   }
 
   function save(spot) {
-    if (spot.issue) {
+    if (spot.issue || spot.rider) {
       localStorage.setItem(visibilityKey(spot.id), String(spot.onMap));
       return;
     }
@@ -88,7 +109,7 @@ window.MobCrownSuggestions = (() => {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = launcher.className;
-    button.textContent = 'Suggest a spot';
+    button.textContent = '+ Add a crown';
     button.setAttribute('aria-haspopup', 'dialog');
     button.hidden = true;
     launcher.after(button);
@@ -123,7 +144,7 @@ window.MobCrownSuggestions = (() => {
     };
     // OrbitControls captures the pointer on press, including presses on children.
     hint.addEventListener('pointerdown', event => event.stopPropagation());
-    let name = '', editing, previewId;
+    let name = '', editing, previewId, credit = '';
     let online = location.protocol !== 'file:';
     function submissionLink(label, url) {
       const a = link(label, url);
@@ -160,10 +181,11 @@ window.MobCrownSuggestions = (() => {
       }
     }, true);
 
-    function begin(dialog, spotName, spot) {
+    function begin(dialog, spotName, spot, by = '') {
       reset();
       editing = spot;
       name = spotName;
+      credit = by;
       layer.inert = true;
       surface.classList.add('crown-placing');
       aim.style.left = aim.style.top = '50%';
@@ -177,6 +199,7 @@ window.MobCrownSuggestions = (() => {
     }
 
     function form(dialog) {
+      if (window.MobRiderCrowns) return MobRiderCrowns.addForm((spotName, by) => begin(dialog, spotName, null, by));
       const form = document.createElement('form');
       form.className = 'crown-suggestion-form';
       form.innerHTML = `<label>Spot name<input type="text" maxlength="${maxName}" required placeholder="e.g. Picnic Table"></label>
@@ -205,6 +228,7 @@ window.MobCrownSuggestions = (() => {
         message.textContent = 'Choose a surface on the park model to place “' + name + '”.';
         return;
       }
+      if (window.MobRiderCrowns && (!editing || editing.rider)) return placeRider(host.name, hit.point.toArray());
       const current = editing && (read().find(s => s.id === editing.id) ||
         (!editing.suggested && (community.get(editing.id) || editing)));
       const relocation = editing && (!editing.suggested || editing.confirmed);
@@ -229,6 +253,26 @@ window.MobCrownSuggestions = (() => {
       hint.append(submitButton(spot, relocation ? 'relocate' : undefined));
       cancel.textContent = 'Done';
       cancel.hidden = hint.hidden = false;
+    }
+
+    // New crowns and moves of rider crowns go to the shared crown board and are live at once.
+    async function placeRider(mesh, point) {
+      const spotName = name, moving = editing, by = credit;
+      reset();
+      message.textContent = (moving ? 'Moving “' : 'Placing “') + spotName + '”…';
+      cancel.hidden = true; hint.hidden = false;
+      try {
+        const id = moving ? (await MobRiderCrowns.edit(moving, {point, mesh}), moving.id)
+          : 'board:' + (await MobRiderCrowns.place({park: riderPark, name: spotName, by, point, mesh})).id;
+        await refreshRiders();
+        hint.hidden = true;
+        onPlaced(id);
+        openBoard(id);
+      } catch (error) {
+        message.textContent = error.message;
+        cancel.textContent = 'Done';
+        cancel.hidden = false;
+      }
     }
 
     function submitButton(spot, action = spot.issue ? 'move' : 'suggest') {
@@ -268,6 +312,11 @@ window.MobCrownSuggestions = (() => {
     }
 
     function details(body, dialog, spot, refresh) {
+      if (spot.rider) {
+        body.append(MobRiderCrowns.details(spot, {onMove: s => begin(dialog, s.name, s), onChanged: refreshRiders}));
+        return;
+      }
+      if (!reviewSpots) return;
       const actions = document.createElement('div');
       actions.className = 'crown-review-actions';
       const action = (label, run) => {

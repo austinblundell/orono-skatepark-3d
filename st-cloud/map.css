@@ -135,6 +135,23 @@ h1 {
   background: #f5d58a;
   min-height: 38px;
 }
+.park-act {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 6px 11px;
+  border: 1px solid #687b6f;
+  border-radius: 7px;
+  color: #edf2e8;
+  background: #253c30;
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.park-act:hover {
+  border-color: #f5d58a;
+}
 #parkCrowns img {
   object-fit: contain;
   width: 22px;
@@ -486,6 +503,14 @@ main {
   .modes svg {
     width: 15px;
     height: 15px;
+  }
+  .mast .mob-park-actions {
+    grid-column: 1 / -1;
+  }
+  .park-act {
+    min-height: 30px;
+    padding: 4px 10px;
+    font-size: 12px;
   }
   #parkCrowns {
     justify-self: end;

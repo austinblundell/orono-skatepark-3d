@@ -45,6 +45,7 @@
     history.replaceState(null, '', location.pathname + location.search);
   }
 
+  let top = null; // masthead actions, set up below
   const state = {
     park: DATA.parks.find(p => p.id === query.get('park')) || DATA.parks[0],
     crown: null, record: null, clips: [], clipState: 'loading',
@@ -176,7 +177,7 @@
   }
   const FLAGS = [['not-an-obstacle', 'Not a real obstacle'], ['duplicate', 'Duplicate'], ['wrong-spot', 'Wrong spot'], ['bad-name', 'Bad name']];
   function flagBox(crown) {
-    if (state.flagged.has(crown.id)) return el('p', { class: 'flag-done' }, 'Thanks. Three flags from different riders hide a crown until the park owner looks at it.');
+    if (state.flagged.has(crown.id)) return el('p', { class: 'flag-done' }, 'Thanks. Three flags from different riders take a crown off the map.');
     const box = el('div', { class: 'flag' });
     const choose = () => box.replaceChildren(el('p', { class: 'kicker' }, 'What’s wrong with this crown?'),
       el('div', { class: 'actions' }, ...FLAGS.map(([reason, label]) => el('button', { class: 'btn', type: 'button', onclick: async () => {
@@ -294,7 +295,7 @@
     const tally = (n, word) => el('span', {}, el('b', {}, String(n)), ' ' + word + (n === 1 ? '' : 's'));
     $('#tally').replaceChildren(tally(all.length, 'crown'), tally(clipCount, 'clip'), tally(park.photos.length, 'photo'));
     $('#addCrown').setAttribute('aria-pressed', String(state.placing));
-    $('#addCrown').textContent = state.placing ? 'Done placing' : '+ Add crowns';
+    $('#addCrown').textContent = state.placing ? 'Done placing' : '+ Add a crown';
     $('#addCrown').hidden = !state.map;
     const draftBox = $('#draftBox');
     if (state.draft) {
@@ -309,14 +310,14 @@
         el('span', { class: 'chips' }, clips ? el('span', { class: 'c' }, plural(clips, 'clip')) : null,
           photos ? el('span', { class: 'p' }, plural(photos, 'photo')) : null));
     }));
-    if (!all.length) $('#crownList').append(el('p', { class: 'empty-crowns' }, 'No crowns here yet. Use “+ Add crowns” and click the spot on the map.'));
+    if (!all.length) $('#crownList').append(el('p', { class: 'empty-crowns' }, 'No crowns here yet. Use “+ Add a crown” and click the spot on the map.'));
   }
 
   function renderBoard() {
     const park = state.park, crown = state.crown;
     const clips = clipsFor(park, crown), photos = photosOf(park, crown);
     const noClips = state.clipState === 'loading' ? 'Loading clips…'
-      : state.clipState === 'down' ? 'The clip queue could not be reached, so reviewed clips are missing here.'
+      : state.clipState === 'down' ? 'The clip queue could not be reached, so clips are missing here.'
       : 'No clips on this crown yet.';
     $('#boardView').replaceChildren(
       el('div', { class: 'board-head' },
@@ -665,6 +666,7 @@
     if (!on) { state.draft = null; state.draftPin?.remove(); state.draftPin = null; }
     $('#hint').hidden = !on || !!state.draft;
     $('#addCrown').setAttribute('aria-pressed', String(on));
+    if (top) { top.addButton.setAttribute('aria-pressed', String(on)); top.addButton.textContent = on ? 'Done placing' : '+ Add a crown'; }
     if (!state.crown) renderList();
   }
   function mapClicked(event) {
@@ -784,6 +786,18 @@
   const from = query.get('from') || '';
   if (/^(\.\.\/)?[a-z0-9-]+\.html(\?[\w.,=&%-]*)?$/i.test(from)) { $('#backToMap').href = from; $('#backToMap').hidden = false; }
   $('#addCrown').onclick = () => setPlacing(!state.placing);
+  // The masthead keeps + Add a crown, Upload a clip and Vote in reach on every park, list or board.
+  top = window.MobRiderCrowns?.actions($('#topActions'), {
+    buttonClass: 'btn', addClass: 'btn gold',
+    crowns: () => crownsOf(state.park).filter(c => !c.custom).map(c => ({spot: c, name: c.name, detail: titleOf(c)})),
+    add: () => {
+      if (state.placing) return setPlacing(false);
+      if (!state.map) return alert('The 3D map is still loading. Try again once the park shows.');
+      if (state.crown) closeCrown();
+      setPlacing(true);
+    },
+    open: crown => openCrown(crown.id, true)
+  });
   $('#cancelPlace').onclick = () => setPlacing(false);
   $('#resetView').onclick = () => { stopOrbit(); state.map.flyCameraTo({ endCamera: camera(state.park, null), durationMillis: 1200 }); };
   $('#orbit').onclick = toggleOrbit;
