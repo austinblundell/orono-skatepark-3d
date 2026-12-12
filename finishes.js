@@ -1,6 +1,6 @@
 // Independent of the colour atlas. UV0 follows the material in metres, UV1
 // carries the surveyed joints and markings, and the wheel tracks cross pours.
-window.OronoFinishes = async function (T, { renderer, rework, sunDir, skyColour }) {
+window.OronoFinishes = async function (T, { renderer, rework, sunDir, skyColour, canFilm }) {
   const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   async function texture(url, repeat = false, mono = false) {
     const t = await new T.TextureLoader().loadAsync(url);
@@ -115,17 +115,113 @@ window.OronoFinishes = async function (T, { renderer, rework, sunDir, skyColour 
     if (Array.from(hash, b => b.toString(16).padStart(2, '0')).join('') !== bake.model) return;
     const parts = [];
     root.traverse(part => parts.push(part));
-    return allowed => {
+    return (allowed, exterior) => {
       enabled.value = allowed && originalSun.distanceToSquared(sunDir) < 1e-8
         && parts.every(part => part.visible) ? 1 : 0;
+      probes.uLocalLight.value = !!(enabled.value && exterior && probes.uSouthProbe.value);
       return enabled.value === 1;
     };
+  }
+
+  // Two local radiance probes, sampled at the height of the skater. Capture
+  // the park once, before the crown markers are mounted. Orbiting only
+  // changes the lookup direction. Moving the sun restores the live sky.
+  const probes = {
+    uSouthProbe: { value: null }, uNorthProbe: { value: null },
+    uSouthEye: { value: new T.Vector3(-3.6, 1.19, 8.0) },
+    uNorthEye: { value: new T.Vector3(-4.35, 1.42, -11.5) },
+    uLocalLight: { value: false },
+  };
+  function capture(scene) {
+    // Match the 256-pixel faces of the existing sky's PMREM. This lets
+    // three.js filter the reflections using exactly the same roughness.
+    if (!enabled.value || !canFilm || scene.environment?.image?.height !== 1024) return;
+    const cube = new T.WebGLCubeRenderTarget(256, { type: T.HalfFloatType });
+    const camera = new T.CubeCamera(.045, 300, cube);
+    const filter = new T.PMREMGenerator(renderer);
+    function sample(position) {
+      camera.position.copy(position);
+      camera.update(renderer, scene);
+      return filter.fromCubemap(cube.texture);
+    }
+    let south;
+    try {
+      renderer.shadowMap.needsUpdate = true;
+      south = sample(probes.uSouthEye.value);
+      const north = sample(probes.uNorthEye.value);
+      probes.uSouthProbe.value = south.texture;
+      probes.uNorthProbe.value = north.texture;
+      probes.uLocalLight.value = true;
+    } catch (error) {
+      south?.dispose();
+      console.warn('Using the sky for steel reflections', error);
+    } finally {
+      cube.dispose();
+      filter.dispose();
+    }
+  }
+
+  function steel(mt) {
+    if (!mt.normalMap || !/^(steel_|rubbed black steel|honed top and wax)/.test(mt.name)) return;
+    const contact = /coping_contact|rail_crown|steel_worn/.test(mt.name);
+    const plate = /pad_fascia|galvanized/.test(mt.name);
+    const wax = mt.name.startsWith('honed');
+    rework(mt, 'metal', shader => {
+      Object.assign(shader.uniforms, probes, {
+        uSteel: { value: new T.Vector4(contact ? .65 : plate ? .84 : .9, contact ? .15 : .22,
+          /coping/.test(mt.name) ? 4 : /pad_fascia/.test(mt.name) ? 2 : 1, wax ? 0 : 1) },
+      });
+      shader.vertexShader = 'varying vec3 vGrind;\n' + shader.vertexShader.replace(
+        '#include <begin_vertex>', '#include <begin_vertex>\nvGrind = (modelMatrix * vec4(position,1.)).xyz;');
+      const imageLight = T.ShaderChunk.envmap_physical_pars_fragment.replace(
+        'vec4 envMapColor = textureCubeUV( envMap, envMapRotation * reflectVec, roughness );', `
+          if (uLocalLight) {
+            // Parallax correction for the slab below the rail and the tree
+            // belt outside it. Keep distant clouds at infinity.
+            float ground = max(.15, vGrind.y + .08) / max(.0001, -reflectVec.y);
+            vec3 hit = vGrind + reflectVec * min(ground, 36.);
+            float sky = smoothstep(.055,.42,reflectVec.y);
+            vec3 ds = mix(normalize(hit - uSouthEye), reflectVec, sky);
+            vec3 dn = mix(normalize(hit - uNorthEye), reflectVec, sky);
+            return mix(textureCubeUV(uSouthProbe, ds, roughness).rgb,
+                       textureCubeUV(uNorthProbe, dn, roughness).rgb,
+                       1. - smoothstep(-8., 2., vGrind.z));
+          }
+          vec4 envMapColor = textureCubeUV( envMap, envMapRotation * reflectVec, roughness );`);
+      shader.fragmentShader = `
+        uniform sampler2D uSouthProbe, uNorthProbe;
+        uniform vec3 uSouthEye, uNorthEye;
+        uniform vec4 uSteel;
+        uniform bool uLocalLight;
+        varying vec3 vGrind;
+      ` + shader.fragmentShader
+        .replace('#include <envmap_physical_pars_fragment>', imageLight)
+        .replace('#include <metalnessmap_fragment>', `
+          #include <metalnessmap_fragment>
+          // The U axis follows the grind. Preserve the mapped runs of paint,
+          // wax and exposed metal, adding fine longitudinal scoring at contact.
+          vec2 brushUV = vNormalMapUv * vec2(.57 * uSteel.z, 5.67);
+          vec2 scratch = texture2D(normalMap, brushUV).rg - .5;
+          float exposed = smoothstep(.08,.79,metalnessFactor);
+          float bare = exposed * uSteel.w;
+          float polished = mix(.97, uSteel.x, bare);
+          roughnessFactor = clamp(roughnessFactor * polished + scratch.y * .46 * bare, uSteel.y, .76);
+          metalnessFactor = mix(metalnessFactor, 1., .61 * bare);
+          diffuseColor.rgb *= mix(vec3(1.), vec3(.91,.97,1.07), uSteel.w * (1. - bare));
+          diffuseColor.rgb *= 1. + bare * (.048 + .87 * scratch.x);`)
+        .replace('#include <normal_fragment_maps>', `
+          #include <normal_fragment_maps>
+          #ifdef USE_NORMALMAP_TANGENTSPACE
+            normal = normalize(normal + tbn * vec3(scratch * vec2(.09,.54) * bare, 0.));
+          #endif`);
+    });
   }
 
   function apply(mt) {
     if (!mt.isMeshStandardMaterial) return;
     concrete(mt);
     lighting(mt);
+    steel(mt);
   }
-  return { apply, bind, grounds };
+  return { apply, bind, grounds, capture };
 };
