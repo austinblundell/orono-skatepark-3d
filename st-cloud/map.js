@@ -52,7 +52,7 @@
   function options() {
     for (const [key, [label]] of Object.entries(views)) $('area-options').append(new Option(label, key));
     for (const [key, pose] of Object.entries(data.shots).sort((a, b) => a[1].order - b[1].order))
-      $('ref-options').append(new Option(pose.title, 'photo:' + key));
+      $('ref-options').append(new Option(pose.title + (pose.photo ? '' : ' · 3D'), 'photo:' + key));
     $('ref-options').append(new Option('Pyramid pass · recorded path', 'film'));
     $('area-options').append(new Option('Aerial alignment', 'aerial'));
   }
@@ -64,41 +64,11 @@
   }
   function lightScene(id, persist = true) {
     if (!sun) return;
-    const presets = {
-      day: {
-        dir: [0.74, 1.12, -0.43],
-        colour: 0xfff2de,
-        power: 2.35,
-        sky: 0xe9f3ff,
-        ground: 0xc4bb9c,
-        fill: 0.7,
-        env: 0.52,
-        exposure: 1.02,
-      },
-      late: {
-        dir: [0.95, 0.48, 0.27],
-        colour: 0xffce99,
-        power: 2.13,
-        sky: 0xd9e8ff,
-        ground: 0xaa9b7e,
-        fill: 0.55,
-        env: 0.46,
-        exposure: 1.06,
-      },
-      soft: {
-        dir: [0.28, 1.48, -0.55],
-        colour: 0xfff6ea,
-        power: 0.64,
-        sky: 0xf0f4fa,
-        ground: 0xc8c2b3,
-        fill: 1.45,
-        env: 0.73,
-        exposure: 1.05,
-      },
-    };
+    const presets = HeritageDaylight.presets;
     const p = presets[id];
     if (!p) return;
     light = id;
+    HeritageDaylight.setLight(id);
     const yaw = 1.05 - Math.atan2(p.dir[2], p.dir[0]);
     scene.environmentRotation.y = yaw;
     scene.backgroundRotation.y = yaw;
@@ -282,7 +252,7 @@
     draw();
   }
   function compare() {
-    const on = mode !== 'orbit',
+    const on = mode !== 'orbit' && (mode !== 'photo' || !!shot.photo),
       pct = +$('wipe').value;
     $('viewport').classList.toggle('aerial', mode === 'aerial');
     $('reference-tools').hidden = !on;
@@ -348,7 +318,8 @@
       mode = 'photo';
       shot = data.shots[key.slice(6)];
       pose(shot);
-      $('photo').src = path + shot.photo;
+      if (shot.photo) $('photo').src = path + shot.photo;
+      else $('photo').removeAttribute('src');
       $('wipe-label').textContent = 'Photo';
     } else if (key === 'film') {
       mode = 'film';
@@ -375,7 +346,7 @@
       mode === 'aerial'
         ? 'Aerial alignment'
         : mode === 'photo'
-          ? shot.source
+          ? shot.photo ? shot.source : shot.title
           : mode === 'film'
             ? 'Recorded pyramid pass'
             : views[key][0];
@@ -523,6 +494,7 @@
       skyImage = t;
     });
     lightScene('day', false);
+    const lighting = ParkLight.load(T, 'lighting/cloud').catch(error => { console.warn(error); return null; });
     const response = await fetch(path + 'park.glb.gz');
     if (!response.ok) throw Error('Model download failed (' + response.status + ').');
     const packed = new Uint8Array(await response.arrayBuffer());
@@ -555,6 +527,11 @@
       o.material.shadowSide = o.material.side;
       o.userData.sourceParts ||= [];
     });
+    const atlas = await lighting;
+    if (atlas) {
+      try { HeritageDaylight.install(T, renderer, model, atlas); }
+      catch (error) { console.warn('Using live shadows', error); }
+    }
     try {
       lightScene(localStorage.getItem(storeKey) || 'day', false);
     } catch {}
@@ -950,7 +927,7 @@
   new ResizeObserver(size).observe($('stage'));
   async function start() {
     if (!T) throw Error('The 3D renderer is unavailable.');
-    const response = await fetch(path + 'survey.json');
+    const response = await fetch(path + 'survey.json?v=studio1');
     if (!response.ok) throw Error('Survey metadata is unavailable.');
     data = await response.json();
     await init();

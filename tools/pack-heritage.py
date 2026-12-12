@@ -94,7 +94,13 @@ def package(archive, target):
             (target / ("basis_transcoder." + key)).write_bytes(base64.b64decode(encoded))
         (target / "daylight.hdr").write_bytes(base64.b64decode(data["hdr"]))
         (target / "sky.jpg").write_bytes(base64.b64decode(data["sky"].split(",", 1)[1]))
-        for name in [data["aerial"], *(p["photo"] for p in data["shots"].values()), *(p["photo"] for p in data["track"])]:
+        # Preserve the poses but omit the three views containing storefront
+        # or pylon signage. Remove stale copies on a subsequent rebuild.
+        for key in ("6573", "6575", "6527"):
+            data["shots"][key].pop("photo", None)
+            (target / "references" / (key + ".webp")).unlink(missing_ok=True)
+        photos = (p["photo"] for p in data["shots"].values() if p.get("photo"))
+        for name in [data["aerial"], *photos, *(p["photo"] for p in data["track"])]:
             (target / "references" / Path(name).name).write_bytes(source.read(name))
         metadata = {key: data[key] for key in ("shots", "track", "outline", "aerial")}
         (target / "survey.json").write_text(json.dumps(metadata, ensure_ascii=False, separators=(",", ":")) + "\n")
