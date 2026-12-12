@@ -267,7 +267,69 @@ window.MobInstantPreview = (() => {
     mq.addEventListener('change', layout);
     layout();
 
+    let clearAttempt;
+    let lost = false;
+    function fadeOut() {
+      // Let the browser composite the first WebGL frame before fading the
+      // whole preview, including pins. Avoid a frame with no park or crowns.
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (lost) return;
+        root.classList.add('is-ready');
+        root.inert = true;
+        setTimeout(() => {
+          if (lost) return;
+          root.hidden = true;
+          crownBox.replaceChildren();
+          pinNodes.clear();
+          if (labelBox) labelBox.replaceChildren();
+          labelNodes.clear();
+        }, 240);
+      }));
+    }
+
+    // A recoverable GPU reset is different from Safari terminating the tab.
+    // Keep the park visible while Three.js restores its drawing buffers.
+    const canvas = root.parentElement.querySelector('canvas');
+    canvas?.addEventListener('webglcontextlost', event => {
+      event.preventDefault();
+      lost = true;
+      root.hidden = false;
+      root.classList.remove('is-ready');
+    });
+    canvas?.addEventListener('webglcontextrestored', () => {
+      lost = false;
+      if (!dismissed) return;
+      window.__viewer?.invalidate?.();
+      fadeOut();
+    });
+    // A killed WebKit page can reopen in the same tab without pagehide.
+    // Keep the preview visible on that retry until the rider opts back into 3D.
+    async function before3D() {
+      if (!matchMedia('(max-width: 820px), (pointer: coarse)').matches) return;
+      const key = 'mob:starting3d:' + location.pathname;
+      let previous;
+      try { previous = Number(sessionStorage.getItem(key)); } catch { return; }
+      if (previous && Date.now() - previous < 90000) {
+        const loading = document.getElementById('loading');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = '3D was interrupted · Try again';
+        button.style.cssText = 'position:absolute;top:14px;left:50%;transform:translateX(-50%);z-index:9;padding:12px 16px;border:0;border-radius:24px;background:#2b4139;color:white;font:600 14px system-ui;white-space:nowrap';
+        loading.hidden = true;
+        root.after(button);
+        await new Promise(resolve => button.onclick = resolve);
+        button.remove();
+        loading.hidden = false;
+      }
+      try { sessionStorage.setItem(key, String(Date.now())); } catch { return; }
+      clearAttempt = () => {
+        try { sessionStorage.removeItem(key); } catch {}
+      };
+      window.addEventListener('pagehide', clearAttempt, { once: true });
+    }
+
     return {
+      before3D,
       layout,
       setSpots(next) {
         spots = next || [];
@@ -300,16 +362,10 @@ window.MobInstantPreview = (() => {
       dismiss() {
         if (dismissed) return;
         dismissed = true;
+        if (clearAttempt) setTimeout(clearAttempt, 8000);
         ro.disconnect();
         mq.removeEventListener('change', layout);
-        root.classList.add('is-ready');
-        crownBox.hidden = true;
-        if (labelBox) labelBox.hidden = true;
-        setTimeout(() => {
-          root.hidden = true;
-          crownBox.replaceChildren();
-          if (labelBox) labelBox.replaceChildren();
-        }, 240);
+        fadeOut();
       },
     };
   }

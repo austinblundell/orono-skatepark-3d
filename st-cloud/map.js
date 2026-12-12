@@ -6,6 +6,8 @@
   const crowns = window.HeritageCrowns;
   let data;
   const prefersPhone = matchMedia('(max-width:770px), (max-height:520px) and (pointer:coarse)');
+  // Keep the initial resource budget through rotations and browser toolbar resizes.
+  const mobile = prefersPhone.matches || matchMedia('(pointer: coarse)').matches;
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const v = (a) => new T.Vector3(...a);
   const world = (u, y, w) => [(u - 810) * 0.07618, y - 324, (w - 355) * 0.07618];
@@ -28,7 +30,7 @@
     coping: ['Coping detail', [-39.92, 2.36, 9.72], [-42.18, 1.18, 11.6], 46],
     tile: ['Pool tile detail', [-41.31, 1.43, 10.92], [-42.52, 1.18, 10.59], 46],
   };
-  let renderer, scene, lens, camera, planCam, model, controls, gltf, ktx, atmosphere, landscape, sun, hemi;
+  let renderer, scene, lens, camera, planCam, model, controls, atmosphere, landscape, sun, hemi;
   let mode = 'orbit',
     current = 'whole',
     shot = null,
@@ -65,7 +67,7 @@
   function tune(material) {
     for (const prop of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap']) {
       const t = material[prop];
-      if (t) t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+      if (t) t.anisotropy = Math.min(mobile ? 2 : 8, renderer.capabilities.getMaxAnisotropy());
     }
   }
   let requestedLight=0;
@@ -206,7 +208,7 @@
   }
   function scheduleFrame() {
     clearTimeout(spinTimer);
-    if (!renderer || scheduled || contextLost || document.hidden) return;
+    if (!isReady || !renderer || scheduled || contextLost || document.hidden) return;
     scheduled = true;
     requestAnimationFrame((now) => {
       scheduled = false;
@@ -224,7 +226,7 @@
         const up = v([0, 1, 0]).applyQuaternion(active.quaternion);
         $('needle').style.transform = 'rotate(' + Math.atan2(north.dot(right), north.dot(up)) + 'rad)';
       }
-      const spinning = markers?.spin(now, !reducedMotion.matches && !crowns.boardOpen);
+      const spinning = markers?.spin(now, !mobile && !reducedMotion.matches && !crowns.boardOpen);
       renderScene(refresh);
       if (spinning && !scheduled) spinTimer = setTimeout(scheduleFrame, Math.max(0, 1000 / 24 - (performance.now() - now)));
     });
@@ -481,18 +483,18 @@
   async function init(surveyReq, modelReq) {
     renderer = new T.WebGLRenderer({
       canvas: $('map'),
-      antialias: true,
+      antialias: !mobile,
       alpha: true,
       powerPreference: 'high-performance',
     });
-    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, prefersPhone.matches ? 1.6 : 2));
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, mobile ? 1.35 : 2));
     renderer.outputColorSpace = T.SRGBColorSpace;
     renderer.toneMapping = T.NeutralToneMapping;
-    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.enabled = !mobile;
     renderer.shadowMap.type = T.PCFSoftShadowMap;
     renderer.shadowMap.autoUpdate = false;
     scene = new T.Scene();
-    lens = ParkLens.create(T, renderer, scene);
+    lens = mobile ? null : ParkLens.create(T, renderer, scene);
     camera = new T.PerspectiveCamera(42, 1, 0.035, 470);
     planCam = new T.OrthographicCamera(
       (-1620 * 0.07618) / 2,
@@ -522,21 +524,33 @@
     hemi = new T.HemisphereLight();
     scene.add(hemi);
     sun = new T.DirectionalLight();
-    sun.castShadow = true;
+    sun.castShadow = !mobile;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.bias = -0.00026;
     scene.add(sun, sun.target);
-    ktx = new T.KTX2Loader()
+    const ktx = new T.KTX2Loader()
       .setTranscoderPath(path)
-      .setWorkerLimit(prefersPhone.matches ? 1 : 2)
+      .setWorkerLimit(mobile ? 1 : 2)
       .detectSupport(renderer);
     const loader = new T.GLTFLoader().setKTX2Loader(ktx).setMeshoptDecoder(T.MeshoptDecoder);
+    // Skip secondary KTX2 transcodes before the loader starts its workers.
+    // The original base colours, geometry and named picking ranges stay intact.
+    if (mobile) loader.register(parser => ({
+      name: 'HeritageMobile',
+      beforeRoot() {
+        for (const material of parser.json.materials) {
+          delete material.normalTexture;
+          delete material.occlusionTexture;
+          if (material.pbrMetallicRoughness) delete material.pbrMetallicRoughness.metallicRoughnessTexture;
+        }
+      },
+    }));
     const skyPromise = ParkSky.create(T, scene, renderer, 'lighting/').catch(error => {
       console.warn('Using a plain sky', error);
       return null;
     });
     lightScene('day', false);
-    const lighting = HeritageDaylight.load(T).catch(error => { console.warn(error); return null; });
+    const lighting = HeritageDaylight.load(T, mobile).catch(error => { console.warn(error); return null; });
     const surveyPromise = surveyReq.then((r) => {
       if (!r.ok) throw Error('Survey metadata is unavailable.');
       return r.json();
@@ -551,8 +565,8 @@
           ).arrayBuffer()
         : packed.buffer;
     $('load-text').textContent = 'Drawing Heritage Park…';
-    [gltf, atmosphere, data] = await Promise.all([loader.parseAsync(buffer, ''), skyPromise, surveyPromise]);
-    model = gltf.scene;
+    const scenePromise = loader.parseAsync(buffer, '').then(gltf => gltf.scene).finally(() => ktx.dispose());
+    [model, atmosphere, data] = await Promise.all([scenePromise, skyPromise, surveyPromise]);
     scene.add(model);
     model.traverse((o) => {
       if (!o.isMesh) return;
@@ -622,6 +636,23 @@
     size();
     const initial=query.get('view');
     setView(Object.hasOwn(views,initial) ? initial : 'whole');
+    if (mobile) {
+      // Warm up programs and upload the survey in batches while the preview
+      // still handles taps. A single first render used to block all input.
+      const textures = new Set();
+      model.traverse(o => { if (o.material?.map) textures.add(o.material.map); });
+      if (atlas?.atlas.illumination) textures.add(atlas.atlas.illumination);
+      const ready = renderer.compileAsync(scene, activeCamera());
+      let started = performance.now();
+      for (const texture of textures) {
+        renderer.initTexture(texture);
+        if (performance.now() - started > 6) {
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          started = performance.now();
+        }
+      }
+      await ready;
+    }
     isReady = true;
     connect();
     viewDirty = false;
@@ -987,6 +1018,7 @@
   new ResizeObserver(size).observe($('stage'));
   async function start() {
     if (!T) throw Error('The 3D renderer is unavailable.');
+    await window.__stCloudPreview?.before3D?.();
     const surveyReq = fetch(path + 'survey.json?v=studio1');
     const modelReq = fetch(path + 'park.glb.gz');
     await init(surveyReq, modelReq);

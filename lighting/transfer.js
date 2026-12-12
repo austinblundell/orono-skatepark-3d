@@ -30,7 +30,7 @@ window.ParkLight = (() => {
     t.needsUpdate = true;
     return t;
   }
-  async function load(T, prefix) {
+  async function load(T, prefix, atlasUrl = prefix + '-light.webp') {
     const [coords, illumination] = await Promise.all([
       fetch(prefix + '.uv.gz').then(async response => {
         if (!response.ok) throw Error('Missing light coordinates');
@@ -39,7 +39,7 @@ window.ParkLight = (() => {
           ? new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
           : packed.buffer;
       }),
-      texture(T, prefix + '-light.webp'),
+      texture(T, atlasUrl),
     ]);
     return {
       illumination,

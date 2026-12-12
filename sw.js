@@ -14,7 +14,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => !KEEP.has(k)).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('mob-park-') && !KEEP.has(k)).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -40,29 +40,27 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin && !isHeavyAsset(url)) return;
 
   if (isHeavyAsset(url)) {
-    event.respondWith(
-      caches.open(ASSETS_CACHE).then(async (cache) => {
-        const hit = await cache.match(req);
-        // Stale-while-revalidate: serve the cached copy instantly, but always
-        // refresh it in the background so a relit park or new texture under the
-        // same filename reaches returning visitors on their next visit.
-        const refresh = fetch(req, { cache: 'no-cache' }).then((res) => {
-          if (res && res.ok) cache.put(req, res.clone()).catch(() => {});
-          return res;
-        });
-        if (hit) {
-          event.waitUntil(refresh.catch(() => {}));
-          return hit;
-        }
-        return refresh;
-      }),
-    );
+    // On a cache hit, give the entire refresh body to cache.put. Cloning an
+    // extra unread stream can buffer a full model during rendering.
+    const lookup = caches.open(ASSETS_CACHE)
+      .then(async cache => ({ cache, hit: await cache.match(req) }))
+      .catch(() => ({}));
+    const refresh = lookup.then(async ({ cache, hit }) => {
+      const res = await fetch(req, hit ? { cache: 'no-cache' } : {});
+      // Take the copy before the browser can consume a cache miss.
+      const write = cache && res.ok && res.status !== 206
+        ? cache.put(req, hit ? res : res.clone()).catch(() => {})
+        : null;
+      return { res, write };
+    });
+    event.waitUntil(refresh.then(({ write }) => write).catch(() => {}));
+    event.respondWith(lookup.then(({ hit }) => hit || refresh.then(({ res }) => res)));
     return;
   }
 
   // Same-origin HTML/JS/CSS/JSON: network-first so updates go live immediately, cached fallback offline.
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then((res) => {
         if (res && res.ok) {
           const copy = res.clone();

@@ -70,7 +70,10 @@ window.HeritageDaylight = (() => {
     if (/^(Form-cast|Exposed aggregate|Formwork|Grey granite|Pool · site|Pool · plaster|Seat ·|West |Pavilion · herringbone|Pool · chalked)/.test(name)) return 'stone';
     return 'plain';
   }
-  async function load(T){
+  async function load(T,mobile=false){
+    // Serve a pre-scaled atlas instead of decoding the full atlas and then
+    // allocating a second canvas to shrink it on the phone.
+    if (mobile) return {mobile, atlas:await ParkLight.load(T,'lighting/cloud','st-cloud/daylight-mobile.webp')};
     const [atlas,maps,grounds]=await Promise.all([
       ParkLight.load(T,'lighting/cloud'),
       ParkFinish.load(T,'lighting/','cloud'),
@@ -80,9 +83,46 @@ window.HeritageDaylight = (() => {
     maps.fieldLamp={value:new Float32Array(HeritageLamps.flat())};
     return {atlas,maps,grounds};
   }
-  function install(T,renderer,scene,model,{atlas,maps,grounds}) {
+  // Keep baked sun, contact shading, the survey textures and all four times
+  // of day without the extra surface maps, reflections or dynamic shadows.
+  function installMobile(T,scene,meshes,atlas) {
+    const floodMap={value:null};
+    const lights=HeritageRain.glow(T);
+    scene.add(lights);
+    const trees=meshes.filter(o=>/^(Neighborhood trees|Landscape · hardwood)/.test(o.material.name));
+    const lampLight=`
+      if (afterDark>.5) {
+        vec3 lamp=textureLod(floodMap,parkUV,mip).rgb;
+        reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(1.,.94,.84)*lamp.r*lamp.r*2.65;
+      }
+    `;
+    for (const mesh of meshes) {
+      const m=mesh.material;
+      if (!m.isMeshStandardMaterial || !mesh.geometry.attributes.transferUV) continue;
+      const kind=coat(m);
+      const albedo=kind==='trowel'?tint:kind==='terracotta'?tintClay:'';
+      ParkLight.patch(m,{
+        key:'heritage/mobile/'+(albedo?kind:'plain'),transfer:atlas.illumination,
+        uniforms:{...uniforms,floodMap},
+        declarations:'uniform float lateSun, diffuseSky, afterDark; uniform sampler2D floodMap;',
+        albedo,lighting:lighting+lampLight,film
+      });
+    }
+    let pending;
+    return {
+      trees:{set visible(on){for(const tree of trees)tree.visible=on;}},
+      lights,
+      prepareNight(){
+        if(floodMap.value)return;
+        return pending??=ParkLight.texture(T,'st-cloud/flood-mobile.webp')
+          .then(t=>{floodMap.value=t;}).finally(()=>{pending=null;});
+      }
+    };
+  }
+  function install(T,renderer,scene,model,{atlas,maps,grounds,mobile}) {
     const meshes = atlas.bind(model);
     renderer.toneMapping = T.ACESFilmicToneMapping;
+    if(mobile)return installMobile(T,scene,meshes,atlas);
     const landscape=HeritageGrounds.install(T,scene,meshes,grounds,uniforms);
     let floodPending;
     landscape.prepareNight=()=>{
