@@ -3,6 +3,14 @@
 (() => {
   'use strict';
   const DATA = window.MOB_PARKS;
+  // The three hand-built parks always open on their own model pages, never on Google's 3D view (user, 2026-12-11).
+  const HAND_PAGES = { 'orono': '../orono.html', 'st-cloud': '../st-cloud.html', 'golden-valley-3rd-lair-skatepark-skateshop': '../third-lair/' };
+  const MODEL_IDS = { 'orono': 'orono-model', 'st-cloud': 'st-cloud-model', 'golden-valley-3rd-lair-skatepark-skateshop': 'third-lair-model' };
+  {
+    const start = new URLSearchParams(location.search).get('park') || 'orono';
+    if (HAND_PAGES[start]) { location.replace(HAND_PAGES[start]); return; }
+  }
+  // Only these three list as built by hand; Prairie Park (Otsego) came from the laser survey and lists under Minnesota.
   // Machine-placed crowns show only at the parks in MobCrownParks; anyone can still add crowns at any park.
   const hasCrowns = park => window.MobCrownParks.has(park.id);
   const machineNote = /(Crowns placed|Placed and named by machine)[^]*$/;
@@ -220,7 +228,7 @@
     const park = state.park;
     state.record = recordHolder(park);
     $('#pickName').textContent = park.name;
-    $('#pickTown').textContent = park.town.split(',')[0] + ' · ' + checkLabel(park);
+    $('#pickTown').textContent = park.town.split(',')[0];
     if (!$('#pickMenu').hidden) renderPicker();
     $('#listView').hidden = !!state.crown;
     $('#boardView').hidden = !state.crown;
@@ -228,40 +236,88 @@
   }
 
   // ---------- the park picker ----------
-  const CHECKS = { hand: 'Built by hand', 'likely good': 'Likely good', 'by shape': 'Read by shape', 'AI named': 'AI named', doubtful: 'Doubtful', 'no crowns': 'No crowns', 'pin only': 'Pin only' };
-  const checkOf = p => p.check || 'hand';
-  const checkLabel = p => checkOf(p) === 'hand' ? 'built by hand' : 'machine: ' + checkOf(p);
+  // Filters: All, Crowns, No crowns, and a chip for each state this rider is in or has clips in (user, 2026-12-11).
+  const STATE_ABBR = { 'Alabama': 'AL', 'Alaska': 'AK', 'Arizona': 'AZ', 'Arkansas': 'AR', 'California': 'CA', 'Colorado': 'CO', 'Connecticut': 'CT',
+    'Delaware': 'DE', 'District of Columbia': 'DC', 'Florida': 'FL', 'Georgia': 'GA', 'Hawaii': 'HI', 'Idaho': 'ID', 'Illinois': 'IL', 'Indiana': 'IN',
+    'Iowa': 'IA', 'Kansas': 'KS', 'Kentucky': 'KY', 'Louisiana': 'LA', 'Maine': 'ME', 'Maryland': 'MD', 'Massachusetts': 'MA', 'Michigan': 'MI',
+    'Minnesota': 'MN', 'Mississippi': 'MS', 'Missouri': 'MO', 'Montana': 'MT', 'Nebraska': 'NE', 'Nevada': 'NV', 'New Hampshire': 'NH',
+    'New Jersey': 'NJ', 'New Mexico': 'NM', 'New York': 'NY', 'North Carolina': 'NC', 'North Dakota': 'ND', 'Ohio': 'OH', 'Oklahoma': 'OK',
+    'Oregon': 'OR', 'Pennsylvania': 'PA', 'Rhode Island': 'RI', 'South Carolina': 'SC', 'South Dakota': 'SD', 'Tennessee': 'TN', 'Texas': 'TX',
+    'Utah': 'UT', 'Vermont': 'VT', 'Virginia': 'VA', 'Washington': 'WA', 'West Virginia': 'WV', 'Wisconsin': 'WI', 'Wyoming': 'WY' };
+  const stateOf = p => (p.town.split(',').pop() || '').trim() || 'Other';
+  const abbrOf = p => STATE_ABBR[stateOf(p)] || stateOf(p);
+  // Crowns a park shows: machine crowns (only where kept), rider crowns on the Google page, and on the
+  // hand-built pages the crowns riders placed on the model.
+  let crownCounts = null;
+  const crownTotal = p => p.crowns.length + (crownCounts?.[p.id] || 0) + (crownCounts?.[MODEL_IDS[p.id]] || 0);
+  let myStates = [];
+  async function loadPickerData() {
+    try {
+      const reply = await fetch(CROWNS + '/counts', { cache: 'no-store', credentials: 'omit' });
+      if (reply.ok) crownCounts = (await reply.json()).counts || {};
+    } catch {}
+    const states = new Set();
+    try {
+      const reply = await fetch(CROWNS + '/region', { cache: 'no-store', credentials: 'omit' });
+      const region = reply.ok ? (await reply.json()).region : null;
+      if (region) states.add(region);
+    } catch {}
+    // This rider's clips: the ones this phone posted, or under its voting profile's skater name.
+    try {
+      while (state.clipState === 'loading') await new Promise(done => setTimeout(done, 200));
+      const posted = new Set(Object.keys(JSON.parse(localStorage.getItem('mob-my-clips') || '{}')));
+      const name = window.MobCrownClips?.profiles.own()?.name?.trim().toLowerCase();
+      const mine = state.clips.filter(c => posted.has(c.id) || (name && c.skater?.trim().toLowerCase() === name));
+      const byPrefix = DATA.parks.filter(p => p.clipPrefix).sort((a, b) => b.clipPrefix.length - a.clipPrefix.length);
+      const boardIds = [];
+      for (const c of mine) {
+        const board = /^board:([0-9a-f]{16})$/.exec(c.spot);
+        if (board) { boardIds.push(board[1]); continue; }
+        const park = byPrefix.find(p => c.spot.startsWith(p.clipPrefix)) || DATA.parks.find(p => p.id === 'orono');
+        if (park) states.add(abbrOf(park));
+      }
+      if (boardIds.length) {
+        const reply = await fetch(CROWNS + '/where?ids=' + [...new Set(boardIds)].slice(0, 100).join(','), { cache: 'no-store', credentials: 'omit' });
+        const parks = reply.ok ? (await reply.json()).parks : {};
+        const modelOf = Object.fromEntries(Object.entries(MODEL_IDS).map(([id, model]) => [model, id]));
+        for (const parkId of Object.values(parks)) {
+          const park = DATA.parks.find(p => p.id === (modelOf[parkId] || parkId));
+          if (park) states.add(abbrOf(park));
+        }
+      }
+    } catch {}
+    myStates = [...states].sort();
+    if (!$('#pickMenu').hidden) renderPicker();
+  }
   let pickFilter = 'all';
   function renderPicker() {
     const words = $('#pickFind').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const counts = {};
-    for (const p of DATA.parks) counts[checkOf(p)] = (counts[checkOf(p)] || 0) + 1;
-    $('#pickFilters').replaceChildren(...[['all', 'All', DATA.parks.length], ...Object.keys(CHECKS).filter(k => counts[k]).map(k => [k, CHECKS[k], counts[k]])]
-      .map(([k, label, n]) => el('button', { type: 'button', class: 'f-' + k.replace(' ', '-'), 'aria-pressed': String(pickFilter === k),
-        onclick: () => { pickFilter = k; renderPicker(); } }, label + ' ', el('b', {}, String(n)))));
-    const shown = DATA.parks.filter(p => (pickFilter === 'all' || checkOf(p) === pickFilter)
-      && words.every(w => (p.name + ' ' + p.town).toLowerCase().includes(w)));
+    const filters = [['all', 'All', () => true], ['crowns', 'Crowns', p => crownTotal(p) > 0], ['none', 'No crowns', p => crownTotal(p) === 0],
+      ...myStates.map(st => ['state:' + st, st, p => abbrOf(p) === st])];
+    if (!filters.some(([k]) => k === pickFilter)) pickFilter = 'all';
+    $('#pickFilters').replaceChildren(...filters.map(([k, label, test]) => el('button', { type: 'button', 'aria-pressed': String(pickFilter === k),
+      onclick: () => { pickFilter = k; renderPicker(); } }, label + ' ', el('b', {}, String(DATA.parks.filter(test).length)))));
+    const test = filters.find(([k]) => k === pickFilter)[2];
+    const shown = DATA.parks.filter(p => test(p) && words.every(w => (p.name + ' ' + p.town).toLowerCase().includes(w)));
     // thousands of parks: group by state, and draw at most MAX_ROWS until the search narrows it
     const MAX_ROWS = 300;
-    const stateOf = p => (p.town.split(',').pop() || '').trim() || 'Other';
     const byState = new Map();
-    for (const p of shown.filter(p => p.check)) {
-      const s = stateOf(p);
-      if (!byState.has(s)) byState.set(s, []);
-      byState.get(s).push(p);
+    for (const p of shown.filter(p => !HAND_PAGES[p.id])) {
+      const st = stateOf(p);
+      if (!byState.has(st)) byState.set(st, []);
+      byState.get(st).push(p);
     }
-    const groups = [['Built by hand', shown.filter(p => !p.check)],
-                    ...[...byState].sort((a, b) => a[0].localeCompare(b[0])).map(([s, ps]) => [s + ' · placed by machine', ps])];
+    const groups = [['Built by hand', shown.filter(p => HAND_PAGES[p.id])], ...[...byState].sort((a, b) => a[0].localeCompare(b[0]))];
     let budget = MAX_ROWS;
     $('#pickList').replaceChildren(...groups.filter(([, ps]) => ps.length).flatMap(([title, all]) => {
       const ps = all.slice(0, Math.max(0, budget)); budget -= ps.length;
       return [
       el('p', { class: 'kicker pick-group' }, title + ' · ' + all.length + (ps.length < all.length ? ` (showing ${ps.length}: type to narrow)` : '')),
-      ...ps.map(p => el('button', { type: 'button', class: 'pick-row', 'aria-current': p === state.park ? 'true' : null,
+      ...ps.map(p => { const n = crownTotal(p); return el('button', { type: 'button', class: 'pick-row', 'aria-current': p === state.park ? 'true' : null,
           onclick: () => { closePicker(); showPark(p.id); } },
-        el('i', { class: 'dot d-' + checkOf(p).replace(' ', '-'), title: CHECKS[checkOf(p)] }),
+        el('i', { class: 'dot ' + (n ? 'd-gold' : 'd-gray') }),
         el('span', {}, el('b', {}, p.name), el('small', {}, p.town.split(',')[0])),
-        el('em', {}, p.crowns.length ? plural(p.crowns.length, 'crown') : '—')))]; }),
+        el('em', {}, n ? plural(n, 'crown') : '—')); })]; }),
       ...(shown.length ? [] : [el('p', { class: 'pick-none' }, 'No park matches.')]));
   }
   function openPicker() {
@@ -408,6 +464,7 @@
     history.replaceState(null, '', '?' + next);
   }
   function showPark(id) {
+    if (HAND_PAGES[id]) { location.href = HAND_PAGES[id]; return; }
     const park = DATA.parks.find(p => p.id === id);
     if (!park || park === state.park) return;
     sharedRevision++;
@@ -814,6 +871,7 @@
   state.crown = state.park.crowns.find(c => c.id === query.get('crown')) || null;
   renderAll();
   loadClips();
+  loadPickerData();
   window.MobCrownClips?.sync(true);           // pending-review counts on the upload forms
   loadShared();
   const key = query.get('nokey') ? '' : store.get(KEY, '') || window.MOB_GOOGLE_KEY || '';

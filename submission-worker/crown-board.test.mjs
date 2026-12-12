@@ -162,3 +162,13 @@ test('a crown on a hand-built park page keeps its spot on the 3D model', async t
   const map = await call('/crowns', {park: 'zz-test-park', name: 'Map crown', by: '', lat: 45, lng: -93});
   assert.equal((await map.json()).crown.point, undefined, 'map crowns carry no model point');
 });
+
+test('the park picker can look up which park crowns are at, and the visitor state', async t => {
+  const {call} = setup(t);
+  const {crown} = await (await call('/crowns', spine)).json();
+  const where = await (await call('/crowns/where?ids=' + crown.id + ',0123456789abcdef,bad')).json();
+  assert.deepEqual(where.parks, {[crown.id]: spine.park});
+  assert.deepEqual((await (await call('/crowns/where')).json()).parks, {});
+  // Node requests carry no Cloudflare location.
+  assert.deepEqual(await (await call('/crowns/region')).json(), {region: null});
+});

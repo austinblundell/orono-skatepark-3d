@@ -211,3 +211,6 @@ a.btn { display: inline-block; color: var(--paper); text-decoration: none; }
 .top-actions { margin-top: 11px; }
 .top-actions .mob-park-actions { gap: 7px; }
 .top-actions .btn { padding: 7px 12px; font-size: 14px; }
+/* Park picker dots: gold when the park has crowns, gray when it has none (user, 2026-12-11). */
+.d-gold { background: var(--gold); }
+.d-gray { background: #a3a49c; }

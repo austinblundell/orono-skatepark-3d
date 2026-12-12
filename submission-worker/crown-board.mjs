@@ -53,6 +53,11 @@ export class CrownBoard {
       const rows = this.sql.exec('SELECT park, COUNT(*) AS n FROM crowns WHERE hidden=0 GROUP BY park').toArray();
       return json({counts: Object.fromEntries(rows.map(row => [row.park, row.n]))});
     }
+    if (path === '/where') {
+      const ids = (url.searchParams.get('ids') || '').split(',').filter(id => crownId.test(id)).slice(0, 100);
+      const rows = ids.length ? this.sql.exec(`SELECT id, park FROM crowns WHERE hidden=0 AND id IN (${ids.map(() => '?').join(',')})`, ...ids).toArray() : [];
+      return json({parks: Object.fromEntries(rows.map(row => [row.id, row.park]))});
+    }
     if (path === '/crown') {
       // The clip queue checks a rider-placed crown here before it takes a clip for it.
       const row = this.sql.exec('SELECT * FROM crowns WHERE id=? AND hidden=0', url.searchParams.get('id') || '').toArray()[0];
@@ -176,9 +181,13 @@ export async function crownRoute(request, env) {
   }
 
   if (request.method === 'OPTIONS') return new Response(null, {status: 204, headers: cors});
-  if (['/crowns', '/crowns/counts'].includes(path) && request.method === 'GET') {
+  if (['/crowns', '/crowns/counts', '/crowns/where', '/crowns/region'].includes(path) && request.method === 'GET') {
     if (!(await env.CLIP_REQUEST_LIMIT.limit({key: 'crowns/GET/' + net})).success) return fail(429, 'The park is busy. Try again in a minute.');
     if (path === '/crowns/counts') return inner('/counts');
+    // The park picker's state chips: the visitor's US state from Cloudflare's IP location (never stored), and
+    // which park each of the rider's crowns is at.
+    if (path === '/crowns/region') return json({region: request.cf?.country === 'US' && /^[A-Z]{2}$/.test(request.cf.regionCode || '') ? request.cf.regionCode : null});
+    if (path === '/crowns/where') return inner('/where?ids=' + encodeURIComponent(url.searchParams.get('ids') || ''));
     return inner('/list?park=' + encodeURIComponent(url.searchParams.get('park') || ''));
   }
   if (request.method !== 'POST' || !['/crowns', '/crowns/flag', '/crowns/edit'].includes(path)) return fail(404, 'Unknown route.');
