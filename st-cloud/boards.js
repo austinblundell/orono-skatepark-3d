@@ -633,7 +633,9 @@
     viewer?.draw();
     active = null;
     body.querySelectorAll('video').forEach((v) => v.pause());
-    if (!placing) (opener?.getClientRects().length ? opener : $('parkCrowns')).focus({ preventScroll: true });
+    // Like Orono: hand focus back only while the Park crowns button shows. On the park page look it is hidden, and a
+    // focused crown drew a dark ring and its name over the map after the card closed (user, 2026-12-11).
+    if (!placing && $('parkCrowns').getClientRects().length) (opener?.getClientRects().length ? opener : $('parkCrowns')).focus({ preventScroll: true });
   });
   lightbox.addEventListener('click', (e) => {
     if (e.target !== lightbox) return;

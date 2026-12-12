@@ -19,13 +19,13 @@ button.crown-target {
   background: transparent; border: 0; border-radius: 50%; box-shadow: none; cursor: pointer;
   pointer-events: auto; touch-action: none; -webkit-tap-highlight-color: transparent;
 }
-.crown-target:focus-visible { outline: 2px solid #fff3be; outline-offset: -2px; background: #222827a6; }
+/* 2026-12-11 (user): no dark ring and no name over a crown after tapping it; a focused crown looks like the rest. */
+.crown-target:focus, .crown-target:focus-visible { outline: none; }
 .crown-target::after {
   content: attr(data-name); display: none; position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%);
   padding: 3px 7px; border-radius: 4px; background: #171a16; color: #fff5d6; white-space: nowrap;
   font: 650 11px/1.4 system-ui, sans-serif; letter-spacing: .015em; pointer-events: none;
 }
-.crown-target:focus-visible::after { display: block; }
 @media (hover: hover) { .crown-hovered::after { display: block; } }
 
 dialog.crown-dialog {
