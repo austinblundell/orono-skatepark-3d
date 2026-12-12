@@ -65,10 +65,14 @@
     el.querySelector('.spot').textContent = entry.spot + ' · ' + entry.park.split(' · ')[0];
     const title = 'clip ' + letter + ', ' + trick;
     video.muted = true;
-    video.onloadedmetadata = () => {
-      if (!video.isConnected) return;
+    video.onloadedmetadata = video.onresize = () => {
+      if (!video.isConnected || !video.videoHeight || !video.videoWidth) return;
+      const clips = videos();
+      const hasWide = clips.some(v => v.videoWidth > v.videoHeight);
       el.classList.toggle('wide', video.videoWidth > video.videoHeight);
-      $('pair').classList.toggle('stacked', videos().some(v => v.videoWidth > v.videoHeight));
+      el.style.setProperty('--ratio', video.videoWidth / video.videoHeight);
+      $('pair').classList.toggle('stacked', hasWide);
+      $('pair').classList.toggle('mixed', hasWide && clips.some(v => v.videoHeight > v.videoWidth));
     };
     video.onloadeddata = enableChoices;
     video.onplaying = () => { label.textContent = ''; screen.setAttribute('aria-label', 'Pause ' + title); };
@@ -120,6 +124,7 @@
     current = null;
     videos().forEach(v => { v.pause(); v.removeAttribute('src'); v.load(); });
     $('pair').replaceChildren();
+    $('pair').classList.remove('stacked', 'mixed');
     $('ballot').hidden = $('goalDone').hidden = true;
   }
   function showSkipped() {
@@ -162,7 +167,6 @@
   }
   function drawPair() {
     const [left, right] = current.sides;
-    $('pair').classList.remove('stacked');
     $('pair').replaceChildren(side('A', left), side('B', right));
     $('ballot').hidden = false;
     playBoth();
