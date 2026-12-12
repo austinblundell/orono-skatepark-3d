@@ -56,7 +56,8 @@
     <!-- 2026-12-11 (user): Labels, Crowns and Fullscreen only. Reset view, Orbit and 3D crowns stay in the code, hidden. -->
     <div class="ps-tools" id="tools" hidden>
       <div hidden><button type="button" id="resetView">Reset view</button><button type="button" id="orbit" aria-pressed="false">Orbit</button><button type="button" id="look" aria-pressed="false">3D crowns</button></div>
-      <div class="ps-group"><button type="button" class="ps-tool" id="names" aria-pressed="false" title="Show crown names">Labels<span class="ps-switch" aria-hidden="true"></span></button></div>
+      <!-- 2026-12-11 (user): Labels shows only at 3rd Lair; this switch (crown names) stays in the code, hidden and off. -->
+      <div class="ps-group" hidden><button type="button" class="ps-tool" id="names" aria-pressed="false" title="Show crown names">Labels<span class="ps-switch" aria-hidden="true"></span></button></div>
     </div>
     <div class="ps-bottom"><div class="ps-group"><button type="button" class="ps-tool" id="psCrowns" aria-pressed="true" title="Show or hide crowns">Crowns<span class="ps-switch" aria-hidden="true"></span></button><button type="button" class="ps-tool ps-icon" id="psFull" aria-pressed="false" aria-label="Fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/></svg></button></div></div>
     <p id="hint" hidden><span id="placeMessage" role="status">Tap the next crown’s spot</span> <button type="button" id="cancelPlace">Done</button></p>
@@ -75,6 +76,6 @@
 <script src="../crowns/crown-clips.js?v=live1"></script>
 <script src="../crowns/rider-crowns.js?v=1"></script>
 <script src="../crowns/park-shell.js?v=1"></script>
-<script src="app.js?v=shell1"></script>
+<script src="app.js?v=labels1"></script>
 </body>
 </html>

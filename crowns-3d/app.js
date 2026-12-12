@@ -803,7 +803,7 @@
   $('#orbit').onclick = toggleOrbit;
   $('#look').onclick = toggleLook;
   // Labels (crown names), Crowns and Fullscreen on the map (crowns/park-shell.js).
-  MobParkShell.toggle($('#names'), 'mob:park:crown-names', on => { state.names = on; if (state.map) paintCrowns(); }, false);
+  MobParkShell.toggle($('#names'), null, on => { state.names = on; if (state.map) paintCrowns(); }, false);
   MobParkShell.toggle($('#psCrowns'), 'mob:park:crowns', on => { state.hideCrowns = !on; if (state.map) drawCrowns(); });
   MobParkShell.fullscreen($('#psFull'), () => { if (state.map) paintCrowns(); });
   $('#lbClose').onclick = () => $('#lightbox').close();

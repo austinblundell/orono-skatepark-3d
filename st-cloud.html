@@ -78,7 +78,8 @@
             </div>
           </details>
         </div>
-        <div class="ps-tools"><div class="ps-group"><button class="ps-tool" id="psLabels" aria-pressed="false" title="Show crown names">Labels<span class="ps-switch" aria-hidden="true"></span></button></div></div>
+        <!-- 2026-12-11 (user): Labels shows only at 3rd Lair; this switch (crown names) stays in the code, hidden and off. -->
+        <div class="ps-tools" hidden><div class="ps-group"><button class="ps-tool" id="psLabels" aria-pressed="false" title="Show crown names">Labels<span class="ps-switch" aria-hidden="true"></span></button></div></div>
         <div class="ps-bottom"><div class="ps-group"><button class="ps-tool" id="togglePins" aria-pressed="true" title="Show or hide crowns">Crowns<span class="ps-switch" aria-hidden="true"></span></button><button class="ps-tool ps-icon" id="psFull" aria-pressed="false" aria-label="Fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/></svg></button></div></div>
         <div class="crown-placement" hidden><span role="status"></span><button type="button">Cancel</button></div>
         <div class="north" title="North">
@@ -129,7 +130,7 @@
     <script src="crowns/meshes.js"></script>
     <script src="crowns/models.js"></script>
     <script src="st-cloud/floating-crowns.js?v=orono-light1"></script>
-    <script src="st-cloud/boards.js?v=shell1"></script>
+    <script src="st-cloud/boards.js?v=labels1"></script>
     <script src="st-cloud/scene/runtime.js?v=orono-light1"></script>
     <script src="st-cloud/map.js?v=orono-light1"></script>
   </body>

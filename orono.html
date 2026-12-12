@@ -249,7 +249,8 @@ body.map-full #app { grid-template-rows: 0 0 minmax(0, 1fr); }
         </div>
       </div>
       <div id="loading">Loading…</div>
-      <div class="ps-tools"><div class="ps-group"><button class="ps-tool" id="psLabels" aria-pressed="false" title="Show crown names">Labels<span class="ps-switch" aria-hidden="true"></span></button></div></div>
+      <!-- 2026-12-11 (user): Labels shows only at 3rd Lair; this switch (crown names) stays in the code, hidden and off. -->
+      <div class="ps-tools" hidden><div class="ps-group"><button class="ps-tool" id="psLabels" aria-pressed="false" title="Show crown names">Labels<span class="ps-switch" aria-hidden="true"></span></button></div></div>
       <div class="ps-bottom"><div class="ps-group"><button class="ps-tool" id="psCrowns" aria-pressed="true" title="Show or hide crowns">Crowns<span class="ps-switch" aria-hidden="true"></span></button><button class="ps-tool ps-icon" id="psFull" aria-pressed="false" aria-label="Fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/></svg></button></div></div>
     </div>
     <section id="photos" hidden>
@@ -1777,7 +1778,7 @@ function wireUI() {
   side(false);   // the model panel is no longer shown (2026-12-11)
   // Park page controls (crowns/park-shell.js): park switcher, Labels (crown names), Crowns, Fullscreen.
   MobParkShell.picker($('#parkPick'), 'orono');
-  MobParkShell.toggle($('#psLabels'), 'mob:park:crown-names', on => { $('#stage').classList.toggle('labels-on', on); }, false);
+  MobParkShell.toggle($('#psLabels'), null, on => { $('#stage').classList.toggle('labels-on', on); }, false);
   MobParkShell.toggle($('#psCrowns'), 'mob:park:crowns', on => { $('#stage').classList.toggle('crowns-off', !on); needsRender = true; });
   MobParkShell.fullscreen($('#psFull'), () => resize());
 }

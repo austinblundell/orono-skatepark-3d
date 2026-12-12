@@ -654,7 +654,7 @@
   // Park page controls (crowns/park-shell.js): park switcher, Labels (crown names) and Fullscreen.
   if (window.MobParkShell) {
     MobParkShell.picker($('parkPick'), 'st-cloud');
-    MobParkShell.toggle($('psLabels'), 'mob:park:crown-names', (on) => $('stage').classList.toggle('labels-on', on), false);
+    MobParkShell.toggle($('psLabels'), null, (on) => $('stage').classList.toggle('labels-on', on), false);
     MobParkShell.fullscreen($('psFull'), () => viewer?.draw());
   }
   rebuild();
