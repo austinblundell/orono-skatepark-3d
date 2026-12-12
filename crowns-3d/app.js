@@ -237,15 +237,7 @@
 
   // ---------- the park picker ----------
   // Filters: All, Crowns, No crowns, and a chip for each state this rider is in or has clips in (user, 2026-12-11).
-  const STATE_ABBR = { 'Alabama': 'AL', 'Alaska': 'AK', 'Arizona': 'AZ', 'Arkansas': 'AR', 'California': 'CA', 'Colorado': 'CO', 'Connecticut': 'CT',
-    'Delaware': 'DE', 'District of Columbia': 'DC', 'Florida': 'FL', 'Georgia': 'GA', 'Hawaii': 'HI', 'Idaho': 'ID', 'Illinois': 'IL', 'Indiana': 'IN',
-    'Iowa': 'IA', 'Kansas': 'KS', 'Kentucky': 'KY', 'Louisiana': 'LA', 'Maine': 'ME', 'Maryland': 'MD', 'Massachusetts': 'MA', 'Michigan': 'MI',
-    'Minnesota': 'MN', 'Mississippi': 'MS', 'Missouri': 'MO', 'Montana': 'MT', 'Nebraska': 'NE', 'Nevada': 'NV', 'New Hampshire': 'NH',
-    'New Jersey': 'NJ', 'New Mexico': 'NM', 'New York': 'NY', 'North Carolina': 'NC', 'North Dakota': 'ND', 'Ohio': 'OH', 'Oklahoma': 'OK',
-    'Oregon': 'OR', 'Pennsylvania': 'PA', 'Rhode Island': 'RI', 'South Carolina': 'SC', 'South Dakota': 'SD', 'Tennessee': 'TN', 'Texas': 'TX',
-    'Utah': 'UT', 'Vermont': 'VT', 'Virginia': 'VA', 'Washington': 'WA', 'West Virginia': 'WV', 'Wisconsin': 'WI', 'Wyoming': 'WY' };
-  const stateOf = p => (p.town.split(',').pop() || '').trim() || 'Other';
-  const abbrOf = p => STATE_ABBR[stateOf(p)] || stateOf(p);
+  const {stateOf, abbrOf, matching} = window.MobParkSearch;
   // Crowns a park shows: machine crowns (only where kept), rider crowns on the Google page, and on the
   // hand-built pages the crowns riders placed on the model.
   let crownCounts = null;
@@ -291,14 +283,13 @@
   }
   let pickFilter = 'all';
   function renderPicker() {
-    const words = $('#pickFind').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const filters = [['all', 'All', () => true], ['crowns', 'Crowns', p => crownTotal(p) > 0], ['none', 'No crowns', p => crownTotal(p) === 0],
       ...myStates.map(st => ['state:' + st, st, p => abbrOf(p) === st])];
     if (!filters.some(([k]) => k === pickFilter)) pickFilter = 'all';
     $('#pickFilters').replaceChildren(...filters.map(([k, label, test]) => el('button', { type: 'button', 'aria-pressed': String(pickFilter === k),
       onclick: () => { pickFilter = k; renderPicker(); } }, label + ' ', el('b', {}, String(DATA.parks.filter(test).length)))));
     const test = filters.find(([k]) => k === pickFilter)[2];
-    const shown = DATA.parks.filter(p => test(p) && words.every(w => (p.name + ' ' + p.town).toLowerCase().includes(w)));
+    const shown = matching(DATA.parks, $('#pickFind').value).filter(test);
     // thousands of parks: group by state, and draw at most MAX_ROWS until the search narrows it
     const MAX_ROWS = 300;
     const byState = new Map();
