@@ -272,3 +272,32 @@ Copyright Binomial LLC.
 Floating crown lighting
 Autumn Park by Sergej Majboroda, Poly Haven (CC0).
 https://polyhaven.com/a/autumn_park
+
+Materials and lighting for 3rd Lair and Heritage Park
+
+The indoor hall and outdoor settings are independent illustrations. Ramp
+estimates and the Heritage Park survey come from the existing map project.
+The plywood detail, scuffs and wheel paths, canopy, glazing, reflections and
+light falloff were generated for these maps. The maps use generic buildings
+and unmarked surfaces. Lighting and weather do not indicate current conditions.
+
+The following scans and high dynamic range skies come from Poly Haven (CC0).
+https://polyhaven.com/license
+
+Plywood
+https://polyhaven.com/a/plywood
+Concrete Floor
+https://polyhaven.com/a/concrete_floor
+Smooth Concrete Floor
+https://polyhaven.com/a/smooth_concrete_floor
+Grass Ground
+https://polyhaven.com/a/grass_ground
+Aerial Asphalt 01
+https://polyhaven.com/a/aerial_asphalt_01
+
+Kloofendal 48d Partly Cloudy Pure Sky
+https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
+Qwantani Late Afternoon Pure Sky
+https://polyhaven.com/a/qwantani_late_afternoon_puresky
+Kloofendal Overcast Pure Sky
+https://polyhaven.com/a/kloofendal_overcast_puresky

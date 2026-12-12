@@ -23,6 +23,14 @@ The crown lighting uses Orono’s southwest sun and its sky reflections, includi
 
 Both `?spot=` and `?reviewSpot=` accept historical IDs. The Worker and both park pages share the same clip queue. New submissions to St. Cloud keep the `st-cloud:` prefix. Visitor moves and suggestions saved on the old drawing are registered to the survey aerial.
 
+## Light and weather
+
+Open [daylight](../st-cloud.html?view=skate&light=day), [late sun](../st-cloud.html?view=along&light=late), [overcast](../st-cloud.html?view=skate&light=soft) or [after rain](../st-cloud.html?view=ground&light=night). The last preset is an illustration of a wet, floodlit park. The sky, trees, surrounding buildings and surface wear are illustrative. Neither the new lighting nor the foliage changes the survey coordinates used by the measuring tool.
+
+Camera positions 6527, 6573 and 6575 are 3D only. The packer omits those photos and removes stale copies so storefront and pylon signs stay out of the reference drawer. The other 15 stills, the aerial and the recorded track remain available.
+
+The pages for both parks share the renderer in `scene/runtime.js` and [material and lighting assets](../lighting/CREDITS.txt). Keep the `.uv` files paired with their respective models. Changing geometry or the ordering of primitives requires regenerating the corresponding lighting maps.
+
 ## Model assets
 
 From the public repository root, run `python3 tools/pack-heritage.py /path/to/heritage-park-web.zip` to regenerate the survey assets in `scene` from the approved field-map export. The packer selects each primitive’s original site material, drops alternate finish images and preserves the compressed geometry, cameras and animation. The map fetches reference photos when selected. [Asset credits and licenses](scene/CREDITS.txt)

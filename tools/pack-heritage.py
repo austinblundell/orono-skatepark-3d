@@ -89,6 +89,7 @@ def package(archive, target):
         (target / "park.glb.gz").write_bytes(fixed_finishes(source.read(data["sceneUrl"])))
         credits = source.read("CREDITS.txt").rstrip() + b"\n\n"
         credits += b"Floating crown lighting\nAutumn Park by Sergej Majboroda, Poly Haven (CC0).\nhttps://polyhaven.com/a/autumn_park\n"
+        credits += b"\n" + (runtime.parents[2] / "lighting" / "CREDITS.txt").read_bytes()
         (target / "CREDITS.txt").write_bytes(credits)
         for key, encoded in data["decoder"].items():
             (target / ("basis_transcoder." + key)).write_bytes(base64.b64decode(encoded))
