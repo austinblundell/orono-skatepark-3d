@@ -10,6 +10,8 @@
   let zone = "all", plan = false, labels = true, measuring = false, selection = null;
   let camera, controls, scene, renderer, light, sky, bounce, map, modelBytes, frame = 0;
   let lens,atmosphere,ground,mapCamera, videoCamera, activeShot=null, detailRow=null;
+  let quality=null, governor=null;
+  const yieldMain=()=>new Promise(r=>setTimeout(r,0));
   let custom = [], pointerDown = null, dragMax = 0, moved = false;
   const groups = new Map(), meshLists = new Map(), vertexLists = new Map();
   const labelButtons = new Map();
@@ -392,10 +394,11 @@
     scene.environment=gen.fromScene(env,.035,.1,60).texture;gen.dispose();
     for(const p of env.children){p.geometry.dispose();p.material.dispose();}
     sky=new T.HemisphereLight(0xf1f1ef,0xb0a38d,.76);scene.add(sky);
-    light=new T.DirectionalLight(0xfff1dc,2.15);light.castShadow=true;
+    light=new T.DirectionalLight(0xfff1dc,2.15);light.castShadow=quality?quality.shadows:true;
     // Geometry, light and setup changes already mark the shadow dirty. Crown spins share its depth.
     light.shadow.autoUpdate=false;
-    light.shadow.mapSize.set(2048,2048);
+    const shadowSize=quality?quality.shadowMapSize:2048;
+    light.shadow.mapSize.set(shadowSize,shadowSize);
     light.shadow.bias=-.000075;light.shadow.normalBias=.006;
     scene.add(light,light.target);
     bounce=new T.DirectionalLight(0xdbe5ec,.45);bounce.position.set(16,22,17);scene.add(bounce);
@@ -700,9 +703,11 @@
       overlays();
       layoutCrowns();
     }
-    const spinning=markers?.spin(now,!reducedMotion.matches&&!document.querySelector("dialog[open]"));
+    const spinning=markers?.spin(now,(quality?quality.spinCrowns:true)&&!reducedMotion.matches&&!document.querySelector("dialog[open]"));
+    governor?.beginFrame();
     present(active,refresh);
     markers?.render(renderer,active);
+    governor?.endFrame(refresh);
     if(spinning)spinTimer=setTimeout(scheduleFrame,Math.max(0,1000/24-(performance.now()-now)));
   }
   document.addEventListener("visibilitychange",invalidate);
@@ -756,8 +761,9 @@
         const attr=mesh.geometry.getAttribute("position"),v=vec(0,0,0),arr=new Float32Array(attr.count*3);
         for(let i=0;i<attr.count;i++){v.fromBufferAttribute(attr,i).applyMatrix4(mesh.matrixWorld);v.toArray(arr,i*3);}
         arrays.push(arr);count+=arr.length;
+        const aniso=Math.min(Math.min(8,quality?.anisotropy||8),renderer.capabilities.getMaxAnisotropy());
         for(const mat of Array.isArray(mesh.material)?mesh.material:[mesh.material]){
-          for(const tx of [mat.map,mat.normalMap,mat.roughnessMap])if(tx)tx.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+          for(const tx of [mat.map,mat.normalMap,mat.roughnessMap])if(tx)tx.anisotropy=aniso;
           mat.envMapIntensity=.55;
         }
       });
@@ -766,26 +772,70 @@
       vertexLists.set(id,joined);meshLists.set(id,list);
     }
   }
+  async function capModelTextures(root, maxDim) {
+    if (!maxDim || maxDim >= 1536 || !window.ParkQuality?.capTexture) return;
+    const seen = new Set();
+    const list = [];
+    root.traverse(mesh => {
+      if (!mesh.isMesh) return;
+      for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        for (const tx of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap, mat.aoMap]) {
+          if (tx && !seen.has(tx)) { seen.add(tx); list.push(tx); }
+        }
+      }
+    });
+    let started = performance.now();
+    for (const tx of list) {
+      await ParkQuality.capTexture(tx, maxDim);
+      if (performance.now() - started > 8) {
+        await yieldMain();
+        started = performance.now();
+      }
+    }
+  }
   async function start(){
     const bowlPlan=location.hash==="#indoor-bowl";
     selectArea(bowlPlan?"bowl":"all");
-    const lighting=WorkshopLight.load(T).catch(error=>{console.warn(error);return null;});
-    const response=await fetch("terrain.glb.gz?v=fast1");
+    await window.__lairPreview?.before3D?.();
+    const modelReq=fetch("terrain.glb.gz?v=fast1");
+    const preQuality=window.ParkQuality
+      ? ParkQuality.detect({ parkId: location.pathname })
+      : { tier: "ultra", rank: 3, antialias: true, powerPreference: "high-performance", pixelRatio: Math.min(window.devicePixelRatio||1,2), minPixelRatio: 1.4, maxPixelRatio: Math.min(window.devicePixelRatio||1,2), anisotropy: 8, maxTex: 4096, shadows: true, shadowMapSize: 2048, postProcess: true, mobileAssets: false, spinCrowns: true, lairMaxGlbTex: 1536 };
+    renderer=new T.WebGLRenderer({canvas,antialias:preQuality.antialias,alpha:false,powerPreference:preQuality.powerPreference});
+    quality=window.ParkQuality
+      ? ParkQuality.detect({ parkId: location.pathname, gl: renderer.getContext() })
+      : preQuality;
+    renderer.setPixelRatio(quality.pixelRatio);
+    renderer.outputColorSpace=T.SRGBColorSpace;
+    renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1;
+    renderer.shadowMap.enabled=quality.shadows;renderer.shadowMap.type=T.PCFSoftShadowMap;
+    const lighting=WorkshopLight.load(T, quality).catch(error=>{console.warn(error);return null;});
+    const response=await modelReq;
     if(!response.ok)throw Error("The terrain is unavailable.");
     const packed=new Uint8Array(await response.arrayBuffer());
     modelBytes=packed[0]===0x1f&&packed[1]===0x8b
       ? new Uint8Array(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer())
       : packed;
     $("download").disabled=false;
-    renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:"high-performance"});
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
-    renderer.outputColorSpace=T.SRGBColorSpace;
-    renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1;
-    renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
+    await yieldMain();
     scene=new T.Scene();scene.background=new T.Color(0xe4e3db);
     surroundings();
-    lens=ParkLens.create(T,renderer,scene);
-    const yard=SkateYard.create(T,scene,renderer,invalidate);
+    lens=quality.postProcess ? ParkLens.create(T,renderer,scene) : null;
+    governor=window.ParkQuality?.createGovernor({
+      renderer,
+      profile: quality,
+      onResize() {
+        if (!renderer || !stage.clientWidth || !stage.clientHeight) return;
+        renderer.setSize(stage.clientWidth, stage.clientHeight, false);
+        invalidate();
+      },
+      onDropPostProcess() {
+        lens?.reset();
+        lens = null;
+        invalidate();
+      },
+    }) || null;
+    const yard=SkateYard.create(T,scene,renderer,invalidate,quality);
     mapCamera=new T.OrthographicCamera(-1,1,1,-1,.08,420);
     videoCamera=new T.PerspectiveCamera(45,1,.025,420);camera=mapCamera;
     controls=new T.OrbitControls(camera,mapSurface);controls.enableDamping=false;controls.screenSpacePanning=true;
@@ -802,7 +852,11 @@
     datedFeatures.push(...street.children.filter(feature=>feature.userData.streetSetup));
     showSetup(streetSetup);
     for(const child of [...map.children])if(child.isLight||child.isCamera)child.removeFromParent();
-    cacheGeometry();await loadFinishes(gltf);
+    await yieldMain();
+    cacheGeometry();
+    await yieldMain();
+    await loadFinishes(gltf);
+    await capModelTextures(map, quality.lairMaxGlbTex);
     const atlas=await lighting;
     if(atlas){
       try { atmosphere=WorkshopLight.install(T,scene,renderer,map,light,sky,bounce,ground,atlas,yard); }
@@ -821,6 +875,35 @@
     if(location.hash.startsWith("#ride="))ride(location.hash.slice(6));
     else if($("zone-select").value.startsWith("ride:"))ride($("zone-select").value.slice(5));
     if(focus[location.hash])chooseDimension(rows.find(r=>r.label===focus[location.hash]));
+    if (quality.rank < 3) {
+      const textures = new Set();
+      map.traverse(o => {
+        if (!o.isMesh) return;
+        for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+          for (const tx of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap, m.aoMap]) {
+            if (tx) textures.add(tx);
+          }
+        }
+      });
+      if (atlas?.atlas?.illumination) textures.add(atlas.atlas.illumination);
+      if (atlas?.tabletop) textures.add(atlas.tabletop);
+      if (atlas?.loose) textures.add(atlas.loose);
+      if (atlas?.maps) {
+        for (const entry of Object.values(atlas.maps)) {
+          if (entry?.value?.isTexture) textures.add(entry.value);
+        }
+      }
+      const ready = renderer.compileAsync ? renderer.compileAsync(scene, camera) : Promise.resolve();
+      let started = performance.now();
+      for (const tx of textures) {
+        renderer.initTexture(tx);
+        if (performance.now() - started > 6) {
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          started = performance.now();
+        }
+      }
+      await ready;
+    }
     viewDirty=false;camera.updateMatrixWorld();overlays();layoutCrowns();present(camera,true);markers?.render(renderer,camera);
     window.__lairPreview?.dismiss();
     $("loading").hidden=true;
@@ -828,7 +911,14 @@
     window.__parkPerf.first3d=window.__parkPerf.fullReady=Math.round(performance.now());
     canvas.addEventListener("webglcontextlost",event=>{
       event.preventDefault();
-      notice("The graphics context was interrupted. Reload the map to restore the 3D view.");
+      lens?.reset();
+      clearTimeout(spinTimer);
+      markers?.spin(0,false);
+      notice("Restoring graphics…");
+    });
+    canvas.addEventListener("webglcontextrestored",()=>{
+      notice("");
+      invalidate();
     });
   }
   start().catch(err=>{

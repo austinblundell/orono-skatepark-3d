@@ -287,7 +287,8 @@ body.map-full #app { grid-template-rows: 0 0 minmax(0, 1fr); }
 </div>
 <script>window.PARK = {"title": "Orono Park Skate Park \u00b7 Astra 6.2 Max Textured", "models": [{"slug": "astra-6.2-max-textured", "label": "GPT-6.2 Astra Max Textured", "short": "Astra Max Textured", "effort": "max", "look": {"tints": [{"match": "^(concrete_|buff_|honed top|manual_pad_plinth|pale_precast)", "color": [0.645, 0.717, 0.873], "contrast": 1.5, "sheen": 0.33}]}, "variants": {"yes": {"key": "astra-6.2-max-textured", "ready": true}}}], "photos": [], "initial": "astra-6.2-max-textured"};</script>
 <script src="crowns/crown-spots.js?v=judged1"></script>
-<script src="crowns/instant-preview.js?v=2"></script>
+<script src="crowns/park-quality.js?v=1"></script>
+<script src="crowns/instant-preview.js?v=3"></script>
 <script>
 (() => {
   let showCrowns = true;
@@ -315,11 +316,11 @@ body.map-full #app { grid-template-rows: 0 0 minmax(0, 1fr); }
 <script src="crowns/crown-clips.js?v=flag1" defer></script>
 <script src="crowns/park-shell.js?v=1" defer></script>
 <script src="crowns/park-crowns.js?v=browse2" defer></script>
-<script src="sky.js?v=fast1" defer></script>
-<script src="landscape.js?v=fast1" defer></script>
-<script src="surfaces.js?v=fast1" defer></script>
-<script src="lightmaps.js?v=fast1" defer></script>
-<script src="finishes.js?v=fast1" defer></script>
+<script src="sky.js?v=tier1" defer></script>
+<script src="landscape.js?v=tier1" defer></script>
+<script src="surfaces.js?v=fast2" defer></script>
+<script src="lightmaps.js?v=fast2" defer></script>
+<script src="finishes.js?v=tier1" defer></script>
 <script src="rain.js" defer></script>
 <script>window.PARK_DATA = {"astra-6.2-max-textured": {"url": "orono-assets/park-base.glb.gz", "bytes": 3667499, "notes": "Orono Park Skate Park in Elk River, Minnesota. Dimensions are in metres. The tree panorama uses Autumn Park from Poly Haven (CC0)."}}</script>
 <script>
@@ -336,9 +337,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+
+const yieldMain = () => new Promise(r => setTimeout(r, 0));
 
 const JSM = 'https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/';
 const CFG = window.PARK || { title: 'Viewer', models: [], photos: [] };
@@ -379,14 +379,15 @@ function scheduleBvh(roots) {
     for (const root of roots) if (root) root.traverse(o => {
       if (o.isMesh && !o.isSkinnedMesh && o.geometry?.attributes?.position && !o.geometry.boundsTree) queue.push(o.geometry);
     });
+    const sliceMs = quality.bvhSliceMs, gapMs = quality.bvhGapMs;
     const pump = () => {
       const start = performance.now();
-      while (queue.length && performance.now() - start < 10) {
+      while (queue.length && performance.now() - start < sliceMs) {
         try { queue.shift().computeBoundsTree(); } catch (e) {}
       }
-      if (queue.length) setTimeout(pump, 16);
+      if (queue.length) setTimeout(pump, gapMs);
     };
-    setTimeout(pump, 32);
+    setTimeout(pump, quality.rank <= 1 ? 64 : 32);
   }).catch(e => { console.warn('three-mesh-bvh did not load; picking falls back to plain raycasting', e); });
 }
 
@@ -399,15 +400,23 @@ const stage = $('#stage'), canvas = $('#c'), labelsEl = $('#labels'), tip = $('#
 // Drawing "on film" (see the film section) keeps brightness as real numbers until the last step, which needs a
 // graphics card that can draw into that kind of picture. Nearly all can. ?film=off draws straight to the screen.
 const EXPOSURE = 1.04;   // how long the camera's shutter stays open, in effect: sunlit concrete lands near sRGB 190
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-const canFilm = qs.get('film') !== 'off' && (renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'));
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const preQuality = window.ParkQuality
+  ? ParkQuality.detect({ parkId: location.pathname })
+  : { tier: 'high', rank: 2, isPhone: false, antialias: true, powerPreference: 'high-performance', pixelRatio: Math.min(window.devicePixelRatio || 1, 2), minPixelRatio: 1.3, maxPixelRatio: Math.min(window.devicePixelRatio || 1, 2), anisotropy: 8, shadows: true, oronoShadowSize: 2048, postProcess: true, mobileAssets: false, spinCrowns: true, skyTier: 'ultra', oronoTexMode: 'full', oronoLandscape: 'ultra', oronoCaptureLight: true, texConcurrency: 4, bvhSliceMs: 10, bvhGapMs: 16 };
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: preQuality.antialias, powerPreference: preQuality.powerPreference });
+const quality = window.ParkQuality
+  ? ParkQuality.detect({ parkId: location.pathname, gl: renderer.getContext() })
+  : preQuality;
+let canFilm = quality.postProcess && qs.get('film') !== 'off' && (renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'));
+renderer.setPixelRatio(quality.pixelRatio);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+// Orono's traced lightmap shader hooks into USE_SHADOWMAP, so keep shadowMap enabled
+// and scale its resolution per tier (512 on low = 1 MB, up to 4096 on ultra).
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.shadowMap.autoUpdate = false;   // the park stands still: shadows are redrawn when something changes, not every frame
 renderer.setClearColor(0x000000, 0);
-const MAX_ANISO = Math.min(16, renderer.capabilities.getMaxAnisotropy());
+const MAX_ANISO = Math.min(quality.anisotropy, renderer.capabilities.getMaxAnisotropy());
 
 const scene = new THREE.Scene();
 function paintedSky() {
@@ -467,7 +476,9 @@ function glowTexture(rows) {
 }
 const skyTex = new THREE.Texture(skyPicture);
 Object.assign(skyTex, { colorSpace: THREE.SRGBColorSpace, wrapS: THREE.RepeatWrapping, anisotropy: Math.min(4, MAX_ANISO), needsUpdate: true });
-const dome = new THREE.Mesh(domeGeometry(), new THREE.ShaderMaterial({
+const domeNu = quality.rank === 0 ? 48 : quality.rank === 1 ? 64 : 96;
+const domeNv = quality.rank === 0 ? 24 : quality.rank === 1 ? 32 : 48;
+const dome = new THREE.Mesh(domeGeometry(domeNu, domeNv), new THREE.ShaderMaterial({
   side: THREE.DoubleSide, depthWrite: false, fog: false,
   uniforms: {
     map: { value: skyTex }, scale: { value: SKY.scale }, sunDir: { value: sunDir },
@@ -522,10 +533,12 @@ const BOUNCE = [0.33, 0.315, 0.29];
 const SKY_COLOUR = 0.73;
 const LUMA = [0.2126, 0.7152, 0.0722], luma = c => c[0] * LUMA[0] + c[1] * LUMA[1] + c[2] * LUMA[2];
 function skyLight() {
-  const c = document.createElement('canvas'); c.width = 1024; c.height = 512;
+  const w = quality.rank <= 1 ? 256 : quality.rank === 2 ? 512 : 1024;
+  const h = w >> 1;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
   const g = c.getContext('2d', { willReadFrequently: true });
-  g.drawImage(skyPicture, 0, 0, 1024, 512);
-  const px = g.getImageData(0, 0, 1024, 512), d = px.data;
+  g.drawImage(skyPicture, 0, 0, w, h);
+  const px = g.getImageData(0, 0, w, h), d = px.data;
   const toLight = new Float32Array(256), toSrgb = new Uint8Array(4096);
   for (let i = 0; i < 256; i++) toLight[i] = Math.pow(i / 255, 2.2);
   for (let i = 0; i < 4096; i++) toSrgb[i] = Math.min(255, Math.round(255 * Math.pow(i / 4095, 1 / 2.2)));
@@ -537,9 +550,10 @@ function skyLight() {
   }
   g.putImageData(px, 0, 0);
   const b = BOUNCE.map(v => Math.round(255 * Math.pow(Math.min(1, v / SKY.scale), 1 / 2.2))).join(',');
-  const gr = g.createLinearGradient(0, 250, 0, 300);
+  const y0 = Math.round(250 * h / 512), y1 = Math.round(300 * h / 512);
+  const gr = g.createLinearGradient(0, y0, 0, y1);
   gr.addColorStop(0, `rgba(${b},0)`); gr.addColorStop(1, `rgba(${b},0.65)`);
-  g.fillStyle = gr; g.fillRect(0, 250, 1024, 262);
+  g.fillStyle = gr; g.fillRect(0, y0, w, h - y0);
   const t = new THREE.CanvasTexture(c);
   t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace;
   const pmrem = new THREE.PMREMGenerator(renderer), light = pmrem.fromEquirectangular(t).texture;
@@ -555,13 +569,17 @@ const WHITE = (() => {
 
 scene.environment = skyLight();
 scene.environmentIntensity = SKY.scale;
+await yieldMain();
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = EXPOSURE;
-const sun = new THREE.DirectionalLight(new THREE.Color().fromArray(SKY.sun.color), SKY.sun.light);
+const sunColor = new THREE.Color().fromArray(SKY.sun.color);
+if (!canFilm) sunColor.multiply(new THREE.Color().setRGB(WHITE[0], WHITE[1], WHITE[2]));
+const sun = new THREE.DirectionalLight(sunColor, SKY.sun.light);
 sun.castShadow = true;
-sun.shadow.mapSize.set(4096, 4096);
+const shadowSize = quality.oronoShadowSize;
+sun.shadow.mapSize.set(shadowSize, shadowSize);
 sun.shadow.bias = -0.000075;
-sun.shadow.normalBias = 0.009;
+sun.shadow.normalBias = shadowSize <= 512 ? 0.035 : shadowSize <= 1024 ? 0.025 : shadowSize <= 2048 ? 0.015 : 0.009;
 scene.add(sun, sun.target);
 let litBox = null, shadowsDirty = true;
 function fitSun(box = litBox) {
@@ -604,17 +622,22 @@ function aimSun(bearing) {
 // The average of a texture's picture: as light when it is a colour, or as the plain stored numbers (`raw`) when the
 // picture holds measurements such as roughness.
 const averages = new WeakMap();
+let avgCanvas = null, avgCtx = null;
 function averageColour(texture, raw = false) {
   const kept = averages.get(texture) || {};
   if (kept[raw]) return kept[raw];
   let mean = [0.5, 0.5, 0.5];
   try {
-    const c = document.createElement('canvas'); c.width = c.height = 32;
-    const g = c.getContext('2d', { willReadFrequently: true });
-    g.drawImage(texture.image, 0, 0, 32, 32);
-    const d = g.getImageData(0, 0, 32, 32).data, sum = [0, 0, 0];
+    if (!avgCanvas) {
+      avgCanvas = document.createElement('canvas');
+      avgCanvas.width = avgCanvas.height = 16;
+      avgCtx = avgCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    avgCtx.clearRect(0, 0, 16, 16);
+    avgCtx.drawImage(texture.image, 0, 0, 16, 16);
+    const d = avgCtx.getImageData(0, 0, 16, 16).data, sum = [0, 0, 0];
     for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += raw ? d[i + k] / 255 : Math.pow(d[i + k] / 255, 2.2);
-    mean = sum.map(v => v / 1024);
+    mean = sum.map(v => v / 256);
   } catch (e) { /* a picture the page may not read: assume the middle */ }
   kept[raw] = mean; averages.set(texture, kept);
   return mean;
@@ -678,10 +701,9 @@ function evenSheen(mt, share) {
 }
 const rain = canFilm ? OronoRain(THREE, { renderer, scene, rework, creaseShade }) : null;
 const finishes = OronoFinishes(THREE, {
-  renderer, rework, sunDir, skyColour: SKY_COLOUR, canFilm,
+  renderer, rework, sunDir, skyColour: SKY_COLOUR, canFilm, quality,
   onUpgrade({ grounds } = {}) {
     if (grounds) surroundings.setGrounds(grounds);
-    shadowsDirty = true;
     needsRender = true;
   },
 });
@@ -751,22 +773,26 @@ function ensureLoaded(m) {
 }
 
 async function loadModel(m) {
-  const raw = await new THREE.FileLoader().setResponseType('arraybuffer').loadAsync(m.data.url, event => {
+  let raw = await new THREE.FileLoader().setResponseType('arraybuffer').loadAsync(m.data.url, event => {
     if (viewer.ready || !m.data.bytes) return;
     const percent = Math.min(100, Math.round(100 * event.loaded / (event.total || m.data.bytes)));
     status(percent < 100 ? 'Loading 3D map… ' + percent + '%' : 'Drawing 3D map…');
   });
   if (!viewer.ready) status('Drawing 3D map…');
-  const packed = new Uint8Array(raw);
-  const bytes = (packed[0] === 0x1f && packed[1] === 0x8b)
+  let packed = new Uint8Array(raw);
+  let bytes = (packed[0] === 0x1f && packed[1] === 0x8b)
     ? await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
     : raw;
+  raw = null; packed = null;
+  await yieldMain();
   const gltf = await loader.parseAsync(bytes, '');
   const root = gltf.scene || (gltf.scenes && gltf.scenes[0]);
   if (!root) throw new Error('the glTF has no scene');
   m.captureLight = finishes.capture;
   m.grounds = finishes.grounds;
   m.updateLighting = await finishes.bind(root, bytes);
+  bytes = null;
+  await yieldMain();
   m.root = root;
   m.group.add(root);
   m.group.updateMatrixWorld(true);
@@ -792,56 +818,133 @@ async function loadModel(m) {
     }
   });
   m.stats = { tris, meshes, verts, materials: m.materials.length, bytes: m.data.bytes || 0 };
+  await yieldMain();
   m.box = new THREE.Box3().setFromObject(root, true);
   if (m.box.isEmpty()) throw new Error('the model has no geometry');
-  updateLand(m);
+  await yieldMain();
+  await updateLandAsync(m);
   shadowsDirty = true;
 }
 
+const MOBILE_TEX = {
+  'orono-assets/tex/img-03.webp': 'orono-assets/mobile/img-03.webp',
+  'orono-assets/tex/img-06.webp': 'orono-assets/mobile/img-06.webp',
+  'orono-assets/tex/img-08.webp': 'orono-assets/mobile/img-08.webp',
+  'orono-assets/tex/img-10.webp': 'orono-assets/mobile/img-10.webp',
+  'orono-assets/tex/img-31.webp': 'orono-assets/mobile/img-31.webp',
+};
+async function decodeTextureBlob(blob, maxDim) {
+  if (window.ParkQuality?.decodeImage) return ParkQuality.decodeImage(blob, maxDim);
+  if (typeof createImageBitmap === 'function') {
+    try { return await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); }
+    catch (_) {
+      try { return await createImageBitmap(blob); } catch (_) {}
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    return img;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 async function streamHiResTextures(modelsList) {
+  const mode = quality.oronoTexMode;
   const byUrl = new Map();
   for (const m of modelsList) {
     for (const mt of m.materials) {
       const hi = mt.userData?.hi;
       if (!hi) continue;
-      for (const [slot, url] of Object.entries(hi)) {
+      for (const [slot, origUrl] of Object.entries(hi)) {
+        let url = origUrl;
+        let maxDim = 0;
+        if (mode === 'minimal') {
+          url = MOBILE_TEX[origUrl];
+          if (!url) continue;
+        } else if (mode === 'all-512') {
+          if (MOBILE_TEX[origUrl]) { url = MOBILE_TEX[origUrl]; maxDim = 1024; }
+          else { maxDim = 512; }
+        } else if (mode === 'all-1024') {
+          if (MOBILE_TEX[origUrl]) { url = MOBILE_TEX[origUrl]; maxDim = 1024; }
+          else { maxDim = 1024; }
+        } else if (mode === 'all-2048') {
+          maxDim = 2048;
+        }
         const tex = mt[slot];
         if (!tex) continue;
-        if (!byUrl.has(url)) byUrl.set(url, new Set());
-        byUrl.get(url).add(tex);
+        const key = url + '|' + maxDim;
+        if (!byUrl.has(key)) byUrl.set(key, { url, maxDim, texSet: new Set() });
+        byUrl.get(key).texSet.add(tex);
       }
     }
   }
-  const entries = [...byUrl.entries()].sort((a, b) => {
-    const pa = /img-0[368]\.|img-10\./.test(a[0]) ? 0 : 1;
-    const pb = /img-0[368]\.|img-10\./.test(b[0]) ? 0 : 1;
+  const entries = [...byUrl.values()].sort((a, b) => {
+    const pa = /img-0[368]\.|img-10\./.test(a.url) ? 0 : 1;
+    const pb = /img-0[368]\.|img-10\./.test(b.url) ? 0 : 1;
     return pa - pb;
   });
   let cursor = 0;
+  const concurrency = quality.texConcurrency;
   const worker = async () => {
     while (cursor < entries.length) {
-      const [url, texSet] = entries[cursor++];
+      const { url, maxDim, texSet } = entries[cursor++];
       try {
         const res = await fetch(url);
         if (!res.ok) continue;
         const blob = await res.blob();
-        const bmp = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+        const bmp = await decodeTextureBlob(blob, maxDim);
+        const oldImages = new Set();
         for (const tex of texSet) {
+          if (tex.image && tex.image !== bmp) oldImages.add(tex.image);
           tex.dispose();
           tex.image = bmp;
           tex.needsUpdate = true;
         }
+        // Release replaced ImageBitmaps no longer referenced by any material texture.
+        const stillUsed = new Set();
+        for (const m of modelsList) for (const mt of m.materials) {
+          for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
+            if (mt[k]?.image) stillUsed.add(mt[k].image);
+          }
+        }
+        for (const old of oldImages) {
+          if (!stillUsed.has(old) && typeof old.close === 'function') old.close();
+        }
         needsRender = true;
+        await yieldMain();
       } catch (e) { console.warn('Texture stream failed for', url, e); }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(6, entries.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(concurrency, entries.length) }, worker));
 }
 const allMaterials = () => ALL.flatMap(m => m.materials);
 
 function updateLand(m) {
   if (toggles.land && m.root && m.land === undefined) {
-    try { m.land = buildLand(m); } catch (e) { console.warn(`No land around ${m.slug}:`, e); m.land = null; }
+    try {
+      const built = buildLand(m);
+      if (built) {
+        surroundings.attach(built.land, built.turf, built.flat, m.grounds || finishes.grounds);
+        m.land = built.land;
+      } else m.land = null;
+    } catch (e) { console.warn(`No land around ${m.slug}:`, e); m.land = null; }
+    if (m.land) m.group.add(m.land);
+  }
+  if (m.land) m.land.visible = toggles.land;
+}
+async function updateLandAsync(m) {
+  if (toggles.land && m.root && m.land === undefined) {
+    try {
+      const built = buildLand(m);
+      if (built) {
+        await yieldMain();
+        await surroundings.attachAsync(built.land, built.turf, built.flat, m.grounds || finishes.grounds, yieldMain);
+        m.land = built.land;
+      } else m.land = null;
+    } catch (e) { console.warn(`No land around ${m.slug}:`, e); m.land = null; }
     if (m.land) m.group.add(m.land);
   }
   if (m.land) m.land.visible = toggles.land;
@@ -852,11 +955,16 @@ function updateLand(m) {
 // a world, its grass carries on from its outer edge: level with the edge where they meet, easing down to flat
 // ground, and running out until it fades into the far field of the sky picture. It is scenery: it has no part
 // name, cannot be measured and is not walked on.
-const surroundings = OronoLandscape(THREE, {renderer, sunDir, rework, skyTex, skyScale: SKY.scale, skyDome: dome});
-if (SKY.lowJpg && SKY.jpg && SKY.lowJpg !== SKY.jpg && !SKY.picture) {
+const surroundings = OronoLandscape(THREE, { renderer, sunDir, rework, skyTex, skyScale: SKY.scale, skyDome: dome, quality });
+function upgradeFullSky() {
+  const targetUrl = quality.skyTier === 'ultra' ? SKY.jpg
+    : quality.skyTier === 'hi' ? (SKY.hiJpg || SKY.jpg)
+    : quality.skyTier === 'med' ? SKY.medJpg
+    : null;
+  if (!targetUrl || fullSkyPromise || !SKY.lowJpg || targetUrl === SKY.lowJpg || SKY.picture) return fullSkyPromise;
   fullSkyPromise = (async () => {
     const hi = new Image();
-    hi.src = SKY.jpg;
+    hi.src = targetUrl;
     await hi.decode();
     skyPicture = hi;
     const hiTex = new THREE.Texture(hi);
@@ -865,9 +973,10 @@ if (SKY.lowJpg && SKY.jpg && SKY.lowJpg !== SKY.jpg && !SKY.picture) {
     surroundings.setSkyTex(hiTex);
     skyTex.dispose();
     needsRender = true;
-  })().catch(e => console.warn('Full sky upgrade failed:', e));
+  })().catch(e => console.warn('Sky upgrade failed:', e));
+  return fullSkyPromise;
 }
-const LAND = { ease: 16, fine: 0.5, far: 240, fadeFrom: 77, fadeTo: 136 };
+const LAND = { ease: 16, fine: quality.rank === 0 ? 1.5 : quality.rank === 1 ? 1.0 : 0.5, far: 240, fadeFrom: 77, fadeTo: 136 };
 const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 function patchy(x, z) {   // soft blotches, 0 to 1
   const cell = (i, j) => { const s = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return s - Math.floor(s); };
@@ -1050,8 +1159,7 @@ function buildLand(m) {
   const land = new THREE.Mesh(g, mat);
   land.name = ''; land.receiveShadow = true; land.castShadow = false;
   land.raycast = () => {};
-  surroundings.attach(land, turf, flat, m.grounds);
-  return land;
+  return { land, turf, flat };
 }
 
 // ---------------------------------------------------------------- cameras and controls
@@ -1263,13 +1371,13 @@ const TOGGLES = [
   ['grid', 'Ground grid (1 m squares)'], ['person', 'Person for scale (1.75 m)'], ['names', 'Part names on hover'],
 ];
 function applyToggle(k) {
-  if (k === 'film' && toggles.film) prepareFilm();
-  if (k === 'land') { ALL.forEach(updateLand); fitSun(); }
-  if (k === 'shadows') { renderer.shadowMap.enabled = toggles.shadows; sun.castShadow = toggles.shadows; allMaterials().forEach(m => { m.needsUpdate = true; }); for (const m of ALL) if (m.land) m.land.material.needsUpdate = true; }
+  if (k === 'film' && toggles.film) prepareFilm().then(() => { needsRender = true; });
+  if (k === 'land') { ALL.forEach(updateLand); fitSun(); shadowsDirty = true; }
+  if (k === 'shadows') { renderer.shadowMap.enabled = toggles.shadows; sun.castShadow = toggles.shadows; shadowsDirty = true; allMaterials().forEach(m => { m.needsUpdate = true; }); for (const m of ALL) if (m.land) m.land.material.needsUpdate = true; }
   if (k === 'wire') allMaterials().forEach(m => { m.wireframe = toggles.wire || m.userData.wire0; });
   if (k === 'backfaces') allMaterials().forEach(m => { m.side = toggles.backfaces ? THREE.DoubleSide : m.userData.side0; m.needsUpdate = true; });
   if (k === 'grid') { ensureGrid(); grid.visible = toggles.grid; }
-  if (k === 'person') { ensurePerson(); person.visible = toggles.person; if (toggles.person) placePerson(); }
+  if (k === 'person') { ensurePerson(); person.visible = toggles.person; if (toggles.person) placePerson(); shadowsDirty = true; }
   if (k === 'names' && !toggles.names) hideTip();
   needsRender = true;
 }
@@ -1289,7 +1397,7 @@ function setBackdrop(value) {
 //   develop   bright areas roll off towards white instead of clipping. With the film look on, shadows lean a
 //             little cool and highlights warm, and the corners darken slightly. Fine grain stops the sky banding.
 const USUAL_VIEW = 0.26;   // what the light meter reads on an ordinary view of the park with the sun behind the camera
-function makeFilm() {
+function makeFilm({ GTAOPass, UnrealBloomPass, FullScreenQuad }) {
   const picture = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
   picture.scissorTest = true;
   const creases = new GTAOPass(scene, persp, 4, 4);
@@ -1401,15 +1509,25 @@ function makeFilm() {
     },
   };
 }
-let film = null;
+let film = null, filmPromise = null;
 function prepareFilm() {
-  if (film || !canFilm) return;
-  try {
-    film = makeFilm();
-    const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-    film.setSize(size.x, size.y);
+  if (film || !canFilm) return Promise.resolve(film);
+  if (!filmPromise) {
+    filmPromise = Promise.all([
+      import('three/addons/postprocessing/GTAOPass.js'),
+      import('three/addons/postprocessing/UnrealBloomPass.js'),
+      import('three/addons/postprocessing/Pass.js'),
+    ]).then(([{ GTAOPass }, { UnrealBloomPass }, { FullScreenQuad }]) => {
+      film = makeFilm({ GTAOPass, UnrealBloomPass, FullScreenQuad });
+      const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+      film.setSize(size.x, size.y);
+      return film;
+    }).catch(e => {
+      console.warn('Drawing on film is not available here; drawing straight to the screen', e);
+      return null;
+    });
   }
-  catch (e) { console.warn('Drawing on film is not available here; drawing straight to the screen', e); }
+  return filmPromise;
 }
 
 // ---------------------------------------------------------------- render loop
@@ -1513,6 +1631,19 @@ function render() {
   placeFrames(views);
 
 }
+const governor = window.ParkQuality?.createGovernor({
+  renderer,
+  profile: quality,
+  onResize() { resize(); },
+  onDropPostProcess() {
+    if (!film) return;
+    film = null;
+    canFilm = false;
+    toggles.film = false;
+    sun.color.fromArray(SKY.sun.color).multiply(new THREE.Color().setRGB(WHITE[0], WHITE[1], WHITE[2]));
+    needsRender = true;
+  },
+}) || null;
 function frame(now) {
   requestAnimationFrame(frame);
   const animating = stepTween(now);
@@ -1524,10 +1655,16 @@ function frame(now) {
     persp.position.y += lift;
     needsRender = true;
   }
-  if (viewer.tick && viewer.tick(now)) needsRender = true;   // a replay moving its rider (replay.js)
-  const spin = now - lastCrownFrame >= 1000 / 24 && crowns.tick(now);
+  if (viewer.tick && viewer.tick(now)) { shadowsDirty = true; needsRender = true; }   // a replay moving its rider (replay.js)
+  const spin = quality.spinCrowns && now - lastCrownFrame >= 1000 / 24 && crowns.tick(now);
   if (spin) lastCrownFrame = now;
-  if (changed || needsRender || spin) { if (needsRender) shadowsDirty = true; needsRender = false; render(); }
+  if (viewer.ready && (changed || needsRender || spin)) {
+    const interactive = Boolean(changed && window.__parkPerf?.fullReady);
+    needsRender = false;
+    governor?.beginFrame();
+    render();
+    governor?.endFrame(interactive);
+  }
 }
 function resize() {
   const { W, H } = stageSize();
@@ -1538,6 +1675,13 @@ function resize() {
   needsRender = true;
 }
 new ResizeObserver(resize).observe(stage);
+canvas.addEventListener('webglcontextrestored', () => {
+  scene.environment?.dispose();
+  scene.environment = skyLight();
+  surroundings.updateSun();
+  shadowsDirty = true;
+  needsRender = true;
+});
 
 // ---------------------------------------------------------------- pointer and keys
 let down = null;
@@ -1678,6 +1822,8 @@ function buildToggles() {
   if (SKY.credit) box.append(el('div', 'muted credit', SKY.credit));
 }
 function buildParts() {
+  const sideEl = $('#side');
+  if (sideEl && (sideEl.hidden || getComputedStyle(sideEl).display === 'none')) return;
   const box = $('#parts'), m = active;
   box.innerHTML = '';
   showBoxFor(null);
@@ -1728,7 +1874,7 @@ function buildParts() {
         };
         if (depth === 0 && ks.length <= 4 && sub.length <= 40) caret.onclick();
       }
-      cb.onchange = () => { c.visible = cb.checked; needsRender = true; };
+      cb.onchange = () => { c.visible = cb.checked; shadowsDirty = true; needsRender = true; };
       name.onclick = () => frameObject(c);
       row.onmouseenter = () => showBoxFor(c);
       row.onmouseleave = () => showBoxFor(null);
@@ -1944,7 +2090,7 @@ function wireUI() {
       $$('.side-body section').forEach(s => { s.hidden = s.dataset.pane !== b.dataset.tab; });
     };
   });
-  const side = on => { $('#side').hidden = !on; $('#sideToggle').classList.toggle('on', on); resize(); };
+  const side = on => { $('#side').hidden = !on; $('#sideToggle').classList.toggle('on', on); if (on) buildParts(); resize(); };
   $('#sideToggle').onclick = () => side($('#side').hidden);
   side(false);   // the model panel is no longer shown (2026-12-11)
   // Park page controls (crowns/park-shell.js): park switcher, Labels (crown names), Crowns, Fullscreen.
@@ -2002,12 +2148,17 @@ $('#environment input[value="' + (landscape ? 'panorama' : 'plain') + '"]').chec
 setBackdrop(landscape ? 'panorama' : 'plain');
 toggles.land = landscape;
 aimSun(qs.has('sun') ? +qs.get('sun') : store.get(sunKey, 138));
-if (toggles.film) prepareFilm();
+const filmReady = toggles.film ? prepareFilm() : Promise.resolve(null);
+const mobileFinishesReady = quality.mobileAssets ? finishes.loadDeferred() : null;
 buildToggles(); updateDataUI();
 updateHelp(); resize();
 requestAnimationFrame(frame);
 status(models.length ? 'Loading 3D map…' : 'No models on this page.');
 for (const m of models) await ensureLoaded(m);
+await filmReady;
+if (mobileFinishesReady) {
+  await Promise.race([mobileFinishesReady, new Promise(r => setTimeout(r, 2500))]);
+}
 const loaded = models.filter(m => m.root);
 if (!loaded.length) {
   viewer.error = models.map(m => `${m.slug}: ${m.error}`).join('; ') || 'no models';
@@ -2019,6 +2170,20 @@ if (!loaded.length) {
   refreshPanels();
   if (compare && qs.get('layout') === 'grid') toggleLayout('grid');
   viewOverview();
+  if (!film && renderer.compileAsync) {
+    const { W, H } = stageSize();
+    if (W && H) {
+      for (const m of ALL) m.group.visible = m === active;
+      aimCamera(W / H);
+      persp.updateMatrixWorld();
+      crowns.project(persp, W, H, active.root);
+      $('#crownLayer').hidden = true;
+      active.updateLighting?.(toggles.shadows && !toggles.person && !toggles.wire, toggles.land && dome.visible);
+      await yieldMain();
+      try { await renderer.compileAsync(scene, persp); } catch (_) {}
+      await yieldMain();
+    }
+  }
   render();
   window.__oronoPreview?.dismiss();
   status('');
@@ -2026,30 +2191,44 @@ if (!loaded.length) {
   window.__parkPerf = window.__parkPerf || {};
   window.__parkPerf.first3d = Math.round(performance.now());
   window.__parkPerf.fullReady = false;
-  scheduleBvh(loaded.map(m => m.root));
-  // Stream full-res textures, 8K sky, concrete surfaces & traced lightmaps seamlessly in background.
-  Promise.all([
-    streamHiResTextures(loaded),
-    fullSkyPromise,
-    finishes.loadDeferred(),
-  ]).then(() => {
-    if (!compare && toggles.land && dome.visible && active.updateLighting?.(true, true)) {
-      const crownGroup = scene.getObjectByName('Obstacle crowns');
-      const prevVis = crownGroup?.visible;
-      if (crownGroup) crownGroup.visible = false;
-      active.captureLight(scene);
-      if (crownGroup) crownGroup.visible = prevVis;
-    }
-    shadowsDirty = true;
-    needsRender = true;
-    render();
-    window.__parkPerf.fullReady = Math.round(performance.now());
-  });
-  // Load the other builds in the background, so the Better data switch flips without a wait.
-  setTimeout(async () => {
-    for (const m of ALL) if (!m.loading) { await ensureLoaded(m); await new Promise(r => setTimeout(r, 40)); }
-    updateTabs(); updateDataUI();
-  }, 700);
+  if (quality.mobileAssets) {
+    // On mobile/low/mid tiers, mobile lightmaps & finishes loaded in parallel with the GLB.
+    // Stream textures up to this tier's ceiling and upgrade the sky smoothly, then build BVH gently.
+    Promise.all([
+      streamHiResTextures(loaded),
+      upgradeFullSky(),
+      mobileFinishesReady,
+    ]).then(() => {
+      needsRender = true;
+      window.__parkPerf.fullReady = Math.round(performance.now());
+      scheduleBvh(loaded.map(m => m.root));
+    });
+  } else {
+    scheduleBvh(loaded.map(m => m.root));
+    // Stream textures, upgraded sky, concrete surfaces & traced lightmaps seamlessly in background.
+    Promise.all([
+      streamHiResTextures(loaded),
+      upgradeFullSky(),
+      finishes.loadDeferred(),
+    ]).then(async () => {
+      if (quality.oronoCaptureLight && !compare && toggles.land && dome.visible && active.updateLighting?.(true, true)) {
+        await yieldMain();
+        const crownGroup = scene.getObjectByName('Obstacle crowns');
+        const prevVis = crownGroup?.visible;
+        if (crownGroup) crownGroup.visible = false;
+        active.captureLight(scene);
+        if (crownGroup) crownGroup.visible = prevVis;
+      }
+      needsRender = true;
+      render();
+      window.__parkPerf.fullReady = Math.round(performance.now());
+    });
+    // Load the other builds in the background, so the Better data switch flips without a wait.
+    setTimeout(async () => {
+      for (const m of ALL) if (!m.loading) { await ensureLoaded(m); await new Promise(r => setTimeout(r, 40)); }
+      updateTabs(); updateDataUI();
+    }, 700);
+  }
 }
 </script>
 <script defer src="crowns/prefetch.js?v=1"></script>

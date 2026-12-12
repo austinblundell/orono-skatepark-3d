@@ -1,1 +1,1 @@
-window.OronoSurfaces = {"extent":48,"slab":"orono-assets/slab.webp","rubber":"orono-assets/rubber.webp","grounds":"orono-assets/grounds.webp"};
+window.OronoSurfaces = {"extent":48,"slab":"orono-assets/slab.webp","rubber":"orono-assets/rubber.webp","grounds":"orono-assets/grounds.webp","mobile":{"slab":"orono-assets/mobile/slab.webp","rubber":"orono-assets/mobile/rubber.webp","grounds":"orono-assets/mobile/grounds.webp"}};

@@ -77,12 +77,18 @@ window.WorkshopLight = (() => {
     gl_FragColor.rgb = mix(vec3(brightness),gl_FragColor.rgb,1.085);
     gl_FragColor.rgb *= mix(vec3(.91,.976,1.066),vec3(1.024,1.,.956),smoothstep(.025,.62,brightness));
   `;
-  async function load(T) {
+  async function load(T, quality = {}) {
+    const mobileAssets = Boolean(quality.mobileAssets);
+    const aniso = Math.min(8, quality.anisotropy || 8);
+    const maxDim = quality.maxTex || 0;
+    const atlasMax = quality.rank === 0 ? 1024 : Math.max(2048, maxDim || 2048);
+    const auxMax = quality.rank !== undefined && quality.rank <= 1 ? 1024 : maxDim;
+    const atlasUrl = mobileAssets ? "../lighting/mobile/lair-light.webp" : "../lighting/lair-light.webp";
     const [atlas,tabletop,loose,maps] = await Promise.all([
-      ParkLight.load(T,"../lighting/lair"),
-      ParkLight.texture(T,"tabletop.webp"),
-      ParkLight.texture(T,"loose.webp"),
-      ParkFinish.load(T,"../lighting/","lair")
+      ParkLight.load(T,"../lighting/lair", atlasUrl, { maxDim: atlasMax }),
+      ParkLight.texture(T,"tabletop.webp", { maxDim: auxMax }),
+      ParkLight.texture(T,"loose.webp", { maxDim: auxMax }),
+      ParkFinish.load(T,"../lighting/","lair", { mobileAssets, anisotropy: aniso, maxDim })
     ]);
     return {atlas,tabletop,loose,ageing:maps.ageing.value,maps};
   }

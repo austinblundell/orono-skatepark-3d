@@ -70,18 +70,31 @@ window.HeritageDaylight = (() => {
     if (/^(Form-cast|Exposed aggregate|Formwork|Grey granite|Pool · site|Pool · plaster|Seat ·|West |Pavilion · herringbone|Pool · chalked)/.test(name)) return 'stone';
     return 'plain';
   }
-  async function load(T,mobile=false){
-    // Serve a pre-scaled atlas instead of decoding the full atlas and then
-    // allocating a second canvas to shrink it on the phone.
-    if (mobile) return {mobile, atlas:await ParkLight.load(T,'lighting/cloud','st-cloud/daylight-mobile.webp')};
-    const [atlas,maps,grounds]=await Promise.all([
-      ParkLight.load(T,'lighting/cloud'),
-      ParkFinish.load(T,'lighting/','cloud'),
-      HeritageGrounds.load(T)
+  async function load(T, quality = {}) {
+    const q = typeof quality === 'boolean'
+      ? { fullFinishes: !quality, mobileAssets: quality, anisotropy: quality ? 4 : 8, maxTex: quality ? 2048 : 4096, rank: quality ? 0 : 3 }
+      : quality;
+    const mobileAssets = Boolean(q.mobileAssets);
+    const fullFinishes = q.fullFinishes !== false;
+    const aniso = Math.min(8, q.anisotropy || 8);
+    const atlasMax = q.rank === 0 ? 1024 : Math.max(2048, q.maxTex || 2048);
+    const atlasUrl = mobileAssets ? 'st-cloud/daylight-mobile.webp' : 'lighting/cloud-light.webp';
+    // Low-tier devices skip extra surface/ground maps to stay within strict VRAM limits.
+    if (!fullFinishes) {
+      return {
+        lightOnly: true,
+        mobileAssets: true,
+        atlas: await ParkLight.load(T, 'lighting/cloud', atlasUrl, { maxDim: atlasMax }),
+      };
+    }
+    const [atlas, maps, grounds] = await Promise.all([
+      ParkLight.load(T, 'lighting/cloud', atlasUrl, { maxDim: atlasMax }),
+      ParkFinish.load(T, 'lighting/', 'cloud', { mobileAssets, anisotropy: aniso, maxDim: q.maxTex || 0 }),
+      HeritageGrounds.load(T, { mobileAssets, anisotropy: aniso, maxDim: q.maxTex || 0 }),
     ]);
-    maps.floodMap={value:null};
-    maps.fieldLamp={value:new Float32Array(HeritageLamps.flat())};
-    return {atlas,maps,grounds};
+    maps.floodMap = { value: null };
+    maps.fieldLamp = { value: new Float32Array(HeritageLamps.flat()) };
+    return { atlas, maps, grounds, mobileAssets };
   }
   // Keep baked sun, contact shading, the survey textures and all four times
   // of day without the extra surface maps, reflections or dynamic shadows.
@@ -119,15 +132,16 @@ window.HeritageDaylight = (() => {
       }
     };
   }
-  function install(T,renderer,scene,model,{atlas,maps,grounds,mobile}) {
+  function install(T,renderer,scene,model,{atlas,maps,grounds,lightOnly,mobileAssets}) {
     const meshes = atlas.bind(model);
     renderer.toneMapping = T.ACESFilmicToneMapping;
-    if(mobile)return installMobile(T,scene,meshes,atlas);
+    if(lightOnly)return installMobile(T,scene,meshes,atlas);
     const landscape=HeritageGrounds.install(T,scene,meshes,grounds,uniforms);
     let floodPending;
     landscape.prepareNight=()=>{
       if(maps.floodMap.value)return;
-      return floodPending??=ParkLight.texture(T,'st-cloud/flood.webp')
+      const floodUrl=mobileAssets?'st-cloud/flood-mobile.webp':'st-cloud/flood.webp';
+      return floodPending??=ParkLight.texture(T,floodUrl)
         .then(t=>{maps.floodMap.value=t;}).finally(()=>{floodPending=null;});
     };
     landscape.mirrors=HeritageMirrors.create(T,renderer,scene);

@@ -77,10 +77,14 @@ window.HeritageGrounds = (() => {
     float lamp=(1.-smoothstep(.22,.49,abs(bay)))*(1.-smoothstep(.06,.2,abs(h-5.76)));
     totalEmissiveRadiance+=afterDark*vec3(1.,.869,.69)*(3.8*lamp+.465*lampGlow);
   `;
-  async function load(T){
+  async function load(T, options = {}){
+    const mobileAssets = Boolean(options.mobileAssets);
+    const aniso = options.anisotropy || 8;
+    const maxDim = options.maxDim || 0;
     const [groundShade,turfMap,trees]=await Promise.all([
-      ParkLight.texture(T,'st-cloud/shade.webp'),ParkLight.texture(T,'lighting/grounds.webp',{tile:true,anisotropy:8}),
-      ParkLight.texture(T,'lighting/canopy.webp')
+      ParkLight.texture(T, mobileAssets ? 'st-cloud/shade-mobile.webp' : 'st-cloud/shade.webp', {maxDim}),
+      ParkLight.texture(T, mobileAssets ? 'lighting/mobile/grounds.webp' : 'lighting/grounds.webp', {tile:true, anisotropy:aniso, maxDim}),
+      ParkLight.texture(T, mobileAssets ? 'lighting/mobile/canopy.webp' : 'lighting/canopy.webp', {maxDim})
     ]);
     return {groundShade:{value:groundShade},turfMap:{value:turfMap},trees};
   }

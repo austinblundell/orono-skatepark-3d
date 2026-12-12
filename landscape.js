@@ -1,6 +1,14 @@
 // Orono's surroundings, in the model's X/Z coordinates. Only the original GLB is
 // pickable. The apron and foliage stay outside the survey and its picking BVH.
-window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScale, skyDome }) {
+window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScale, skyDome, mobile = false, quality = null }) {
+  const tier = quality?.oronoLandscape || (mobile ? 'low' : 'ultra');
+  const TIER_CFG = {
+    low:   { pave: 512,  branch: 512,  rt: 512,  aniso: 2, limbs: 14, twigs: 7,  leaves: 5, rx: [8, 16], ry: [4, 8], lobes: [5, 14], cards: [6, 8],   scale: 1.45 },
+    mid:   { pave: 1024, branch: 512,  rt: 512,  aniso: 4, limbs: 16, twigs: 8,  leaves: 6, rx: [7, 15], ry: [3.5, 7.5], lobes: [7, 20], cards: [8, 12], scale: 1.25 },
+    high:  { pave: 1024, branch: 1024, rt: 1024, aniso: 8, limbs: 18, twigs: 9,  leaves: 7, rx: [6, 14], ry: [3, 7], lobes: [8, 26], cards: [10, 15], scale: 1.08 },
+    ultra: { pave: 2048, branch: 1024, rt: 2048, aniso: 8, limbs: 19, twigs: 10, leaves: 7, rx: [6, 14], ry: [3, 7], lobes: [9, 30], cards: [12, 18], scale: 1.0 },
+  };
+  const cfg = TIER_CFG[tier] || TIER_CFG.mid;
   const tau = 2 * Math.PI;
   let seed = 87319;
   const random = () => ((seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) / 4294967296);
@@ -15,8 +23,10 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
   // Paving and stall markings traced from the aerial, leaving parked cars out.
   // R = asphalt, G = concrete, B = striping. Black leaves the scanned turf.
   function pavement() {
-    const g = drawing(2048);
-    g.translate(1024, 1024); g.scale(16, 16);
+    const size = cfg.pave;
+    const scale = size / 128;
+    const g = drawing(size);
+    g.translate(size / 2, size / 2); g.scale(scale, scale);
     g.fillStyle = '#000'; g.fillRect(-64, -64, 128, 128);
     const road = '#f00', path = '#0f0', paint = '#00f';
     const line = (d, width, color) => {
@@ -44,7 +54,7 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
     for (let x = -38; x < -13; x += 2.35) line('M' + x + ' 22 v4', .065, '#051500');
     const tex = new T.CanvasTexture(g.canvas);
     tex.flipY = false;
-    tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    tex.anisotropy = Math.min(cfg.aniso, renderer.capabilities.getMaxAnisotropy());
     return tex;
   }
 
@@ -65,7 +75,11 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
   // Brightness here is leaf-to-leaf variation. At runtime we use the
   // solar depth map for the light filtering through each crown.
   function branches() {
-    const g = drawing(1024);
+    const size = cfg.branch;
+    const g = drawing(size);
+    if (size < 1024) g.scale(size / 1024, size / 1024);
+    const limbs = cfg.limbs, twigs = cfg.twigs, leaves = cfg.leaves;
+    const [rxLo, rxHi] = cfg.rx, [ryLo, ryHi] = cfg.ry;
     for (let i = 0; i < 4; i++) {
       g.save();
       g.translate(256 + i % 2 * 512, 256 + (i >> 1) * 512);
@@ -73,22 +87,22 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
         g.save(); g.translate(x, y); g.rotate(angle);
         const k = between(.32, 1);
         g.fillStyle = 'rgb(' + [238 * k, 245 * k, 217 * k].join(',') + ')';
-        g.beginPath(); g.ellipse(0, 0, between(6, 14), between(3, 7), 0, 0, tau); g.fill();
+        g.beginPath(); g.ellipse(0, 0, between(rxLo, rxHi), between(ryLo, ryHi), 0, 0, tau); g.fill();
         g.restore();
       };
-      for (let j = 0; j < 19; j++) {
+      for (let j = 0; j < limbs; j++) {
         const a = j * 2.4 + random(), x = Math.cos(a), y = Math.sin(a);
         const r = between(94, 221);
         g.strokeStyle = '#6c6548'; g.lineWidth = 3;
         g.beginPath(); g.moveTo(0, 0); g.lineTo(x * r, y * r); g.stroke();
-        for (let k = 0; k < 10; k++) {
+        for (let k = 0; k < twigs; k++) {
           const d = between(.22, .96) * r, w = between(-.8, .8);
           const bx = x * d, by = y * d;
           const angle = a + w, length = between(22, 65);
           const ex = bx + Math.cos(angle) * length, ey = by + Math.sin(angle) * length;
           if (Math.hypot(ex, ey) > 228) continue;
           g.lineWidth = 1.5; g.beginPath(); g.moveTo(bx, by); g.lineTo(ex, ey); g.stroke();
-          for (let m = 0; m < 7; m++) {
+          for (let m = 0; m < leaves; m++) {
             const t = random();
             leaf(ex + (bx - ex) * t + between(-12, 12), ey + (by - ey) * t + between(-12, 12), angle + between(-1.6, 1.6));
           }
@@ -103,7 +117,7 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
 
   // The tree belts and open sightlines follow the 2023 NAIP aerial and the
   // 2022 USGS returns. Individual crowns and understory are illustrative.
-  function vegetation(ground) {
+  function vegetation(ground, branchTex) {
     const position = [], color = [], normal = [], uv = [], indices = [];
     function card(p, x, y, n, rgb, tile, taper = 1) {
       const offset = position.length / 3;
@@ -138,7 +152,9 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
       const spread = between(.88, 1.22);
       const tint = new T.Color(palette[Math.floor(random() * palette.length)]);
       // Smaller overlapping lobes give the crown an irregular silhouette.
-      const count = shrub ? 9 : 30;
+      const count = shrub ? cfg.lobes[0] : cfg.lobes[1];
+      const cardsPerLobe = shrub ? cfg.cards[0] : cfg.cards[1];
+      const cardScale = cfg.scale;
       for (let j = 0; j < count; j++) {
         const a = j * 2.39996 + between(-.42, .42), level = j / count;
         const dr = Math.pow(1 - level, .29) * r * between(.4, 1.02) * spread;
@@ -154,11 +170,11 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
         }
         const axis = vec(Math.cos(a), between(-.4, .7) + level * .45, Math.sin(a)).normalize();
         const group = tint.clone().multiplyScalar(between(.7, 1.15));
-        for (let i = 0; i < (shrub ? 12 : 18); i++) {
+        for (let i = 0; i < cardsPerLobe; i++) {
           const heading = tau * random(), y = between(-1, 1), d = Math.sqrt(1 - y * y);
           const n = vec(d * Math.cos(heading), y, d * Math.sin(heading));
           const b = p.clone().addScaledVector(n, scale * Math.sqrt(random()));
-          const width = between(.66, 1.16) * scale;
+          const width = between(.66, 1.16) * scale * cardScale;
           const right = vec(-n.z, 0, n.x).normalize().multiplyScalar(width);
           const up = vec(0, 1, 0).lerp(n, between(-.45, .85)).normalize().multiplyScalar(width);
           const light = axis.clone().addScaledVector(n, 1.02).normalize();
@@ -199,7 +215,7 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
       // those samples so the film pass cannot brighten fine leaf edges.
       alphaToCoverage: true, blending: T.CustomBlending,
       blendSrc: T.OneFactor, blendDst: T.ZeroFactor, blendEquationAlpha: T.MaxEquation,
-      uniforms: { canopy: { value: null }, textureDetail: { value: skyTex }, branches: { value: branches() }, sun: { value: sunDir }, shadow: { value: false }, floorY: { value: ground } },
+      uniforms: { canopy: { value: null }, textureDetail: { value: skyTex }, branches: { value: branchTex || branches() }, sun: { value: sunDir }, shadow: { value: false }, floorY: { value: ground } },
       side: T.DoubleSide, vertexColors: true,
       vertexShader: `
         uniform vec3 sun;
@@ -379,16 +395,15 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
     });
   }
 
-  function attach(land, turf, ground, grounds) {
-    trees = vegetation(ground);
-    shared.uField.value = fieldNoise();
+  let placeholderGrounds = null;
+  function finishAttach(land, turf, grounds) {
     if (!grounds) {
-      grounds = new T.DataTexture(new Uint8Array([128,128,128,255]), 1, 1);
+      grounds = placeholderGrounds = new T.DataTexture(new Uint8Array([128,128,128,255]), 1, 1);
       grounds.needsUpdate = true;
     }
     shared.uGrounds.value = grounds;
-    shared.uPaths.value = pavement();
-    target = new T.WebGLRenderTarget(2048, 2048, {
+    const rtSize = cfg.rt;
+    target = new T.WebGLRenderTarget(rtSize, rtSize, {
       depthBuffer: true, generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter,
     });
     shared.uShade.value = target.texture;
@@ -397,11 +412,32 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
     grass(land.material);
     grass(turf.material);
   }
+  function attach(land, turf, ground, grounds) {
+    trees = vegetation(ground, branches());
+    shared.uField.value = fieldNoise();
+    shared.uPaths.value = pavement();
+    finishAttach(land, turf, grounds);
+  }
+  async function attachAsync(land, turf, ground, grounds, yieldFn) {
+    const branchTex = branches();
+    if (yieldFn) await yieldFn();
+    trees = vegetation(ground, branchTex);
+    if (yieldFn) await yieldFn();
+    shared.uField.value = fieldNoise();
+    shared.uPaths.value = pavement();
+    if (yieldFn) await yieldFn();
+    finishAttach(land, turf, grounds);
+  }
   function setGrounds(tex) {
-    if (tex) shared.uGrounds.value = tex;
+    if (!tex) return;
+    if (placeholderGrounds && shared.uGrounds.value === placeholderGrounds) {
+      placeholderGrounds.dispose();
+      placeholderGrounds = null;
+    }
+    shared.uGrounds.value = tex;
   }
   function setSkyTex(tex) {
     if (tex) shared.uPhoto.value = tex;
   }
-  return { attach, updateSun, setGrounds, setSkyTex, get foliage() { return trees; } };
+  return { attach, attachAsync, updateSun, setGrounds, setSkyTex, get foliage() { return trees; } };
 };

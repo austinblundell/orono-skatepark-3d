@@ -6,9 +6,8 @@
   const crowns = window.HeritageCrowns;
   let data;
   const prefersPhone = matchMedia('(max-width:770px), (max-height:520px) and (pointer:coarse)');
-  // Keep the initial resource budget through rotations and browser toolbar resizes.
-  const mobile = prefersPhone.matches || matchMedia('(pointer: coarse)').matches;
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let quality = null, governor = null;
   const v = (a) => new T.Vector3(...a);
   const world = (u, y, w) => [(u - 810) * 0.07618, y - 324, (w - 355) * 0.07618];
   const views = {
@@ -65,9 +64,10 @@
     $('area-options').append(new Option('Aerial alignment', 'aerial'));
   }
   function tune(material) {
+    const aniso = Math.min(Math.min(8, quality?.anisotropy || 8), renderer.capabilities.getMaxAnisotropy());
     for (const prop of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap']) {
       const t = material[prop];
-      if (t) t.anisotropy = Math.min(mobile ? 2 : 8, renderer.capabilities.getMaxAnisotropy());
+      if (t) t.anisotropy = aniso;
     }
   }
   let requestedLight=0;
@@ -171,7 +171,7 @@
   // On the photo side of the aerial wipe, the same lit meshes render over the survey image.
   // Both passes share the camera and the WebGL context, including on phones.
   function reflectWetGround(cam) {
-    landscape?.mirrors?.update(cam, light === 'night' && mode !== 'aerial', prefersPhone.matches);
+    landscape?.mirrors?.update(cam, Boolean(quality?.wetMirrors) && light === 'night' && mode !== 'aerial', prefersPhone.matches);
   }
   function present(cam,refresh=true) {
     if(lens && mode==='orbit')lens.render(cam,refresh,false,light==='night');
@@ -226,8 +226,10 @@
         const up = v([0, 1, 0]).applyQuaternion(active.quaternion);
         $('needle').style.transform = 'rotate(' + Math.atan2(north.dot(right), north.dot(up)) + 'rad)';
       }
-      const spinning = markers?.spin(now, !mobile && !reducedMotion.matches && !crowns.boardOpen);
+      const spinning = markers?.spin(now, Boolean(quality?.spinCrowns) && !reducedMotion.matches && !crowns.boardOpen);
+      governor?.beginFrame();
       renderScene(refresh);
+      governor?.endFrame(refresh);
       if (spinning && !scheduled) spinTimer = setTimeout(scheduleFrame, Math.max(0, 1000 / 24 - (performance.now() - now)));
     });
   }
@@ -481,20 +483,40 @@
     draw();
   }
   async function init(surveyReq, modelReq) {
+    const preQuality = window.ParkQuality
+      ? ParkQuality.detect({ parkId: location.pathname })
+      : { tier: 'high', rank: 2, antialias: true, powerPreference: 'high-performance', pixelRatio: Math.min(devicePixelRatio || 1, 2), minPixelRatio: 1.3, maxPixelRatio: Math.min(devicePixelRatio || 1, 2), anisotropy: 8, maxTex: 2048, shadows: true, shadowMapSize: 2048, postProcess: !prefersPhone.matches, mobileAssets: prefersPhone.matches, fullFinishes: true, secondaryKtx: true, wetMirrors: !prefersPhone.matches, spinCrowns: !reducedMotion.matches, ktxWorkers: 2 };
     renderer = new T.WebGLRenderer({
       canvas: $('map'),
-      antialias: !mobile,
+      antialias: preQuality.antialias,
       alpha: true,
-      powerPreference: 'high-performance',
+      powerPreference: preQuality.powerPreference,
     });
-    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, mobile ? 1.35 : 2));
+    quality = window.ParkQuality
+      ? ParkQuality.detect({ parkId: location.pathname, gl: renderer.getContext() })
+      : preQuality;
+    renderer.setPixelRatio(quality.pixelRatio);
     renderer.outputColorSpace = T.SRGBColorSpace;
     renderer.toneMapping = T.NeutralToneMapping;
-    renderer.shadowMap.enabled = !mobile;
+    renderer.shadowMap.enabled = quality.shadows;
     renderer.shadowMap.type = T.PCFSoftShadowMap;
     renderer.shadowMap.autoUpdate = false;
     scene = new T.Scene();
-    lens = mobile ? null : ParkLens.create(T, renderer, scene);
+    lens = quality.postProcess ? ParkLens.create(T, renderer, scene) : null;
+    governor = window.ParkQuality?.createGovernor({
+      renderer,
+      profile: quality,
+      onResize() {
+        if (!renderer || !viewWidth || !viewHeight) return;
+        renderer.setSize(viewWidth, viewHeight, false);
+        draw();
+      },
+      onDropPostProcess() {
+        lens?.reset();
+        lens = null;
+        draw();
+      },
+    }) || null;
     camera = new T.PerspectiveCamera(42, 1, 0.035, 470);
     planCam = new T.OrthographicCamera(
       (-1620 * 0.07618) / 2,
@@ -524,18 +546,18 @@
     hemi = new T.HemisphereLight();
     scene.add(hemi);
     sun = new T.DirectionalLight();
-    sun.castShadow = !mobile;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.castShadow = quality.shadows;
+    sun.shadow.mapSize.set(quality.shadowMapSize, quality.shadowMapSize);
     sun.shadow.bias = -0.00026;
     scene.add(sun, sun.target);
     const ktx = new T.KTX2Loader()
       .setTranscoderPath(path)
-      .setWorkerLimit(mobile ? 1 : 2)
+      .setWorkerLimit(quality.ktxWorkers)
       .detectSupport(renderer);
     const loader = new T.GLTFLoader().setKTX2Loader(ktx).setMeshoptDecoder(T.MeshoptDecoder);
-    // Skip secondary KTX2 transcodes before the loader starts its workers.
-    // The original base colours, geometry and named picking ranges stay intact.
-    if (mobile) loader.register(parser => ({
+    // On low/mid tiers, skip secondary KTX2 transcodes to save startup worker time.
+    // ParkFinish still supplies procedural concrete/steel micro-normals on mid+.
+    if (!quality.secondaryKtx) loader.register(parser => ({
       name: 'HeritageMobile',
       beforeRoot() {
         for (const material of parser.json.materials) {
@@ -545,12 +567,15 @@
         }
       },
     }));
-    const skyPromise = ParkSky.create(T, scene, renderer, 'lighting/').catch(error => {
+    const skyPromise = ParkSky.create(T, scene, renderer, 'lighting/', {
+      mobileAssets: quality.mobileAssets,
+      maxDim: quality.maxTex,
+    }).catch(error => {
       console.warn('Using a plain sky', error);
       return null;
     });
     lightScene('day', false);
-    const lighting = HeritageDaylight.load(T, mobile).catch(error => { console.warn(error); return null; });
+    const lighting = HeritageDaylight.load(T, quality).catch(error => { console.warn(error); return null; });
     const surveyPromise = surveyReq.then((r) => {
       if (!r.ok) throw Error('Survey metadata is unavailable.');
       return r.json();
@@ -636,13 +661,29 @@
     size();
     const initial=query.get('view');
     setView(Object.hasOwn(views,initial) ? initial : 'whole');
-    if (mobile) {
-      // Warm up programs and upload the survey in batches while the preview
-      // still handles taps. A single first render used to block all input.
+    if (quality.rank < 3) {
+      // Warm up programs and upload textures in short slices while the instant
+      // preview still handles taps, avoiding a single blocking first frame.
       const textures = new Set();
-      model.traverse(o => { if (o.material?.map) textures.add(o.material.map); });
-      if (atlas?.atlas.illumination) textures.add(atlas.atlas.illumination);
-      const ready = renderer.compileAsync(scene, activeCamera());
+      model.traverse(o => {
+        const m = o.material;
+        if (!m) return;
+        for (const prop of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap']) {
+          if (m[prop]) textures.add(m[prop]);
+        }
+      });
+      if (atlas?.atlas?.illumination) textures.add(atlas.atlas.illumination);
+      if (atlas?.maps) {
+        for (const entry of Object.values(atlas.maps)) {
+          if (entry?.value?.isTexture) textures.add(entry.value);
+        }
+      }
+      if (atlas?.grounds) {
+        if (atlas.grounds.groundShade?.value?.isTexture) textures.add(atlas.grounds.groundShade.value);
+        if (atlas.grounds.turfMap?.value?.isTexture) textures.add(atlas.grounds.turfMap.value);
+        if (atlas.grounds.trees?.isTexture) textures.add(atlas.grounds.trees);
+      }
+      const ready = renderer.compileAsync ? renderer.compileAsync(scene, activeCamera()) : Promise.resolve();
       let started = performance.now();
       for (const texture of textures) {
         renderer.initTexture(texture);

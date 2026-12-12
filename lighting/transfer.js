@@ -4,19 +4,26 @@ window.ParkLight = (() => {
   'use strict';
   async function texture(T, url, options = {}) {
     const t = await new T.TextureLoader().loadAsync(url);
-    // Phone GPUs can otherwise spend over 60 MiB per light atlas. Resize
-    // only secondary detail on touch screens, retaining original survey UVs.
-    const pic=t.image;
-    const size=Math.max(pic.width,pic.height);
-    if(size>2048 && matchMedia('(pointer: coarse) and (max-width: 1024px)').matches){
-      const scaled=document.createElement('canvas');
-      scaled.width=Math.round(pic.width*2048/size);
-      scaled.height=Math.round(pic.height*2048/size);
-      const ctx=scaled.getContext('2d');
-      if(ctx){
-        ctx.imageSmoothingQuality='high';
-        ctx.drawImage(pic,0,0,scaled.width,scaled.height);
-        t.image=scaled;
+    // Cap secondary texture dimensions to the active device tier's VRAM budget
+    // while retaining the original survey UVs.
+    const pic = t.image;
+    const maxDim = options.maxDim !== undefined
+      ? options.maxDim
+      : (window.__parkQuality?.maxTex || (matchMedia('(pointer: coarse) and (max-width: 1024px)').matches ? 2048 : 0));
+    const size = pic ? Math.max(pic.width || 0, pic.height || 0) : 0;
+    if (maxDim && size > maxDim) {
+      if (window.ParkQuality?.downscaleImage) {
+        t.image = await window.ParkQuality.downscaleImage(pic, maxDim);
+      } else {
+        const scaled = document.createElement('canvas');
+        scaled.width = Math.round(pic.width * maxDim / size);
+        scaled.height = Math.round(pic.height * maxDim / size);
+        const ctx = scaled.getContext('2d');
+        if (ctx) {
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(pic, 0, 0, scaled.width, scaled.height);
+          t.image = scaled;
+        }
       }
     }
     t.colorSpace = options.srgb ? T.SRGBColorSpace : T.NoColorSpace;
@@ -30,7 +37,7 @@ window.ParkLight = (() => {
     t.needsUpdate = true;
     return t;
   }
-  async function load(T, prefix, atlasUrl = prefix + '-light.webp') {
+  async function load(T, prefix, atlasUrl = prefix + '-light.webp', options = {}) {
     const [coords, illumination] = await Promise.all([
       fetch(prefix + '.uv.gz').then(async response => {
         if (!response.ok) throw Error('Missing light coordinates');
@@ -39,7 +46,7 @@ window.ParkLight = (() => {
           ? new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
           : packed.buffer;
       }),
-      texture(T, atlasUrl),
+      texture(T, atlasUrl, options),
     ]);
     return {
       illumination,

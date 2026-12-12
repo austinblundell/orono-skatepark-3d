@@ -97,11 +97,14 @@ window.SkateYard = (() => {
     }
     return panels;
   }
-  async function load(T,scene,renderer,uniforms){
+  async function load(T,scene,renderer,uniforms,quality={}){
+    const mobileAssets=Boolean(quality.mobileAssets);
+    const maxDim=quality.maxTex||0;
+    const aniso=Math.min(4,quality.anisotropy||4);
     const [sky,leaves,grassMap]=await Promise.all([
-      ParkSky.create(T,scene,renderer,'../lighting/'),
-      ParkLight.texture(T,'../lighting/canopy.webp'),
-      ParkLight.texture(T,'../lighting/grounds.webp',{tile:true,anisotropy:4})
+      ParkSky.create(T,scene,renderer,'../lighting/',{mobileAssets,maxDim}),
+      ParkLight.texture(T,mobileAssets?'../lighting/mobile/canopy.webp':'../lighting/canopy.webp',{maxDim}),
+      ParkLight.texture(T,mobileAssets?'../lighting/mobile/grounds.webp':'../lighting/grounds.webp',{tile:true,anisotropy:aniso,maxDim})
     ]);
     const sun=new T.Vector3(-.46,1,-.69).normalize();
     const weather={sunVector:{value:sun},afterDark:{value:0},lateSun:{value:0},diffuseSky:{value:0}};
@@ -132,11 +135,11 @@ window.SkateYard = (() => {
     return prepare;
   }
   // Avoid allocating the outdoor sky and turf for indoor-only sessions.
-  function create(T,scene,renderer,invalidate){
+  function create(T,scene,renderer,invalidate,quality={}){
     const uniforms={yard:{value:0},outfield:{value:null},treeShadows:{value:null}};
     let pending,show;
     function ensure(){
-      return pending??=load(T,scene,renderer,uniforms).then(prepare=>{
+      return pending??=load(T,scene,renderer,uniforms,quality).then(prepare=>{
         show=prepare;
         invalidate();
       }).catch(error=>console.warn('Yard lighting unavailable',error));

@@ -42,10 +42,13 @@ window.ParkSky = (() => {
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }`;
-  async function create(T,scene,renderer,path){
+  async function create(T,scene,renderer,path,options={}){
+    const mobileAssets=Boolean(options.mobileAssets);
+    const maxDim=options.maxDim||0;
     const skies={},pending={};
     async function load(id){
-      const [t,hdr]=await Promise.all([ParkLight.texture(T,path+id+'.webp'),
+      const skyUrl=mobileAssets ? path+'mobile/'+id+'.webp' : path+id+'.webp';
+      const [t,hdr]=await Promise.all([ParkLight.texture(T,skyUrl,{maxDim}),
         new T.RGBELoader().loadAsync(path+id+'.hdr')]);
       t.wrapS=T.RepeatWrapping;
       hdr.mapping=T.EquirectangularReflectionMapping;

@@ -2,8 +2,11 @@
 // carries the surveyed joints and markings, and the wheel tracks cross pours.
 // Supports progressive loading: neutral 1x1 uniforms compile once upfront, then
 // real surface textures and traced lightmaps swap in seamlessly with zero stutter.
-window.OronoFinishes = function (T, { renderer, rework, sunDir, skyColour, canFilm, onUpgrade }) {
-  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+window.OronoFinishes = function (T, { renderer, rework, sunDir, skyColour, canFilm, mobile = false, quality = null, onUpgrade }) {
+  const useMobileAssets = quality ? quality.mobileAssets : mobile;
+  const allowCapture = quality ? quality.oronoCaptureLight : !mobile;
+  const concurrencyLimit = quality ? Math.min(4, Math.max(1, quality.texConcurrency || 2)) : (mobile ? 2 : 4);
+  const maxAniso = Math.min(quality ? Math.min(8, quality.anisotropy || 8) : (mobile ? 4 : 8), renderer.capabilities.getMaxAnisotropy());
   function placeholder(rgba, repeat = false, mono = false) {
     const data = mono ? new Uint8Array([rgba[0]]) : new Uint8Array(rgba);
     const t = new T.DataTexture(data, 1, 1, mono ? T.RedFormat : T.RGBAFormat);
@@ -39,30 +42,75 @@ window.OronoFinishes = function (T, { renderer, rework, sunDir, skyColour, canFi
 
   let mapsReady = false;
   let groundsTex = null;
+  let deferredPromise = null;
+
+  const yieldTick = () => new Promise(r => setTimeout(r, 0));
 
   function loadDeferred() {
-    const surfPromise = data ? Promise.all([
-      texture(data.slab, true),
-      texture(data.rubber, false, true),
-      data.grounds ? texture(data.grounds, true) : Promise.resolve(null),
-    ]).then(([slab, rubber, grounds]) => {
-      if (slab) { uSlab.value.dispose(); uSlab.value = slab; }
-      if (rubber) { uRubber.value.dispose(); uRubber.value = rubber; }
-      if (grounds) groundsTex = grounds;
-      onUpgrade?.({ grounds });
-    }).catch(error => { console.warn('Using the original concrete', error); }) : Promise.resolve();
+    if (deferredPromise) return deferredPromise;
+    const surfSrc = (useMobileAssets && data?.mobile) ? data.mobile : data;
+    const lmPages = (useMobileAssets && bake?.mobilePages?.length) ? bake.mobilePages : (bake?.pages || []);
 
-    const lmPromise = bake?.pages?.length ? Promise.all(
-      bake.pages.map((url, idx) => texture(url).then(t => {
-        pageUniforms[idx].value.dispose();
-        pageUniforms[idx].value = t;
-      }))
+    const tasks = [];
+    if (surfSrc) {
+      tasks.push(async () => {
+        try {
+          const slab = await texture(surfSrc.slab, true);
+          uSlab.value.dispose(); uSlab.value = slab;
+        } catch (error) { console.warn('Using the original concrete slab', error); }
+      });
+      tasks.push(async () => {
+        try {
+          const rubber = await texture(surfSrc.rubber, false, true);
+          uRubber.value.dispose(); uRubber.value = rubber;
+        } catch (error) { console.warn('Using the original concrete tracks', error); }
+      });
+      if (surfSrc.grounds) {
+        tasks.push(async () => {
+          try {
+            const grounds = await texture(surfSrc.grounds, true);
+            groundsTex = grounds;
+            onUpgrade?.({ grounds });
+          } catch (error) { console.warn('Using the original grounds', error); }
+        });
+      }
+    }
+
+    let lmLoaded = 0;
+    let lmFailed = false;
+    lmPages.forEach((url, idx) => {
+      tasks.push(async () => {
+        try {
+          const t = await texture(url);
+          pageUniforms[idx].value.dispose();
+          pageUniforms[idx].value = t;
+          lmLoaded++;
+          if (lmLoaded === lmPages.length && !lmFailed) {
+            mapsReady = true;
+            onUpgrade?.({ lightmaps: true });
+          }
+        } catch (error) {
+          lmFailed = true;
+          console.warn('Using live shadows', error);
+        }
+      });
+    });
+
+    const concurrency = concurrencyLimit;
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < tasks.length) {
+        const fn = tasks[cursor++];
+        await fn();
+        await yieldTick();
+      }
+    };
+    deferredPromise = Promise.all(
+      Array.from({ length: Math.min(concurrency, tasks.length) }, worker)
     ).then(() => {
-      mapsReady = true;
-      onUpgrade?.({ lightmaps: true });
-    }).catch(error => { console.warn('Using live shadows', error); }) : Promise.resolve();
-
-    return Promise.all([surfPromise, lmPromise]);
+      if (surfSrc) onUpgrade?.({});
+    });
+    return deferredPromise;
   }
 
   function concrete(mt) {
@@ -168,7 +216,7 @@ window.OronoFinishes = function (T, { renderer, rework, sunDir, skyColour, canFi
   function capture(scene) {
     // Match the 256-pixel faces of the existing sky's PMREM. This lets
     // three.js filter the reflections using exactly the same roughness.
-    if (!enabled.value || !canFilm || scene.environment?.image?.height !== 1024) return;
+    if (!allowCapture || !enabled.value || !canFilm || scene.environment?.image?.height !== 1024) return;
     const cube = new T.WebGLCubeRenderTarget(256, { type: T.HalfFloatType });
     const camera = new T.CubeCamera(.045, 300, cube);
     const filter = new T.PMREMGenerator(renderer);

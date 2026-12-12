@@ -2,12 +2,18 @@
 // independent of the albedo, and survey markings stay on their original UVs.
 window.ParkFinish = (() => {
   'use strict';
-  async function load(T, prefix, park) {
+  async function load(T, prefix, park, options = {}) {
+    const mobileAssets = Boolean(options.mobileAssets);
+    const aniso = options.anisotropy || 8;
+    const maxDim = options.maxDim || 0;
+    const travelUrl = mobileAssets ? prefix + 'mobile/' + park + '-travel.webp' : prefix + park + '-travel.webp';
+    const slabUrl = mobileAssets ? prefix + 'mobile/slab.webp' : prefix + 'slab.webp';
+    const veneerUrl = mobileAssets ? 'veneer-mobile.webp' : 'veneer.webp';
     const [grain, travel, slab, wood] = await Promise.all([
-      ParkLight.texture(T, prefix + 'age.webp', {tile:true,anisotropy:4}),
-      ParkLight.texture(T, prefix + park + '-travel.webp', {anisotropy:8}),
-      ParkLight.texture(T, prefix + 'slab.webp', {tile:true,anisotropy:8}),
-      park === 'lair' ? ParkLight.texture(T, 'veneer.webp', {tile:true,anisotropy:8}) : null
+      ParkLight.texture(T, prefix + 'age.webp', {tile:true, anisotropy:Math.min(4, aniso), maxDim}),
+      ParkLight.texture(T, travelUrl, {anisotropy:aniso, maxDim}),
+      ParkLight.texture(T, slabUrl, {tile:true, anisotropy:aniso, maxDim}),
+      park === 'lair' ? ParkLight.texture(T, veneerUrl, {tile:true, anisotropy:aniso, maxDim}) : null
     ]);
     return {
       ageing:{value:grain}, wheelMarks:{value:travel}, pores:{value:slab}, veneer:{value:wood},

@@ -293,6 +293,7 @@ window.MobInstantPreview = (() => {
     canvas?.addEventListener('webglcontextlost', event => {
       event.preventDefault();
       lost = true;
+      window.ParkQuality?.recordCrash?.(location.pathname);
       root.hidden = false;
       root.classList.remove('is-ready');
     });
@@ -303,23 +304,25 @@ window.MobInstantPreview = (() => {
       fadeOut();
     });
     // A killed WebKit page can reopen in the same tab without pagehide.
-    // Keep the preview visible on that retry until the rider opts back into 3D.
+    // Keep the preview visible on that retry until the rider opts back into 3D,
+    // and step down the adaptive quality tier so the retry stays within memory.
     async function before3D() {
       if (!matchMedia('(max-width: 820px), (pointer: coarse)').matches) return;
       const key = 'mob:starting3d:' + location.pathname;
       let previous;
       try { previous = Number(sessionStorage.getItem(key)); } catch { return; }
       if (previous && Date.now() - previous < 90000) {
+        window.ParkQuality?.recordCrash?.(location.pathname);
         const loading = document.getElementById('loading');
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = '3D was interrupted · Try again';
         button.style.cssText = 'position:absolute;top:14px;left:50%;transform:translateX(-50%);z-index:9;padding:12px 16px;border:0;border-radius:24px;background:#2b4139;color:white;font:600 14px system-ui;white-space:nowrap';
-        loading.hidden = true;
+        if (loading) loading.hidden = true;
         root.after(button);
         await new Promise(resolve => button.onclick = resolve);
         button.remove();
-        loading.hidden = false;
+        if (loading) loading.hidden = false;
       }
       try { sessionStorage.setItem(key, String(Date.now())); } catch { return; }
       clearAttempt = () => {
