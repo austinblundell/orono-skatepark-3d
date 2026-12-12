@@ -60,8 +60,12 @@ const KINDS = {
   seasonal: { label: "Checked seasonal / pop-up", color: "#8a8f98" },
   osm:      { label: "OpenStreetMap, not checked", color: "#8a8f98" },
 };
+// Crowns riders add on a hand-built park's own page are kept under '<park>-model' on the crown board.
+const MODEL_PARK = { "orono": "orono-model", "st-cloud": "st-cloud-model", "golden-valley-3rd-lair-skatepark-skateshop": "third-lair-model" };
+const modelCrowns = (p, counts) => (counts && MODEL_PARK[p.p3d] && counts[MODEL_PARK[p.p3d]]) || 0;
+// Any park with at least one crown gets the gold crown pin: our own, the computer's or a rider's (user, 2026-12-11).
 function kindOf(p, sharedCount = 0) {
-  if (window.MobCrownParks.has(p.p3d) && (p.crowns > 0 || sharedCount > 0)) {
+  if ((window.MobCrownParks.has(p.p3d) && p.crowns > 0) || sharedCount > 0) {
     return "crowns";
   }
   if (p.category === "indoor") return "indoor";
@@ -164,7 +168,8 @@ async function start() {
     const total = p.crowns + shared;
     const community = shared ? `${shared} community crown${shared === 1 ? "" : "s"} placed by riders` : "";
     // Parks mapped by hand have their own 3D page with clips and leaderboards.
-    if (p.page) return `<a class="cta" href="${p.page}">${p.crowns ? `See the ${p.crowns} crowns` : "Open the 3D park · Add crowns"}</a><div class="by">Mapped by hand by Make or Bail · clips and leaderboards</div>` +
+    const onPage = p.crowns + modelCrowns(p, sharedCounts);
+    if (p.page) return `<a class="cta" href="${p.page}">${onPage ? (onPage === 1 ? "See 1 crown" : `See the ${onPage} crowns`) : "Open the 3D park · Add crowns"}</a><div class="by">Mapped by hand by Make or Bail · clips and leaderboards</div>` +
       (shared ? `<a href="${crownPage(p)}">${community}</a>` : "");
     if (!p.p3d) return "";
     if (total) return `<a class="cta" href="${crownPage(p)}">${total === 1 ? "See 1 crown" : `See the ${total} crowns`}</a>` +
@@ -215,7 +220,7 @@ async function start() {
       if (request !== requestNumber || !counts) return;
       sharedCounts = counts;
       for (const x of markers) {
-        const kind = kindOf(x.p, counts[x.p.p3d]);
+        const kind = kindOf(x.p, (counts[x.p.p3d] || 0) + modelCrowns(x.p, counts));
         if (x.k !== kind) {
           x.k = kind;
           x.f.setProperty("k", kind);
