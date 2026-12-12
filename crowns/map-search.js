@@ -45,6 +45,11 @@ window.MobMapSearch = (() => {
         title.textContent = park.name;
         town.textContent = park.town;
         link.append(title, town);
+        if (park.page) {
+          const warm = () => window.MobPrefetch?.preview(park.page);
+          link.addEventListener('pointerenter', warm, { once: true });
+          link.addEventListener('focus', warm, { once: true });
+        }
         link.onclick = event => {
           if (!selectPark || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           event.preventDefault();

@@ -313,7 +313,9 @@
       const ps = all.slice(0, Math.max(0, budget)); budget -= ps.length;
       return [
       el('p', { class: 'kicker pick-group' }, title + ' · ' + all.length + (ps.length < all.length ? ` (showing ${ps.length}: type to narrow)` : '')),
-      ...ps.map(p => { const n = crownTotal(p); return el('button', { type: 'button', class: 'pick-row', 'aria-current': p === state.park ? 'true' : null,
+      ...ps.map(p => { const n = crownTotal(p); const hand = HAND_PAGES[p.id]; return el('button', { type: 'button', class: 'pick-row', 'aria-current': p === state.park ? 'true' : null,
+          onpointerenter: hand ? () => window.MobPrefetch?.park(hand) : null,
+          onfocus: hand ? () => window.MobPrefetch?.park(hand) : null,
           onclick: () => { closePicker(); showPark(p.id); } },
         el('i', { class: 'dot ' + (n ? 'd-gold' : 'd-gray') }),
         el('span', {}, el('b', {}, p.name), el('small', {}, p.town.split(',')[0])),

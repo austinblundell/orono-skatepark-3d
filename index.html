@@ -30,6 +30,7 @@ const PINS = [{"name":"Aitkin City Park Skatepark","town":"Aitkin, Minnesota","l
 </script>
 <script src="crowns/park-search.js"></script>
 <script src="crowns/map-search.js"></script>
+<script defer src="crowns/prefetch.js?v=1"></script>
 <script>
 // Where the crowns page lives and how its Back link reaches this map (the public site keeps them in different folders).
 const CROWN_PAGE = "crowns-3d/index.html", BACK_PREFIX = "../";
@@ -158,6 +159,7 @@ async function start() {
     return `<a class="cta" href="${href}">${total ? (total === 1 ? "See 1 crown" : `See the ${total} crowns`) : "Add crowns"}</a>`;
   };
   const open = x => {
+    if (x.p.page) window.MobPrefetch?.park(x.p.page);
     const far = map.getZoom() < DOTS_BELOW;
     const box = document.createElement("div"); box.className = "pop";
     box.innerHTML = x.html;
