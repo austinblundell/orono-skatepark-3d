@@ -452,7 +452,7 @@ export class CrownVotes {
     const [a, b] = pick.map(i => clips[i]);
     this.sql.exec('INSERT OR IGNORE INTO matchups (a,b,opened) VALUES (?,?,?)', a.id, b.id, Date.now());
     const id = this.sql.exec('SELECT id FROM matchups WHERE a=? AND b=?', a.id, b.id).one().id;
-    const side = clip => ({clip: clip.id, trick: clip.trick, spot: spotLabel(clip.spotName, clip.spot), park: parkOf(clip.spot, clip.spotName)});
+    const side = clip => ({clip: clip.id, skater: clip.skater, trick: clip.trick, spot: spotLabel(clip.spotName, clip.spot), park: parkOf(clip.spot, clip.spotName)});
     const sides = [side(a), side(b)];
     // Each voter sees a fixed but independent A/B order.
     if (parseInt((await digest(new TextEncoder().encode(id + '/' + voter.id))).slice(0, 2), 16) & 1) sides.reverse();

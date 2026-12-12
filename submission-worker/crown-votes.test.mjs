@@ -92,6 +92,7 @@ test('a lone clip holds its crown unscored, and any second clip on the site can 
   assert.deepEqual([clips[henry].waiting, clips[brandon].status], [false, 'crown']);
   const voter = await profile('First voter');
   const next = (await call('/votes/next', {token: voter.token})).data.matchup;
+  assert.deepEqual(Object.fromEntries(next.sides.map(s => [s.clip, s.skater])), {[henry]: 'Henry', [brandon]: 'Brandon'});
   assert.deepEqual([next.sides.map(side => side.clip).sort(), next.sameSpot], [[henry, brandon].sort(), false]);
 });
 
