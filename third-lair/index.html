@@ -256,8 +256,9 @@ body.map-full main{height:100svh!important;grid-template-columns:minmax(0,1fr)!i
 .site-park-title select{position:absolute;inset:0;width:100%;height:100%;min-width:0;margin:0;opacity:0;cursor:pointer}
 .site-park-title:focus-within{outline:2px solid #356350;outline-offset:3px;border-radius:3px}
 #ride-nav{border-top:1px solid var(--line);padding-top:20px}
-#ride-list .area{font-size:14px;padding:9px 11px;display:flex;align-items:center;gap:10px}
-#ride-list .area::before{content:"";display:block;width:22px;height:14px;border-radius:3px;background:#314b4d linear-gradient(153deg,#49676a 49%,#cfad7c 50%);box-shadow:inset 0 0 0 1px #11252424}
+#ride-list .area{font-size:14px;padding:6px 10px;display:flex;align-items:center;gap:12px}
+#ride-list .area::before{content:"";display:block;flex:none;width:48px;height:27px;border-radius:4px;background:#314b4d url("riders.webp") center var(--row) / 100% auto no-repeat;box-shadow:inset 0 0 0 1px #11252430}
+#ride-list .area[aria-pressed=true]::before{box-shadow:0 0 0 1px #ffffffac}
 #ride-list .area:disabled{opacity:.5;cursor:wait}
 #zone-select{width:100%;max-width:none}
 </style></head>

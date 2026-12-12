@@ -247,6 +247,7 @@
   for (const [key,[label]] of Object.entries(rides)){
     const button=document.createElement("button");
     button.className="area";button.dataset.ride=key;button.textContent=label;button.disabled=true;
+    button.style.setProperty('--row',(-27*choices.children.length)+'px');
     button.onclick=()=>ride(key,true);pressed(button,false);
     $("ride-list").append(button);
     choices.append(new Option(label,"ride:"+key));
