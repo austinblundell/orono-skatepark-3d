@@ -1,6 +1,9 @@
 // A shower has passed. The level plaza is y = 0 in the survey. Only that
 // plane gets a mirror image. Banks and transitions get a damp finish.
-window.OronoRain = function (T, { renderer, scene, rework, creaseShade }) {
+// `eager` builds the wet shader into the concrete up front (the film path, as before). Without it the
+// concrete keeps its dry shader until After rain is first switched on (arm), and can be put back (disarm)
+// if a graphics chip cannot compile the wet one, so a failure never costs the dry park.
+window.OronoRain = function (T, { renderer, scene, rework, unrework, creaseShade, eager = true }) {
   const mirror = new T.PerspectiveCamera();
   const mirrorMatrix = new T.Matrix4();
   const up = new T.Vector3(0, 1, 0), direction = new T.Vector3();
@@ -50,7 +53,7 @@ window.OronoRain = function (T, { renderer, scene, rework, creaseShade }) {
   }
 
   function update(camera, enabled, dirty) {
-    if (!enabled || camera.position.y < .045) {
+    if (!armed || !enabled || camera.position.y < .045) {
       uniform.uRain.value = false;
       uniform.uMirror.value = null;
       image?.dispose(); image = null;
@@ -88,8 +91,27 @@ window.OronoRain = function (T, { renderer, scene, rework, creaseShade }) {
     }
   }
 
+  const targets = new Set();
+  let armed = eager;
   function apply(mt) {
     if (!/^concrete_(broom|tinted|trowel) \/ area /.test(mt.name)) return;
+    targets.add(mt);
+    if (armed) wet(mt);
+  }
+  function arm() {
+    if (armed) return [...targets];
+    armed = true;
+    for (const mt of targets) wet(mt);
+    return [...targets];
+  }
+  function disarm() {
+    armed = false;
+    uniform.uRain.value = false;
+    uniform.uMirror.value = null;
+    image?.dispose(); image = null;
+    for (const mt of targets) unrework?.(mt, 'rain');
+  }
+  function wet(mt) {
     rework(mt, 'rain', shader => {
       Object.assign(shader.uniforms, uniform);
       shader.vertexShader = 'varying vec3 vPool;\n' + shader.vertexShader.replace(
@@ -139,5 +161,5 @@ window.OronoRain = function (T, { renderer, scene, rework, creaseShade }) {
           #include <opaque_fragment>`);
     });
   }
-  return { apply, update };
+  return { apply, update, arm, disarm, get armed() { return armed; }, materials: () => [...targets] };
 };

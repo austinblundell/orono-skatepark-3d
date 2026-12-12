@@ -287,8 +287,9 @@ body.map-full #app { grid-template-rows: 0 0 minmax(0, 1fr); }
 </div>
 <script>window.PARK = {"title": "Orono Park Skate Park \u00b7 Astra 6.2 Max Textured", "models": [{"slug": "astra-6.2-max-textured", "label": "GPT-6.2 Astra Max Textured", "short": "Astra Max Textured", "effort": "max", "look": {"tints": [{"match": "^(concrete_|buff_|honed top|manual_pad_plinth|pale_precast)", "color": [0.645, 0.717, 0.873], "contrast": 1.5, "sheen": 0.33}]}, "variants": {"yes": {"key": "astra-6.2-max-textured", "ready": true}}}], "photos": [], "initial": "astra-6.2-max-textured"};</script>
 <script src="crowns/crown-spots.js?v=judged1"></script>
-<script src="crowns/park-quality.js?v=1"></script>
-<script src="crowns/instant-preview.js?v=3"></script>
+<script src="crowns/park-diag.js?v=1"></script>
+<script src="crowns/park-quality.js?v=2"></script>
+<script src="crowns/instant-preview.js?v=4"></script>
 <script>
 (() => {
   let showCrowns = true;
@@ -317,11 +318,11 @@ body.map-full #app { grid-template-rows: 0 0 minmax(0, 1fr); }
 <script src="crowns/park-shell.js?v=1" defer></script>
 <script src="crowns/park-crowns.js?v=browse2" defer></script>
 <script src="sky.js?v=tier1" defer></script>
-<script src="landscape.js?v=tier1" defer></script>
+<script src="landscape.js?v=seed1" defer></script>
 <script src="surfaces.js?v=fast2" defer></script>
 <script src="lightmaps.js?v=fast2" defer></script>
 <script src="finishes.js?v=tier1" defer></script>
-<script src="rain.js" defer></script>
+<script src="rain.js?v=lazy1" defer></script>
 <script>window.PARK_DATA = {"astra-6.2-max-textured": {"url": "orono-assets/park-base.glb.gz", "bytes": 3667499, "notes": "Orono Park Skate Park in Elk River, Minnesota. Dimensions are in metres. The tree panorama uses Autumn Park from Poly Haven (CC0)."}}</script>
 <script>
 // If the viewer's module never starts (no network for the three.js CDN), say so instead of leaving a blank page.
@@ -409,6 +410,7 @@ const quality = window.ParkQuality
   : preQuality;
 const hasHdrTarget = renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float');
 let canFilm = quality.postProcess && qs.get('film') !== 'off' && hasHdrTarget;
+window.ParkDiag?.attach({ renderer, park: 'orono', quality, extra: { canFilm, hasHdrTarget } });
 renderer.setPixelRatio(quality.pixelRatio);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 // Orono's traced lightmap shader hooks into USE_SHADOWMAP, so keep shadowMap enabled
@@ -657,6 +659,23 @@ function rework(mt, key, change) {
   list.push({ key, change });
   mt.needsUpdate = true;
 }
+function unrework(mt, key) {
+  const list = reworked.get(mt);
+  const i = list ? list.findIndex(r => r.key === key) : -1;
+  if (i < 0) return;
+  list.splice(i, 1);
+  mt.needsUpdate = true;
+}
+const reworkKeys = mt => (reworked.get(mt) || []).map(r => r.key);
+// Last resort for a surface whose reworked shader will not build on this graphics chip: draw it as the plain
+// glTF material. Less refined, but a program that fails to link draws nothing at all (black, on a phone).
+function stripReworks(mt) {
+  const list = reworked.get(mt);
+  if (!list || !list.length) return false;
+  list.length = 0;
+  mt.needsUpdate = true;
+  return true;
+}
 function shadeCreases(mt) {
   if (!canFilm || !mt.isMeshStandardMaterial) return;
   rework(mt, 'creases', shader => {
@@ -700,10 +719,112 @@ function evenSheen(mt, share) {
         roughnessFactor = mix( uSheenMean, roughnessFactor, uSheenKeep );`);
   });
 }
-// After-rain puddles only allocate a half-res reflection buffer when toggled on,
-// so keep the weather control available on phones and laptops even without the full film pass.
+// After rain: the wet concrete shader is built up front on the film path, as it always was. Without film
+// (phones), the concrete keeps the dry shader that is known to build there until After rain is first switched
+// on; the wet one is then compiled and checked before it is shown, and put back if it does not build.
 const rain = (hasHdrTarget && typeof window.OronoRain === 'function')
-  ? OronoRain(THREE, { renderer, scene, rework, creaseShade }) : null;
+  ? OronoRain(THREE, { renderer, scene, rework, unrework, creaseShade, eager: canFilm }) : null;
+// ---- shader safety
+const shaderFailures = [];
+renderer.debug.onShaderError = (gl, program, vs, fs) => {
+  const clip = t => String(t || '').trim().slice(0, 4000);
+  const failure = { program: clip(gl.getProgramInfoLog(program)), vertex: clip(gl.getShaderInfoLog(vs)), fragment: clip(gl.getShaderInfoLog(fs)) };
+  shaderFailures.push(failure);
+  console.error('Orono: a shader did not build on this device', failure);
+  window.ParkDiag?.note('shader-error', failure);
+};
+// Materials on screen whose program failed to link. Reading LINK_STATUS waits for any compile in flight.
+function brokenMaterials() {
+  const gl = renderer.getContext(), out = [], seen = new Set();
+  scene.traverse(o => {
+    if (!o.isMesh) return;
+    for (const mt of [].concat(o.material)) {
+      if (!mt || seen.has(mt)) continue;
+      seen.add(mt);
+      const prog = renderer.properties.get(mt).currentProgram;
+      if (prog?.program && gl.getProgramParameter(prog.program, gl.LINK_STATUS) === false) out.push(mt);
+    }
+  });
+  return out;
+}
+let rainToggle = null;
+function rainUnavailable(reason) {
+  rain?.disarm();
+  toggles.rain = false;
+  rainToggle?.set(false);
+  const b = $('#psRain');
+  if (b) { b.disabled = true; b.title = 'After rain is not available on this device'; }
+  window.ParkDiag?.note('rain-unavailable', { reason });
+  needsRender = true;
+}
+// Check what is on screen; take After rain off first, then strip a failing surface back to its plain material.
+async function repairShaders(reason) {
+  for (let pass = 0; pass < 3; pass++) {
+    const bad = brokenMaterials();
+    if (!bad.length) return pass > 0;
+    window.ParkDiag?.note('broken-materials', { reason, pass, materials: bad.map(mt => ({ name: mt.name, patches: reworkKeys(mt) })) });
+    if (pass === 0 && rain?.armed && bad.some(mt => reworkKeys(mt).includes('rain'))) rainUnavailable(reason);
+    else bad.forEach(stripReworks);
+    shadowsDirty = true;
+    render();
+    await yieldMain();
+  }
+  return true;
+}
+// For ?diag=1: how each concrete surface was built, and what the finished picture shows where concrete is.
+function diagProbe() {
+  const gl = renderer.getContext();
+  const samplerTypes = new Set([gl.SAMPLER_2D, gl.SAMPLER_CUBE, gl.SAMPLER_3D, gl.SAMPLER_2D_SHADOW, gl.SAMPLER_2D_ARRAY]);
+  const surfaces = [], seen = new Set(), spots = [];
+  active?.root?.traverse(o => {
+    if (!o.isMesh) return;
+    for (const mt of [].concat(o.material)) {
+      if (!mt || !/^concrete_/.test(mt.name || '')) continue;
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      spots.push({ o, size: o.geometry.boundingBox.getSize(new V3()).lengthSq() });
+      if (seen.has(mt)) continue;
+      seen.add(mt);
+      const prog = renderer.properties.get(mt).currentProgram?.program;
+      let samplers = 0;
+      if (prog) for (let i = 0, n = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS); i < n; i++) {
+        const u = gl.getActiveUniform(prog, i);
+        if (u && samplerTypes.has(u.type)) samplers += u.size;
+      }
+      surfaces.push({ name: mt.name, patches: reworkKeys(mt), linked: prog ? gl.getProgramParameter(prog, gl.LINK_STATUS) : null, samplers });
+    }
+  });
+  spots.sort((a, b) => b.size - a.size);
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2()), p = new V3(), px = new Uint8Array(4), samples = [];
+  shadowsDirty = true;
+  render();
+  for (const { o } of spots.slice(0, 12)) {
+    o.geometry.boundingBox.getCenter(p).applyMatrix4(o.matrixWorld).project(persp);
+    if (Math.abs(p.x) > 0.98 || Math.abs(p.y) > 0.98 || p.z > 1) continue;
+    const x = Math.round((p.x + 1) / 2 * size.x), y = Math.round((p.y + 1) / 2 * size.y);
+    gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    samples.push({ mesh: o.name, x, y, rgba: [...px] });
+  }
+  return { tier: quality.tier, canFilm, film: !!film, rainArmed: !!rain?.armed, shaderFailures: shaderFailures.length,
+    programs: renderer.info.programs?.length, textures: renderer.info.memory.textures, surfaces, samples };
+}
+let rainArming = null;
+async function setRain(on) {
+  if (!rain) return;
+  if (on && !rain.armed) {
+    if (!rainArming) rainArming = (async () => {
+      const wet = new Set(rain.arm());
+      try { if (renderer.compileAsync) await renderer.compileAsync(scene, persp); } catch (_) {}
+      const bad = brokenMaterials().filter(mt => wet.has(mt));
+      if (bad.length) { rainUnavailable('wet shader did not build'); return false; }
+      window.ParkDiag?.note('rain-armed', { materials: wet.size });
+      return true;
+    })().finally(() => { rainArming = null; });
+    if (!(await rainArming)) return;
+  }
+  toggles.rain = (rainToggle ? rainToggle.on : on) && rain.armed;
+  needsRender = true;
+  if (toggles.rain && window.ParkDiag?.on) setTimeout(() => window.ParkDiag.ready(diagProbe), 800);
+}
 const finishes = OronoFinishes(THREE, {
   renderer, rework, sunDir, skyColour: SKY_COLOUR, canFilm, quality,
   onUpgrade({ grounds } = {}) {
@@ -901,11 +1022,22 @@ async function streamHiResTextures(modelsList) {
         const blob = await res.blob();
         const bmp = await decodeTextureBlob(blob, maxDim);
         const oldImages = new Set();
+        const sources = new Set();
         for (const tex of texSet) {
           if (tex.image && tex.image !== bmp) oldImages.add(tex.image);
+          sources.add(tex.source);
           tex.dispose();
           tex.image = bmp;
           tex.needsUpdate = true;
+        }
+        // glTF often shares one picture between textures (roughness and metalness read the same image). Those
+        // copies hold GPU storage sized for the old picture, and writing the larger one into it fails
+        // (INVALID_VALUE: offset overflows texture dimensions), so they are released and rebuilt too.
+        for (const m of modelsList) for (const mt of m.materials) {
+          for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
+            const t = mt[k];
+            if (t && !texSet.has(t) && sources.has(t.source)) t.dispose();
+          }
         }
         // Release replaced ImageBitmaps no longer referenced by any material texture.
         const stillUsed = new Set();
@@ -1375,6 +1507,7 @@ const TOGGLES = [
   ['grid', 'Ground grid (1 m squares)'], ['person', 'Person for scale (1.75 m)'], ['names', 'Part names on hover'],
 ];
 function applyToggle(k) {
+  if (k === 'rain') { setRain(toggles.rain); return; }
   if (k === 'film' && toggles.film) prepareFilm().then(() => { needsRender = true; });
   if (k === 'land') { ALL.forEach(updateLand); fitSun(); shadowsDirty = true; }
   if (k === 'shadows') { renderer.shadowMap.enabled = toggles.shadows; sun.castShadow = toggles.shadows; shadowsDirty = true; allMaterials().forEach(m => { m.needsUpdate = true; }); for (const m of ALL) if (m.land) m.land.material.needsUpdate = true; }
@@ -1666,7 +1799,9 @@ function frame(now) {
   if (viewer.tick && viewer.tick(now)) { shadowsDirty = true; needsRender = true; }   // a replay moving its rider (replay.js)
   const spin = quality.spinCrowns && now - lastCrownFrame >= 1000 / 24 && crowns.tick(now);
   if (spin) lastCrownFrame = now;
-  if (viewer.ready && (changed || needsRender || spin)) {
+  // While the wet shader is being built and checked, keep showing the last frame rather than draw with a
+  // program that may not have linked.
+  if (viewer.ready && !rainArming && (changed || needsRender || spin)) {
     const interactive = Boolean(changed && window.__parkPerf?.fullReady);
     needsRender = false;
     governor?.beginFrame();
@@ -2111,7 +2246,7 @@ function wireUI() {
   });
   if (rain) {
     $('#psRain').hidden = false;
-    MobParkShell.toggle($('#psRain'), null, on => { toggles.rain = on; needsRender = true; }, toggles.rain);
+    rainToggle = MobParkShell.toggle($('#psRain'), null, on => { setRain(on); }, toggles.rain);
   }
   MobParkShell.fullscreen($('#psFull'), () => resize());
 }
@@ -2193,6 +2328,7 @@ if (!loaded.length) {
     }
   }
   render();
+  await repairShaders('startup');
   window.__oronoPreview?.dismiss();
   status('');
   viewer.ready = true;
@@ -2206,9 +2342,12 @@ if (!loaded.length) {
       streamHiResTextures(loaded),
       upgradeFullSky(),
       mobileFinishesReady,
-    ]).then(() => {
+    ]).then(async () => {
       needsRender = true;
+      render();
+      await repairShaders('full');
       window.__parkPerf.fullReady = Math.round(performance.now());
+      window.ParkDiag?.ready(diagProbe);
       scheduleBvh(loaded.map(m => m.root));
     });
   } else {
@@ -2229,7 +2368,9 @@ if (!loaded.length) {
       }
       needsRender = true;
       render();
+      await repairShaders('full');
       window.__parkPerf.fullReady = Math.round(performance.now());
+      window.ParkDiag?.ready(diagProbe);
     });
     // Load the other builds in the background, so the Better data switch flips without a wait.
     setTimeout(async () => {

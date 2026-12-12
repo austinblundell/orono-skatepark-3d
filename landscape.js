@@ -412,16 +412,18 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
     grass(land.material);
     grass(turf.material);
   }
+  // The trees, leaf texture and grass noise all draw from one seeded random stream, so they must be made
+  // in this order (trees, then their leaf texture inside vegetation, then the field noise) for the park to
+  // grow the same crowns, tints and turf as it always has.
   function attach(land, turf, ground, grounds) {
-    trees = vegetation(ground, branches());
+    trees = vegetation(ground);
     shared.uField.value = fieldNoise();
     shared.uPaths.value = pavement();
     finishAttach(land, turf, grounds);
   }
   async function attachAsync(land, turf, ground, grounds, yieldFn) {
-    const branchTex = branches();
     if (yieldFn) await yieldFn();
-    trees = vegetation(ground, branchTex);
+    trees = vegetation(ground);
     if (yieldFn) await yieldFn();
     shared.uField.value = fieldNoise();
     shared.uPaths.value = pavement();
@@ -437,7 +439,10 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
     shared.uGrounds.value = tex;
   }
   function setSkyTex(tex) {
-    if (tex) shared.uPhoto.value = tex;
+    if (!tex) return;
+    shared.uPhoto.value = tex;
+    const detail = trees?.material?.uniforms?.textureDetail;
+    if (detail) detail.value = tex;   // bark is sampled from the sky photo too
   }
   return { attach, attachAsync, updateSun, setGrounds, setSkyTex, get foliage() { return trees; } };
 };
