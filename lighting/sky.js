@@ -33,8 +33,10 @@ window.ParkSky = (() => {
       sky*=mix(vec3(1.),vec3(1.63,1.09,.664),sunset);
       sky=mix(sky,haze,.27*(1.-smoothstep(.0,.19,elevation)));
       sky+=vec3(1.,.932,.792)*(1.-overcast)*(.12*exp(-sunAngle*8.)+6.*exp(-sunAngle*88.));
-      vec3 cloudNight=vec3(.009,.015,.033)*(.46+min(1.,radiance.g));
-      cloudNight+=vec3(.064,.048,.037)*exp(-elevation*9.)*(.82+.18*cos(az*5.));
+      float cloud=smoothstep(.31,1.32,radiance.g);
+      vec3 cloudNight=mix(vec3(.009,.019,.048),vec3(.039,.056,.088),cloud);
+      cloudNight*=.72+.18*cos(az-.95)+.35*exp(-elevation*3.6);
+      cloudNight+=vec3(.063,.048,.037)*exp(-elevation*10.2)*(.82+.18*cos(az*5.));
       sky=mix(sky,cloudNight,night);
       gl_FragColor=vec4(sky,1.);
       #include <tonemapping_fragment>
@@ -64,10 +66,10 @@ window.ParkSky = (() => {
       const key=id==='night'?'soft':id;
       const meta=ParkSolar[key]||ParkSolar.day;
       const view=skies[key]||skies.day;
-      u.skyData.value=view.texture;
+      u.skyData.value=id==='night'?skies.day.texture:view.texture;
       u.turn.value=meta.azimuth-Math.atan2(dir.z,dir.x);
-      u.sourceHeight.value=meta.elevation;
-      u.sunHeight.value=Math.asin(dir.y);
+      u.sourceHeight.value=id==='night'?ParkSolar.day.elevation:meta.elevation;
+      u.sunHeight.value=id==='night'?u.sourceHeight.value:Math.asin(dir.y);
       u.sunDirection.value.copy(dir);
       u.lateLight.value=Number(id==='late');
       u.overcast.value=Number(key==='soft');

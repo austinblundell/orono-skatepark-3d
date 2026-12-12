@@ -13,7 +13,7 @@ window.HeritageDaylight = (() => {
     },
     night: {
       dir: [.28, 1.48, -.55], colour: 0xa3b7ed, power: .036,
-      sky: 0x9abaff, ground: 0x727496, fill: .127, env: .048, exposure: 1.15,
+      sky: 0x9abaff, ground: 0x727496, fill: .122, env: .044, exposure: 1.18,
     },
     soft: {
       dir: [.28, 1.48, -.55], colour: 0xfff6ea, power: .39,
@@ -85,6 +85,8 @@ window.HeritageDaylight = (() => {
     const meshes = atlas.bind(model);
     renderer.toneMapping = T.ACESFilmicToneMapping;
     const landscape=HeritageGrounds.install(T,scene,meshes,grounds,uniforms);
+    landscape.mirrors=HeritageMirrors.create(T,renderer,scene);
+    Object.assign(maps,landscape.mirrors.uniforms);
     landscape.lights=HeritageRain.glow(T);
     scene.add(landscape.lights);
     for (const mesh of meshes) {
@@ -106,7 +108,7 @@ window.HeritageDaylight = (() => {
         ...layer,
         key:'heritage/'+kind+(m.name.startsWith('Lighting · opal')?'/lens':''), transfer:surface ? atlas.illumination : null,
         uniforms:{...uniforms,...maps,groundShade:grounds.groundShade,turfMap:grounds.turfMap},
-        declarations:'uniform float lateSun, diffuseSky;'+ParkFinish.declarations+HeritageGrounds.declarations+HeritageRain.declarations,
+        declarations:'uniform float lateSun, diffuseSky;'+ParkFinish.declarations+HeritageGrounds.declarations+HeritageRain.declarations+HeritageMirrors.uniformGLSL,
         lighting:(surface ? lighting : '')+(scenery?.lighting||'')+flood, film
       });
     }

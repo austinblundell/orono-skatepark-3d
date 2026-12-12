@@ -16,6 +16,7 @@
     ground: ['East deck', [21.6,2.55,4.78], [11.58,1,4.13], 46],
     corner: ['At the deep end', [-42.35,2.52,9.7], [-35.3,.4,8.7], 53],
     along: ['Along the plaza', [-21,2.1,-1], [-.4,.38,.6], 49],
+    rollout: ['Pyramid roll-out', [3.16,.636,6.31], [-8,1.55,1.53], 62],
     plaza: ['Central plaza', world(685, 332.7, 480), world(875, 324.4, 332), 47],
     bowl: ['West bowl', world(488, 335.0, 570), world(366, 324.1, 419), 48],
     east: ['East court', world(1168, 333.1, 477), world(1347, 325.0, 258), 49],
@@ -136,8 +137,12 @@
   }
   // On the photo side of the aerial wipe, the same lit meshes render over the survey image.
   // Both passes share the camera and the WebGL context, including on phones.
+  function reflectWetGround(cam) {
+    landscape?.mirrors?.update(cam, light === 'night' && mode !== 'aerial', prefersPhone.matches);
+  }
   function renderScene() {
     const cam = activeCamera(), photo = $('photo');
+    reflectWetGround(cam);
     const split = mode === 'aerial' && !photo.hidden && photo.complete && photo.naturalWidth
       ? Math.round(viewWidth * Number($('wipe').value) / 100) : 0;
     if (split) {
@@ -558,6 +563,7 @@
     $('map').addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       contextLost = true;
+      landscape?.mirrors?.clear();
       clearTimeout(spinTimer);
       markers.spin(0, false);
       $('loading').hidden = false;

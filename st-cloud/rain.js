@@ -24,7 +24,7 @@ window.HeritageRain = (() => {
         float G=.5/max(.0001,nl*sqrt(nv*nv*(1.-a2)+a2)+nv*sqrt(nl*nl*(1.-a2)+a2));
         vec3 F=f0+(1.-f0)*pow(1.-vh,5.);
         float t=float(i);
-        vec3 tint=mix(vec3(1.,.887,.697),vec3(.822,.926,1.),.34+.34*cos(t*8.1));
+        vec3 tint=mix(vec3(1.,.814,.57),vec3(.654,.871,1.),.45+.425*cos(t*8.1));
         spec+=tint*nl*strength*F*D*G;
       }
       return spec;
@@ -37,17 +37,21 @@ window.HeritageRain = (() => {
       vec2 grade=parkPosition.xz;
       vec3 spots=texture2D(ageing,mat2(.13,.029,-.029,.13)*grade).rgb-.5;
       vec3 spots2=texture2D(ageing,grade*.017).rgb-.5;
-      float filmNoise=.876*spots.g+.56*spots2.g+.18*grit.r+.134*grit.b+.088*grit.g;
+      vec2 run=mat2(.058,-.021,.021,.058)*grade;
+      float filmNoise=1.185*(texture2D(ageing,run*.71+.5).g-.5)+
+        .459*spots.g+.574*spots2.g+.063*grit.r+.051*grit.b+.06*grit.g;
       float level=smoothstep(.982,.9985,Npark.y);
-      wet=clamp(.56+filmNoise*2.36+level*.11,.18,1.);
-      pool=level*smoothstep(.024,.082,filmNoise);
-      diffuseColor.rgb*=mix(vec3(.744,.773,.814),vec3(.302,.329,.354),wet);
+      wet=clamp(.68+filmNoise*.91+level*.088,.37,1.);
+      float width=max(.014,fwidth(filmNoise)*.78);
+      pool=level*smoothstep(.011-width,.011+width,filmNoise);
+      diffuseColor.rgb*=mix(vec3(.651,.699,.777),vec3(.369,.398,.457),wet);
+      diffuseColor.rgb*=1.-.193*pool;
     }
   `;
   const finish=`
     if(afterDark>.5){
       roughnessFactor=mix(roughnessFactor,clamp(.294+.158*grit.r,.21,.34),wet);
-      roughnessFactor=mix(roughnessFactor,.084,pool);
+      roughnessFactor=mix(roughnessFactor,.096,pool);
     }
   `;
   const normal=`
@@ -87,7 +91,7 @@ window.HeritageRain = (() => {
       layer.finish+=finish;
       layer.normals+=normal;
     }
-    return illumination+(gloss?highlights:'')+(ground?wetSky:'')+
+    return illumination+(gloss?highlights:'')+(ground?wetSky+HeritageMirrors.mixGLSL:'')+
       (lens?'totalEmissiveRadiance+=vec3(9.7,9.3,8.12);':'')+'}';
   }
   function glow(T){
