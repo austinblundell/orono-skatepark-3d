@@ -58,7 +58,7 @@
     park: DATA.parks.find(p => p.id === query.get('park')) || DATA.parks[0],
     crown: null, record: null, clips: [], clipState: 'loading',
     lib: null, Pin: null, map: null, pins: new Map(), models: new Map(),
-    look: store.get('mob:g3d:look', 'badge'),          // 'badge' = flat crown art, 'model' = 3D crowns
+    look: store.get('mob:g3d:look', 'model'),          // 'badge' = flat crown art, 'model' = 3D crowns
     names: false, placing: false, draft: null, draftPin: null, orbit: false, problems: [],
     shared: [], sharedState: 'loading', flagged: new Set(),
   };
@@ -212,21 +212,30 @@
       el('div', { class: 'actions' }, el('button', { class: 'btn gold' }, 'Share with everyone')), note);
   }
 
-  async function loadClips() {
-    try {
-      const reply = await fetch(QUEUE, { cache: 'no-store', credentials: 'omit' });
-      if (!reply.ok) throw Error(reply.status);
-      state.clips = (await reply.json()).scores || [];
-      state.clipState = 'ok';
-    } catch { state.clipState = 'down'; }
+  // Reuse the upload forms' feed on first load and after posting or removing a clip.
+  window.addEventListener('orono-clip-scores', event => {
+    if (!Array.isArray(event.detail)) return;
+    const previous = state.record;
+    state.clips = event.detail;
+    state.clipState = 'ok';
     renderAll();
-    if (state.map) drawCrowns();                         // the record crown may have changed hands
+    if (state.map && previous !== state.record) drawCrowns();
+  });
+  async function loadClips() {
+    const scores = await window.MobCrownClips.sync(true);
+    if (!scores) { state.clipState = 'down'; renderAll(); }
   }
 
   // ---------- the panel ----------
   function renderAll() {
     const park = state.park;
     state.record = recordHolder(park);
+    const toggle = $('#psCrowns');
+    toggle.disabled = !state.map || !crownsOf(park).length;
+    toggle.setAttribute('aria-pressed', String(!toggle.disabled && !state.hideCrowns));
+    toggle.title = !state.map || state.sharedState === 'loading' ? 'Loading park crowns'
+      : state.sharedState === 'down' ? 'Community crowns unavailable'
+      : toggle.disabled ? 'No crowns here yet' : 'Show or hide crowns';
     $('#pickName').textContent = park.name;
     $('#pickTown').textContent = park.town.split(',')[0];
     if (!$('#pickMenu').hidden) renderPicker();
@@ -357,7 +366,12 @@
         el('span', { class: 'chips' }, clips ? el('span', { class: 'c' }, plural(clips, 'clip')) : null,
           photos ? el('span', { class: 'p' }, plural(photos, 'photo')) : null));
     }));
-    if (!all.length) $('#crownList').append(el('p', { class: 'empty-crowns' }, 'No crowns here yet. Use “+ Add a crown” and click the spot on the map.'));
+    if (state.sharedState === 'down') {
+      $('#crownList').append(el('button', { class: 'btn', type: 'button', onclick: loadShared }, 'Couldn’t load community crowns. Retry'));
+    } else if (!all.length) {
+      $('#crownList').append(el('p', { class: 'empty-crowns' }, state.sharedState === 'loading' ? 'Loading crowns…'
+        : 'No crowns here yet. Choose “+ Add a crown” and tap the obstacle on the map.'));
+    }
   }
 
   function renderBoard() {
@@ -384,7 +398,7 @@
           crown.shared ? el('button', {class: 'btn', type: 'button', onclick: e => deleteShared(crown, e.currentTarget)}, 'Remove crown') : null) : null,
         crown.shared ? flagBox(crown) : null),
       el('div', { class: 'section' }, el('p', { class: 'kicker' }, 'Clips · ' + clips.length), clipForm(park, crown),
-        clips.length ? clips.map(clipCard) : (empty => empty && el('p', { class: 'empty' }, empty))(crown.custom ? 'Clips open once a crown is on the shared map.' : crown.shared ? null : noClips)),
+        clips.length ? clips.map(clipCard) : (empty => empty && el('p', { class: 'empty' }, empty))(crown.custom ? 'Clips open once a crown is on the shared map.' : noClips)),
       el('div', { class: 'section' }, el('p', { class: 'kicker' }, 'Photos · ' + photos.length),
         photos.length ? photos.map(photo => shot(photo, crown.id, false)) : null));
     $('#scroll').scrollTop = 0;
@@ -393,13 +407,13 @@
   function clipCard(clip, i) {
     return el('article', { class: 'clip' },
       el('div', { class: 'clip-head' }, el('strong', {}, '#' + (i + 1) + ' ' + clip.skater),
-        el('span', {}, clip.points.toLocaleString('en-US') + ' pts')),
+        el('span', {}, clip.points == null ? 'Unscored' : clip.points.toLocaleString('en-US') + ' pts')),
       el('p', {}, clip.trick, clip.provisional ? el('em', {}, ' · provisional, awaiting votes') : null,
         clip.note ? el('em', {}, ' · ' + clip.note) : null),
       el('video', { controls: true, playsinline: true, preload: 'metadata', src: clip.video + '#t=0.1',
         'aria-label': clip.trick + ' by ' + clip.skater }),
       // Remove my clip / Flag this clip (crowns/crown-clips.js).
-      clip.id && window.MobCrownClips ? window.MobCrownClips.actions(clip.id, { linkClass: 'btn', onChanged: loadClips }) : null);
+      clip.id && window.MobCrownClips ? window.MobCrownClips.actions(clip.id, { linkClass: 'btn' }) : null);
   }
 
   // A rider photo with crowns drawn where the obstacles are. `large` shows every crown in the picture.
@@ -471,6 +485,8 @@
   function openCrown(id, fly) {
     const crown = crownsOf(state.park).find(c => c.id === id);
     if (!crown) return;
+    // In fullscreen the board is outside the visible grid.
+    if (document.body.classList.contains('map-full')) fullscreen(false);
     state.crown = crown;
     setPlacing(false);
     setUrl(); renderAll(); paintCrowns();
@@ -574,23 +590,17 @@
     const lib = state.lib = await google.maps.importLibrary('maps3d');
     if (!lib.Map3DElement) throw Error('Google did not send its 3D map to this browser.');
     try { state.Pin = (await google.maps.importLibrary('marker')).PinElement; } catch {}
-    const map = state.map = new lib.Map3DElement({ ...camera(state.park, null), mode: 'SATELLITE' });
+    const map = state.map = new lib.Map3DElement({ ...camera(state.park, null), mode: 'SATELLITE', maxTilt: 82, gestureHandling: 'GREEDY' });
     map.addEventListener('gmp-click', mapClicked);
     map.addEventListener('gmp-error', e => state.problems.push('map: ' + (e.message || e.type)));
     map.addEventListener('gmp-steadychange', e => { if (e.isSteady) window.g3dSteady = true; });
-    let queued = false;
-    map.addEventListener('gmp-rangechange', () => {        // crowns shrink a little as the camera pulls back
-      if (queued) return;
-      queued = true;
-      requestAnimationFrame(() => { queued = false; paintCrowns(); });
-    });
+    map.addEventListener('gmp-rangechange', schedulePaint);
     map.addEventListener('gmp-animationend', () => { if (state.orbit) { state.orbit = false; $('#orbit').setAttribute('aria-pressed', 'false'); } });
     $('#mapHost').append(map);
     $('#tools').hidden = false;
     $('#look').setAttribute('aria-pressed', String(state.look === 'model'));
     drawCrowns();
     renderAll();
-    requestAnimationFrame(spin);
     window.g3dStarted = true;
     if (query.get('add')) setPlacing(true);         // "Add crowns" on the skatepark map
   }
@@ -619,7 +629,7 @@
   function addPin(crown) {
     const lib = state.lib;
     // With 3D crowns the tap area sits over the floating crown instead of on the ground.
-    const asModel = state.look === 'model' && !crown.custom;
+    const asModel = state.look === 'model' && !crown.custom && !query.get('pins');
     const position = { lat: crown.lat, lng: crown.lng, altitude: asModel ? 0.7 : 0.05 };
     const open = () => { state.pinClick = performance.now(); if (!state.placing) openCrown(crown.id, false); };
     let node, parts = null;
@@ -646,30 +656,56 @@
     } catch (e) { state.problems.push('pin ' + crown.id + ': ' + e.message); }
   }
 
-  function addModel(crown) {
+  // Keep the interactive badge until the model file is available. A late download
+  // must never re-add a crown after a park switch, deletion or visibility change.
+  const meshes = new Map();
+  let drawRevision = 0;
+  async function addModel(crown, revision) {
     const lib = state.lib, Model = lib.Model3DInteractiveElement || lib.Model3DElement;
-    if (!Model) return state.problems.push('model: this Google version has no 3D model element');
+    if (!Model) return;
+    const kind = kindOf(crown) === 'imperial' ? 'imperial' : 'gold';
     try {
-      const kind = kindOf(crown) === 'imperial' ? 'imperial' : 'gold';
+      const src = new URL('models/crown-' + kind + '.glb', location.href).href;
+      if (!meshes.has(src)) meshes.set(src, fetch(src, {cache: 'force-cache'}).then(async response => {
+        if (!response.ok) throw Error('Crown file unavailable');
+        const bytes = new DataView(await response.arrayBuffer());
+        if (bytes.getUint32(0) !== 0x676c5446) throw Error('Invalid crown file');
+      }).catch(error => { meshes.delete(src); throw error; }));
+      await meshes.get(src);
+      if (revision !== drawRevision) return;
       const height = DATA.crownSize[kind][1], scale = modelScale();
       const node = new Model({
-        src: new URL('models/crown-' + kind + '.glb', location.href).href,
-        position: { lat: crown.lat, lng: crown.lng, altitude: hover(height, scale) },
+        src, position: { lat: crown.lat, lng: crown.lng, altitude: hover(height, scale) },
         altitudeMode: 'RELATIVE_TO_MESH', orientation: { heading: 0, tilt: tiltOf(), roll: 0 }, scale,
       });
       node.addEventListener('gmp-click', () => { state.pinClick = performance.now(); if (!state.placing) openCrown(crown.id, false); });
+      const fallback = () => {
+        if (state.models.get(crown.id)?.node !== node) return;
+        node.remove();
+        state.models.delete(crown.id);
+        paintCrowns();
+      };
+      node.addEventListener('error', fallback);
+      node.addEventListener('gmp-error', fallback);
       state.map.append(node);
       state.models.set(crown.id, { node, crown, height });
+      schedulePaint();
+      startSpin();
     } catch (e) { state.problems.push('model ' + crown.id + ': ' + e.message); }
+  }
+  let paintFrame = 0;
+  function schedulePaint() {
+    if (!paintFrame) paintFrame = requestAnimationFrame(() => { paintFrame = 0; paintCrowns(); });
   }
 
   function drawCrowns() {
+    drawRevision++;
     for (const { node } of state.pins.values()) node.remove();
     for (const { node } of state.models.values()) node.remove();
     state.pins.clear(); state.models.clear();
     for (const crown of state.hideCrowns ? [] : crownsOf(state.park)) {
       addPin(crown);
-      if (state.look === 'model' && !crown.custom) addModel(crown);
+      if (state.look === 'model' && !crown.custom && !query.get('pins')) addModel(crown, drawRevision);
     }
     paintCrowns();
   }
@@ -685,7 +721,9 @@
       const asModel = state.look === 'model' && state.models.has(crown.id);
       parts.img.src = art(kindOf(crown));
       parts.img.style.visibility = asModel ? 'hidden' : 'visible';      // hidden art still takes taps for the 3D crown
-      parts.stem.style.display = parts.dot.style.display = asModel ? 'none' : 'block';
+      parts.stem.style.display = asModel ? 'none' : 'block';
+      // Keep a visible anchor even when Google's renderer cannot draw a valid model.
+      parts.dot.style.display = 'block';
       parts.img.style.width = (asModel ? Math.max(size, 38) : Math.round(size * (chosen ? 1.45 : 1))) + 'px';
       parts.name.style.display = chosen || state.names ? 'block' : 'none';
     }
@@ -695,13 +733,21 @@
       node.position = { lat: crown.lat, lng: crown.lng, altitude: hover(height, scale) };
     }
   }
-  function spin(time) {
-    if (state.models.size && !query.get('still')) {
-      const heading = (time / 1000 * 42) % 360, tilt = tiltOf();
-      for (const { node } of state.models.values()) node.orientation = { heading, tilt, roll: 0 };
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let spinFrame = 0;
+  function startSpin() {
+    if (!spinFrame && state.models.size && !query.get('still') && !reducedMotion.matches && !document.hidden) {
+      spinFrame = requestAnimationFrame(spin);
     }
-    requestAnimationFrame(spin);
   }
+  function spin(time) {
+    spinFrame = 0;
+    const heading = (time / 1000 * 42) % 360, tilt = tiltOf();
+    for (const { node } of state.models.values()) node.orientation = { heading, tilt, roll: 0 };
+    startSpin();
+  }
+  reducedMotion.addEventListener('change', startSpin);
+  document.addEventListener('visibilitychange', startSpin);
   function toggleLook() {
     state.look = state.look === 'model' ? 'badge' : 'model';
     store.set('mob:g3d:look', state.look);
@@ -855,7 +901,7 @@
   // Labels (crown names), Crowns and Fullscreen on the map (crowns/park-shell.js).
   MobParkShell.toggle($('#names'), null, on => { state.names = on; if (state.map) paintCrowns(); }, false);
   MobParkShell.toggle($('#psCrowns'), 'mob:park:crowns', on => { state.hideCrowns = !on; if (state.map) drawCrowns(); });
-  MobParkShell.fullscreen($('#psFull'), () => { if (state.map) paintCrowns(); });
+  const fullscreen = MobParkShell.fullscreen($('#psFull'), () => { if (state.map) paintCrowns(); });
   $('#lbClose').onclick = () => $('#lightbox').close();
   $('#lightbox').addEventListener('click', e => { if (e.target === $('#lightbox')) $('#lightbox').close(); });
 
@@ -863,7 +909,6 @@
   renderAll();
   loadClips();
   loadPickerData();
-  window.MobCrownClips?.sync(true);           // pending-review counts on the upload forms
   loadShared();
   const key = query.get('nokey') ? '' : store.get(KEY, '') || window.MOB_GOOGLE_KEY || '';
   if (!key) ask();
