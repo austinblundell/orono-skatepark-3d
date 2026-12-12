@@ -156,7 +156,7 @@ dialog.mob-clip-pick::backdrop{background:#0d0e0c99}
     const wrap = el('div', {class: 'mob-park-actions'});
     const addButton = el('button', {type: 'button', class: addClass, onclick: () => add()}, '+ Add a crown');
     const upload = el('button', {type: 'button', class: buttonClass, 'aria-haspopup': 'dialog', onclick: () => pick()}, 'Upload a clip');
-    const vote = el('a', {class: voteClass, href: voteURL}, 'Vote');
+    const vote = el('a', {class: voteClass, href: voteURL, title: 'Compare clips from all parks'}, 'Vote on clips');
     wrap.append(addButton, upload, vote);
     container.append(wrap);
     const dialog = el('dialog', {class: 'mob-clip-pick', 'aria-labelledby': 'mob-pick-title'});
@@ -165,7 +165,8 @@ dialog.mob-clip-pick::backdrop{background:#0d0e0c99}
       el('button', {type: 'button', 'aria-label': 'Close', onclick: () => dialog.close()}, '×')), body);
     dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });
     document.body.append(dialog);
-    function pick() {
+    function pick(uploading = true) {
+      dialog.querySelector('h2').textContent = uploading ? 'Upload a clip' : 'Crowns & clips';
       const all = crowns();
       const search = el('input', {type: 'search', placeholder: 'Find a crown', 'aria-label': 'Find a crown'});
       const rows = el('div');
@@ -175,7 +176,8 @@ dialog.mob-clip-pick::backdrop{background:#0d0e0c99}
           el('button', {type: 'button', class: 'mob-pick-row', onclick: () => {
             dialog.close();
             open(c.spot);
-            // Open the phone's file picker straight away: this click still counts as the rider's tap.
+            if (!uploading) return;
+            // Open the file picker while the browser still recognizes the rider’s tap.
             const input = [...document.querySelectorAll('.crown-clip-box input[type=file]')].find(i => i.getClientRects().length);
             input?.click();
           }}, c.name, c.detail ? el('small', {}, c.detail) : null)));
@@ -183,7 +185,7 @@ dialog.mob-clip-pick::backdrop{background:#0d0e0c99}
       search.oninput = draw;
       draw();
       body.replaceChildren(...(all.length
-        ? [el('p', {}, 'Which crown is your clip from? Clips are 30 seconds and 50 MB at most, and they go live as soon as they upload.'),
+        ? [uploading && el('p', {}, 'Which crown is your clip from? Clips are 30 seconds and 50 MB at most, and they go live as soon as they upload.'),
           all.length > 6 ? search : null, rows].filter(Boolean)
         : [el('p', {}, 'No crowns at this park yet. Add one for the obstacle first, then upload your clip to it.'),
           el('button', {type: 'button', class: 'mob-pick-add', onclick: () => { dialog.close(); add(); }}, '+ Add a crown')]));

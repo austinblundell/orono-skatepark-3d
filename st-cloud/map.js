@@ -490,7 +490,8 @@
     controls.dampingFactor = 0.14;
     controls.minDistance = 0.26;
     controls.maxDistance = 215;
-    controls.maxPolarAngle = Math.PI * 0.492;
+    controls.maxPolarAngle = Math.PI * 0.46;
+    controls.screenSpacePanning = false;
     controls.target.set(0, 0.4, 0);
     controls.addEventListener('change', draw);
     controls.addEventListener('start', () => {
@@ -531,7 +532,7 @@
             new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip')),
           ).arrayBuffer()
         : packed.buffer;
-    $('load-text').textContent = 'Preparing surfaces…';
+    $('load-text').textContent = 'Drawing Heritage Park…';
     [gltf] = await Promise.all([loader.parseAsync(buffer, ''), envPromise, skyPromise]);
     model = gltf.scene;
     scene.add(model);

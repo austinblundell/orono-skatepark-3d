@@ -168,6 +168,8 @@ label.tog input { accent-color: var(--accent); margin: 0; }
   .parkpick { padding-left: 4px; }
 }
 </style>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="preload" as="fetch" href="park.glb" crossorigin>
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.165.0/build/three.module.js",
@@ -176,16 +178,19 @@ label.tog input { accent-color: var(--accent); margin: 0; }
 } }
 </script>
 <link rel="stylesheet" href="crowns/crowns.css?v=card1">
-<link rel="stylesheet" href="crowns/park-shell.css?v=1">
+<link rel="stylesheet" href="crowns/park-shell.css?v=browse2">
 <style>
 /* The park page look (crowns/park-shell.css) over the viewer's own styles. */
 #app { grid-template-rows: auto auto minmax(0, 1fr); }
 html, body { background: #f7f6f1; }
-#side, #help, .ps-gone, #parkCrowns { display: none !important; }
+#side, #help, .ps-gone { display: none !important; }
 #park-bar > .btn { order: 2; display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; border: 1px solid #d7d9d0; border-radius: 7px; background: none; color: #202b28; font: 570 13px Archivo, "Helvetica Neue", Arial, sans-serif; white-space: nowrap; }
 #park-bar > .btn:hover { background: #eaece4; }
 #park-bar > .btn.on { background: #2b4139; border-color: #2b4139; color: #fff; }
-@media (max-width: 650px) { #park-bar > .btn { min-height: 30px; padding: 0 8px; font-size: 11px; } }
+@media (max-width: 650px) {
+  #park-bar { flex-wrap: wrap; height: auto; padding-block: 5px; }
+  #park-bar > .btn { min-height: 30px; padding: 0 8px; font-size: 12px; }
+}
 #loading { background: #eeeee6; color: #5e6963; font-family: Archivo, "Helvetica Neue", Arial, sans-serif; }
 #stage.crowns-off #crownLayer { display: none !important; }
 #stage.labels-on .crown-target::after { display: block; }
@@ -198,8 +203,9 @@ body.map-full #app { grid-template-rows: 0 0 minmax(0, 1fr); }
     <div><p class="place">Elk River, MN · Unofficial map</p>
       <div class="ps-title"><h1>Orono Park Skate Park</h1><span aria-hidden="true">▾</span>
         <select id="parkPick" aria-label="Switch skatepark" title="Switch skatepark" autocomplete="off"></select></div></div>
+    <a class="ps-action map-link" href="./">‹ Map</a>
     <div class="ps-actions">
-      <!-- 2026-12-11 (user): the page shows only the replays here. The model panel, Overview, Park crowns, Measure,
+      <!-- 2026-12-11 (user): the page shows only the replays here. The model panel, Overview, Measure,
            Photos, Save PNG and the model switches stay in the code, hidden. Replay buttons go after #measureBtn. -->
       <span id="sub" hidden></span>
       <button id="sideToggle" class="btn on" hidden title="Show or hide the model panel">☰</button>
@@ -207,7 +213,6 @@ body.map-full #app { grid-template-rows: 0 0 minmax(0, 1fr); }
       <div id="tabs" class="seg" hidden></div>
       <button id="gridBtn" class="btn" hidden>2×2</button>
       <button id="overviewBtn" class="btn on ps-gone" data-view="overview" title="Frame the whole park (O)">Overview</button>
-      <button id="parkCrowns" class="btn" type="button" aria-haspopup="dialog" hidden>Park crowns</button>
       <button id="photosBtn" hidden class="btn">Photos</button>
       <button id="pngBtn" class="btn ps-gone" title="Save this view as a PNG">Save PNG</button>
     </div>
@@ -248,7 +253,8 @@ body.map-full #app { grid-template-rows: 0 0 minmax(0, 1fr); }
           <div class="row"><b>Measuring</b><span class="spacer"></span><button class="btn small" id="measClear">Clear</button><button class="btn small" id="measDone">Done</button></div>
         </div>
       </div>
-      <div id="loading">Loading…</div>
+      <div id="loading" role="status">Loading Orono Park…</div>
+      <button id="parkCrowns" class="ps-group browse" type="button" aria-haspopup="dialog" hidden>Crowns &amp; clips</button>
       <!-- 2026-12-11 (user): Labels shows only at 3rd Lair; this switch (crown names) stays in the code, hidden and off. -->
       <div class="ps-tools" hidden><div class="ps-group"><button class="ps-tool" id="psLabels" aria-pressed="false" title="Show crown names">Labels<span class="ps-switch" aria-hidden="true"></span></button></div></div>
       <div class="ps-bottom"><div class="ps-group"><button class="ps-tool" id="psCrowns" aria-pressed="true" title="Show or hide crowns">Crowns<span class="ps-switch" aria-hidden="true"></span></button><button class="ps-tool ps-icon" id="psFull" aria-pressed="false" aria-label="Fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/></svg></button></div></div>
@@ -266,11 +272,11 @@ body.map-full #app { grid-template-rows: 0 0 minmax(0, 1fr); }
 <script src="crowns/meshes.js"></script>
 <script src="crowns/models.js"></script>
 <script src="crowns/crown-records.js"></script>
-<script src="crowns/rider-crowns.js?v=card1"></script>
+<script src="crowns/rider-crowns.js?v=browse2"></script>
 <script src="crowns/crown-suggestions.js?v=rider2"></script>
 <script src="crowns/crown-clips.js?v=flag1"></script>
 <script src="crowns/park-shell.js?v=1"></script>
-<script src="crowns/park-crowns.js?v=card1"></script>
+<script src="crowns/park-crowns.js?v=browse2"></script>
 <script src="sky.js"></script>
 <script>window.PARK_DATA = {"astra-6.2-max-textured": {"url": "park.glb", "bytes": 53460088, "notes": "Orono Park Skate Park in Elk River, Minnesota. Dimensions are in metres. The tree panorama uses Autumn Park from Poly Haven (CC0)."}}</script>
 <script>
@@ -668,7 +674,11 @@ function ensureLoaded(m) {
 }
 
 async function loadModel(m) {
-  const gltf = await loader.loadAsync(m.data.url);
+  const gltf = await loader.loadAsync(m.data.url, event => {
+    if (viewer.ready || !m.data.bytes) return;
+    const percent = Math.min(100, Math.round(100 * event.loaded / m.data.bytes));
+    status(percent < 100 ? 'Loading Orono Park… ' + percent + '%' : 'Drawing Orono Park…');
+  });
   const root = gltf.scene || (gltf.scenes && gltf.scenes[0]);
   if (!root) throw new Error('the glTF has no scene');
   m.root = root;
@@ -906,7 +916,7 @@ function buildLand(m) {
 // ---------------------------------------------------------------- cameras and controls
 const persp = new THREE.PerspectiveCamera(50, 1, 0.05, 6000);
 const controls = new OrbitControls(persp, canvas);
-Object.assign(controls, { enableDamping: true, dampingFactor: 0.09, screenSpacePanning: true, zoomToCursor: true, minDistance: 0.3, maxDistance: 3000 });
+Object.assign(controls, { enableDamping: true, dampingFactor: 0.09, screenSpacePanning: false, maxPolarAngle: Math.PI * 0.46, zoomToCursor: true, minDistance: 0.3, maxDistance: 3000 });
 function stageSize() { return { W: stage.clientWidth, H: stage.clientHeight }; }
 function gridDims(n, W = stageSize().W || 1400, H = stageSize().H || 900) {
   if (n <= 1) return { cols: 1, rows: 1 };
@@ -1353,6 +1363,13 @@ function frame(now) {
   requestAnimationFrame(frame);
   const animating = stepTween(now);
   const changed = controls.update() || animating;
+  // Zoom-to-cursor can move the pivot below the riding surface, even with a tilt limit.
+  if (viewer.ready && !viewer.replay?.state.open && persp.position.y < 0.25) {
+    const lift = 0.25 - persp.position.y;
+    controls.target.y += lift;
+    persp.position.y += lift;
+    needsRender = true;
+  }
   if (viewer.tick && viewer.tick(now)) needsRender = true;   // a replay moving its rider (replay.js)
   const spin = now - lastCrownFrame >= 1000 / 24 && crowns.tick(now);
   if (spin) lastCrownFrame = now;
