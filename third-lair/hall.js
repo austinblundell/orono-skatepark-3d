@@ -287,5 +287,5 @@ window.SkateHall = (() => {
       lid.visible=y<7.12;
     };
   }
-  return {create};
+  return {create,boundaries};
 })();

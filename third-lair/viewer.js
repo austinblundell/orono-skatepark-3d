@@ -754,7 +754,9 @@
     renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1;
     renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
     scene=new T.Scene();scene.background=new T.Color(0xe4e3db);
-    surroundings();mapCamera=new T.OrthographicCamera(-1,1,1,-1,.08,420);
+    surroundings();
+    const exterior=SkateYard.load(T,scene,renderer).catch(error=>{console.warn('Yard lighting unavailable',error);return null;});
+    mapCamera=new T.OrthographicCamera(-1,1,1,-1,.08,420);
     videoCamera=new T.PerspectiveCamera(45,1,.025,420);camera=mapCamera;
     controls=new T.OrbitControls(camera,mapSurface);controls.enableDamping=false;controls.screenSpacePanning=true;
     controls.minZoom=.45;controls.maxZoom=32;controls.zoomSpeed=1.17;
@@ -771,9 +773,9 @@
     showSetup(streetSetup);
     for(const child of [...map.children])if(child.isLight||child.isCamera)child.removeFromParent();
     cacheGeometry();await loadFinishes(gltf);
-    const atlas=await lighting;
+    const [atlas,yard]=await Promise.all([lighting,exterior]);
     if(atlas){
-      try { atmosphere=WorkshopLight.install(T,scene,renderer,map,light,sky,bounce,ground,atlas); }
+      try { atmosphere=WorkshopLight.install(T,scene,renderer,map,light,sky,bounce,ground,atlas,yard); }
       catch (error) { console.warn("Using standard lighting",error); }
     }
     atmosphere?.setLayout(streetSetup,matchedPlacement);

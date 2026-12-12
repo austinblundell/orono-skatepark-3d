@@ -2,6 +2,37 @@
 window.WorkshopLight = (() => {
   'use strict';
   const openings = `
+    uniform float inRoom;
+    uniform vec4 bounds;
+    // Approximate the solid angle of a rectangular emitter as seen by a
+    // glossy lobe. Keep energy bounded as the highlight gets broader.
+    float emitter(vec2 pos, vec2 size, float blur){
+      vec2 w=size+blur;
+      vec2 b=pos/w;
+      vec2 energy=min(vec2(1.),1.46*size/w);
+      return exp(-1.22*dot(b,b))*energy.x*energy.y;
+    }
+    vec3 roomLight(vec3 p,vec3 r,float roughness){
+      vec2 hit=(mix(bounds.xz,bounds.yw,step(vec2(0.),r.xz))-p.xz)/max(abs(r.xz),vec2(.0001))*sign(r.xz);
+      float wall=max(.05,min(hit.x,hit.y));
+      float k=max(.010,roughness*roughness*.76);
+      float cosY=max(.002,r.y);
+      float toRoof=(9.45-p.y)/cosY;
+      float toLamp=(7.34-p.y)/cosY;
+      vec2 cell=mod(p.xz+r.xz*toRoof-vec2(.5,1.2),vec2(8.,6.9))-vec2(4.,3.45);
+      vec2 box=mod(p.xz+r.xz*toLamp,vec2(6.4,5.6))-vec2(3.2,2.8);
+      float roof=emitter(cell,vec2(2.52,1.32),toRoof*k);
+      float bulb=emitter(box,vec2(.92,.18),toLamp*k);
+      vec3 q=p+r*wall;
+      float along=hit.x<hit.y?q.z:q.x;
+      float screen=emitter(vec2(mod(along,5.42)-2.71,q.y-5.79),vec2(2.32,.95),wall*k);
+      vec3 white=vec3(.79,.893,1.);
+      vec3 roofLight=white*roof*2.32;
+      vec3 lampLight=vec3(1.,.896,.725)*bulb*7.76;
+      float blend=max(.112,wall*k);
+      return mix(white*screen*1.105,roofLight,smoothstep(-blend,blend,wall-toRoof))+
+        lampLight*smoothstep(-blend,blend,wall-toLamp);
+    }
     float frameGap(float x, float width, float softness){
       return 1. - smoothstep(width-softness, width+softness, abs(x));
     }
@@ -30,6 +61,12 @@ window.WorkshopLight = (() => {
     reflectedLight.indirectDiffuse += diffuseColor.rgb * (1.-metalnessFactor) * lampIrradiance * (.24+.76*fill);
     reflectedLight.directDiffuse *= sunVisible;
     reflectedLight.directSpecular *= sunVisible;
+    if(inRoom>.5){
+      vec3 direction=inverseTransformDirection(reflect(-geometryViewDir,normal),viewMatrix);
+      vec3 bright=roomLight(parkPosition,direction,material.roughness);
+      vec3 response=EnvironmentBRDF(normal,geometryViewDir,material.specularColor,material.specularF90,material.roughness);
+      reflectedLight.indirectSpecular=reflectedLight.indirectSpecular*.66+bright*response*(.23+.77*occlusion);
+    }
     #ifdef USE_CLEARCOAT
       clearcoatSpecularDirect *= sunVisible;
       clearcoatSpecularIndirect *= occlusion;
@@ -49,7 +86,7 @@ window.WorkshopLight = (() => {
     ]);
     return {atlas,tabletop,loose,ageing:maps.ageing.value,maps};
   }
-  function install(T,scene,renderer,map,sun,sky,bounce,ground,{atlas,tabletop,loose,ageing,maps}) {
+  function install(T,scene,renderer,map,sun,sky,bounce,ground,{atlas,tabletop,loose,ageing,maps},exterior) {
     const layout={value:new T.Vector3(1,0,0)};
     const meshes = atlas.bind(map);
     scene.environmentIntensity = .44;
@@ -64,6 +101,8 @@ window.WorkshopLight = (() => {
     // geometry already has area and solar visibility in its light field.
     sun.shadow.bias = -.000045;
     sun.shadow.normalBias = .0035;
+    const inRoom={value:0};
+    const bounds={value:new Float32Array(4)};
     for (const mesh of meshes) {
       let yard = false, moving = false;
       for (let obj = mesh; obj; obj = obj.parent) {
@@ -82,7 +121,7 @@ window.WorkshopLight = (() => {
       }
       ParkLight.patch(m, {
         ...ParkFinish.layer(kind),
-        key: 'workshop/'+kind, transfer: atlas.illumination, uniforms: { ...maps,
+        key: 'workshop/'+kind, transfer: atlas.illumination, uniforms: { ...maps,inRoom,bounds,
           outsidePark:{value: Number(yard)},looseField:{value:loose},layoutMask:layout,
           streetFloor:{value: Number(!moving && !yard)}
         },
@@ -94,7 +133,7 @@ window.WorkshopLight = (() => {
     const section={value:0};
     ground.material.dispose();
     ground.material = new T.ShaderMaterial({
-      uniforms:{tabletop:{value:tabletop}, section, ageing:{value:ageing}},
+      uniforms:{tabletop:{value:tabletop}, section, ageing:{value:ageing},...exterior?.uniforms},
       vertexShader:`
         varying vec2 p;
         void main(){
@@ -105,7 +144,8 @@ window.WorkshopLight = (() => {
       fragmentShader:`
         varying vec2 p;
         uniform sampler2D tabletop,ageing;
-        uniform float section;
+        uniform float section,yard;
+        uniform sampler2D outfield,treeShadows;
         void main(){
           vec2 uv=(p+vec2(24.,6.))*vec2(24./2048.,24./1536.);
           vec3 field=texture2D(tabletop,uv).rgb;
@@ -114,6 +154,7 @@ window.WorkshopLight = (() => {
           float halo=1.-smoothstep(3.,57.,length((p-vec2(23.,11.))*vec2(.72,1.)));
           vec3 c=mix(vec3(.043,.055,.068),vec3(.142,.157,.163),halo);
           c*=.972+.065*texture2D(ageing,p*.047).r;
+          ${exterior?'if(yard>.5){'+SkateYard.grass+'}':''}
           gl_FragColor=vec4(c*occlusion,1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -125,7 +166,10 @@ window.WorkshopLight = (() => {
     const room=SkateHall.create(T,scene,ageing);
     const prepare = (camera,zone,plan) => {
       section.value=['all','street','bowl','mini','ditch','yard'].indexOf(zone);
+      inRoom.value=Number(!plan && camera.isPerspectiveCamera && camera.position.y<12.9 && !!SkateHall.boundaries[zone]);
+      if(inRoom.value)bounds.value.set(SkateHall.boundaries[zone]);
       room(camera,zone,plan);
+      exterior?.prepare(camera,zone,plan);
     };
     const setLayout = (setup,placement) => {
       if(placement==='west-floor')layout.value.set(0,0,1);
