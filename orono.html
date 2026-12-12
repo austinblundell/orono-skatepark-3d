@@ -407,7 +407,8 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: preQuality.antiali
 const quality = window.ParkQuality
   ? ParkQuality.detect({ parkId: location.pathname, gl: renderer.getContext() })
   : preQuality;
-let canFilm = quality.postProcess && qs.get('film') !== 'off' && (renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'));
+const hasHdrTarget = renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float');
+let canFilm = quality.postProcess && qs.get('film') !== 'off' && hasHdrTarget;
 renderer.setPixelRatio(quality.pixelRatio);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 // Orono's traced lightmap shader hooks into USE_SHADOWMAP, so keep shadowMap enabled
@@ -699,7 +700,10 @@ function evenSheen(mt, share) {
         roughnessFactor = mix( uSheenMean, roughnessFactor, uSheenKeep );`);
   });
 }
-const rain = canFilm ? OronoRain(THREE, { renderer, scene, rework, creaseShade }) : null;
+// After-rain puddles only allocate a half-res reflection buffer when toggled on,
+// so keep the weather control available on phones and laptops even without the full film pass.
+const rain = (hasHdrTarget && typeof window.OronoRain === 'function')
+  ? OronoRain(THREE, { renderer, scene, rework, creaseShade }) : null;
 const finishes = OronoFinishes(THREE, {
   renderer, rework, sunDir, skyColour: SKY_COLOUR, canFilm, quality,
   onUpgrade({ grounds } = {}) {
@@ -1613,8 +1617,12 @@ function render() {
     renderer.setScissorTest(false);
     film.develop(toggles.film);
   } else {
+    const wet = toggles.rain && single && dome.visible && !toggles.wire && !viewer.replay?.state.open;
+    const dirty = shadowsDirty;
     creaseShade.uCreaseOn.value = 0;
     renderer.setScissorTest(false);
+    if (wet) { show(views[0]); shadows(); }
+    rain?.update(persp, wet, dirty);
     renderer.setViewport(0, 0, W, H);
     renderer.clear();
     renderer.setScissorTest(true);
