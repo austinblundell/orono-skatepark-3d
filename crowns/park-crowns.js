@@ -240,7 +240,8 @@ window.MobParkCrowns = (() => {
         }
       }
       const focalPixels = height * camera.projectionMatrix.elements[5] / 2;
-      models.visible = true;
+      // Keep the WebGL meshes and their HTML tap targets in sync.
+      models.visible = !surface.classList.contains('crowns-off');
       for (const [index, { spot, pin, tether, point, host }] of pins.entries()) {
         const model = models.children[index];
         let visible = (preview?.id === spot.id || onMap(spot)) && !!host;
@@ -307,7 +308,8 @@ window.MobParkCrowns = (() => {
           label.textContent = editions[editionOf(spot)];
           button.firstChild.append(label);
         }
-        button.lastChild.textContent = spot.detail;
+        const clipCount = boardOf(spot)?.entries.length || 0;
+        button.lastChild.textContent = clipCount ? clipCount + (clipCount === 1 ? ' clip' : ' clips') : spot.detail;
         button.setAttribute('aria-label', [spot.name, editionOf(spot) !== 'standard' && editions[editionOf(spot)], 'leaderboard'].filter(Boolean).join(' '));
         button.onclick = () => show('board', spot);
         check.checked = onMap(spot);

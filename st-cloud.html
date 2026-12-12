@@ -4,11 +4,13 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <meta name="theme-color" content="#f7f6f1" />
+    <link rel="preload" as="fetch" href="st-cloud/scene/park.glb.gz" crossorigin>
+    <link rel="preload" as="fetch" href="st-cloud/scene/survey.json" crossorigin>
     <link rel="icon" href="data:," />
     <title>Heritage Park Skate Plaza · St. Cloud</title>
     <link rel="stylesheet" href="crowns/crowns.css?v=card1" />
-    <link rel="stylesheet" href="st-cloud/map.css?v=shell1" />
-    <link rel="stylesheet" href="crowns/park-shell.css?v=1" />
+    <link rel="stylesheet" href="st-cloud/map.css?v=browse2" />
+    <link rel="stylesheet" href="crowns/park-shell.css?v=browse2" />
   </head>
   <body class="ps-page">
     <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
@@ -42,10 +44,9 @@
       <div><p class="place">St. Cloud, MN · Unofficial map</p>
         <div class="ps-title"><h1>Heritage Park</h1><span aria-hidden="true">▾</span>
           <select id="parkPick" aria-label="Switch skatepark" title="Switch skatepark" autocomplete="off"></select></div></div>
-      <!-- 2026-12-11 (user): 3D only. The Aerial mode and Park crowns list stay in the code, hidden. -->
-      <div class="ps-actions" hidden>
+      <a class="ps-action map-link" href="./">‹ Map</a>
+    <div class="ps-actions" hidden>
         <button id="orbit" aria-pressed="true">3D map</button><button id="aerial" aria-pressed="false">Aerial</button>
-        <button id="parkCrowns" aria-haspopup="dialog">Park crowns</button>
       </div>
     </header>
     <div class="park-bar" id="park-bar"></div>
@@ -80,6 +81,7 @@
         </div>
         <!-- 2026-12-11 (user): Labels shows only at 3rd Lair; this switch (crown names) stays in the code, hidden and off. -->
         <div class="ps-tools" hidden><div class="ps-group"><button class="ps-tool" id="psLabels" aria-pressed="false" title="Show crown names">Labels<span class="ps-switch" aria-hidden="true"></span></button></div></div>
+        <button id="parkCrowns" class="ps-group browse" type="button" aria-haspopup="dialog">Crowns &amp; clips</button>
         <div class="ps-bottom"><div class="ps-group"><button class="ps-tool" id="togglePins" aria-pressed="true" title="Show or hide crowns">Crowns<span class="ps-switch" aria-hidden="true"></span></button><button class="ps-tool ps-icon" id="psFull" aria-pressed="false" aria-label="Fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/></svg></button></div></div>
         <div class="crown-placement" hidden><span role="status"></span><button type="button">Cancel</button></div>
         <div class="north" title="North">
@@ -87,7 +89,7 @@
           ><svg viewBox="0 0 22 24" aria-hidden="true"><path id="needle" d="m11 2 6 18-6-4-6 4Z" /></svg>
         </div>
         <div id="loading" role="status">
-          <span class="spinner"></span><span id="load-text">Opening park…</span>
+          <span class="spinner"></span><span id="load-text">Loading Heritage Park…</span>
         </div>
         <div id="measure-result" class="result" role="status" hidden></div>
         <div class="stage-controls">
@@ -124,7 +126,7 @@
       </section>
     </main>
     <script src="crowns/crown-clips.js?v=flag1"></script>
-    <script src="crowns/rider-crowns.js?v=card1"></script>
+    <script src="crowns/rider-crowns.js?v=browse2"></script>
     <script src="crowns/park-shell.js?v=1"></script>
     <script src="st-cloud/spots.js?v=judged1"></script>
     <script src="crowns/meshes.js"></script>
@@ -132,6 +134,6 @@
     <script src="st-cloud/floating-crowns.js?v=orono-light1"></script>
     <script src="st-cloud/boards.js?v=card1"></script>
     <script src="st-cloud/scene/runtime.js?v=orono-light1"></script>
-    <script src="st-cloud/map.js?v=orono-light1"></script>
+    <script src="st-cloud/map.js?v=browse2"></script>
   </body>
 </html>

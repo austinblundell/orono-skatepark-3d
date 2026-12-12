@@ -81,3 +81,4 @@ a.btn { color: var(--paper); }
 
 /* 2026-12-11 (user): no "Opens Google's own page…" line and no park note under the Google Maps button. */
 .park p.gmaps-note, .park p.park-note { display: none !important; }
+#mapHost { touch-action: none; overscroll-behavior: contain; }

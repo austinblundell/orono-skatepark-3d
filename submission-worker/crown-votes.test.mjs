@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {DatabaseSync} from 'node:sqlite';
 import {ClipQueue} from './clip-queue.mjs';
-import {parkOf, ratingOf, pointsOf, winChance, fitRatings, startRating, scoredAt, settledAt, trickSpread, clipSpread, votesPerClipEach, dailyMost, dailyLeast} from './crown-votes.mjs';
+import {parkOf, ratingOf, pointsOf, winChance, fitRatings, startRating, scoredAt, settledAt, trickSpread, clipSpread, votesPerClipEach} from './crown-votes.mjs';
 
 function setup(t, before) {
   const db = new DatabaseSync(':memory:');
@@ -92,6 +92,7 @@ test('a lone clip holds its crown unscored, and any second clip on the site can 
   assert.deepEqual([clips[henry].waiting, clips[brandon].status], [false, 'crown']);
   const voter = await profile('First voter');
   const next = (await call('/votes/next', {token: voter.token})).data.matchup;
+  assert.deepEqual(Object.fromEntries(next.sides.map(s => [s.clip, s.skater])), {[henry]: 'Henry', [brandon]: 'Brandon'});
   assert.deepEqual([next.sides.map(side => side.clip).sort(), next.sameSpot], [[henry, brandon].sort(), false]);
 });
 
@@ -203,22 +204,36 @@ test('the next matchup reports how many votes the voter cast since their local m
   assert.equal((await call('/votes/next', {token: voter.token, since: 'soon'})).data.today, 2);
 });
 
-test('the daily ask follows how many votes the clips still need, between 5 and 15', async t => {
+test('the daily goal stays at 15 regardless of voting demand or available pairs', async t => {
   const {publish, votes, profile, call, board} = setup(t);
-  const [a, b] = [publish('s1', 'One', 'A'), publish('s2', 'Two', 'B')];
-  const ask = async () => (await call('/votes/next', {token: (await profile('Asker ' + Math.random())).token})).data;
-  // Two clips with no votes need 30 each, 30 votes in all: far more than one voter's day.
+  const {token} = await profile('Asker');
+  const ask = async () => (await call('/votes/next', {token})).data;
   let reply = await ask();
-  assert.deepEqual([reply.dailyGoal, reply.need, reply.needClips, reply.behind], [dailyMost, 30, 2, true]);
-  // 26 voters this week (one per vote below) share the last 4 votes: the smallest round.
+  assert.deepEqual([reply.dailyGoal, reply.matchup], [15, null]);
+  const [a, b] = [publish('s1', 'One', 'A'), publish('s2', 'Two', 'B')];
+  reply = await ask();
+  assert.deepEqual([reply.dailyGoal, reply.need, reply.needClips, reply.behind], [15, 30, 2, true]);
   await votes(a, b, 26);
   reply = await ask();
-  assert.deepEqual([reply.dailyGoal, reply.need, reply.behind], [dailyLeast, 4, false]);
-  // Once every clip is settled there is no ask.
+  assert.deepEqual([reply.dailyGoal, reply.need, reply.behind], [15, 4, false]);
   await votes(b, a, 4);
   reply = await ask();
   assert.ok((await board()).clips[a].settled);
-  assert.deepEqual([reply.dailyGoal, reply.need, reply.needClips, reply.behind], [0, 0, 0, false]);
+  assert.deepEqual([reply.dailyGoal, reply.need, reply.needClips, reply.behind], [15, 0, 0, false]);
+});
+
+test('one voter can reach the daily goal and keep voting', async t => {
+  const {publish, profile, call} = setup(t);
+  for (let i = 0; i < 10; i++) publish('spot-' + i, 'Trick ' + i, 'Skater ' + i);
+  const {token} = await profile('Daily voter');
+  const since = Date.now() - 1000;
+  for (let n = 0; n <= 16; n++) {
+    const {today, dailyGoal, matchup} = (await call('/votes/next', {token, since})).data;
+    assert.deepEqual([today, dailyGoal], [n, 15]);
+    if (n === 16) break;
+    const vote = {token, matchup: matchup.id, clip: matchup.sides[0].clip};
+    assert.equal((await call('/votes/ballot', vote)).status, 200);
+  }
 });
 
 test('one person casts at most 5 votes on any one clip', async t => {

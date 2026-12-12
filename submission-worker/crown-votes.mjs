@@ -16,9 +16,8 @@ import {json, fail, readJSON, digest, provisionalPoints} from './clip-http.mjs';
 export const scoredAt = 15, settledAt = 30;
 // The most votes one person casts on any one clip.
 export const votesPerClipEach = 5;
-// The daily ask follows voting pressure: the votes every clip still needs to settle, shared among a
-// typical day's voters, in rounds of 5, never more than 15. None when every clip is settled.
-export const dailyMost = 15, dailyLeast = 5;
+// A personal stopping point, independent of how many votes clips still need.
+const dailyGoal = 15;
 // A clip shows at most recentMost times in any recentWindow matchups in a row for one voter.
 const recentWindow = 5, recentMost = 2;
 // How far apart trick averages usually sit, and clips of one trick, in rating units.
@@ -452,7 +451,7 @@ export class CrownVotes {
     const [a, b] = pick.map(i => clips[i]);
     this.sql.exec('INSERT OR IGNORE INTO matchups (a,b,opened) VALUES (?,?,?)', a.id, b.id, Date.now());
     const id = this.sql.exec('SELECT id FROM matchups WHERE a=? AND b=?', a.id, b.id).one().id;
-    const side = clip => ({clip: clip.id, trick: clip.trick, spot: spotLabel(clip.spotName, clip.spot), park: parkOf(clip.spot, clip.spotName)});
+    const side = clip => ({clip: clip.id, skater: clip.skater, trick: clip.trick, spot: spotLabel(clip.spotName, clip.spot), park: parkOf(clip.spot, clip.spotName)});
     const sides = [side(a), side(b)];
     // Each voter sees a fixed but independent A/B order.
     if (parseInt((await digest(new TextEncoder().encode(id + '/' + voter.id))).slice(0, 2), 16) & 1) sides.reverse();
@@ -466,8 +465,7 @@ export class CrownVotes {
     const need = Math.ceil(short.reduce((sum, v) => sum + settledAt - v, 0) / 2);
     const weekly = this.sql.exec('SELECT COUNT(DISTINCT voter) AS n FROM matchup_votes WHERE created>=?', Date.now() - 7 * 86_400_000).one().n;
     const perDay = Math.max(1, weekly / 7);
-    const dailyGoal = need ? Math.min(dailyMost, Math.max(dailyLeast, Math.ceil(need / perDay / 5) * 5)) : 0;
-    return {dailyGoal, need, needClips: short.length, behind: need > perDay * dailyMost};
+    return {dailyGoal, need, needClips: short.length, behind: need > perDay * dailyGoal};
   }
 
   async ballot(data) {

@@ -2,274 +2,86 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Crown Voting</title>
-<style>
-  :root { --bg:#141513; --card:#1d1f1b; --fg:#f4f2e9; --ash:#afafa6; --seam:#3c3d39; --gold:#f9d375; --ink:#241c07; --bad:#ffb4a1; }
-  @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) {
-    --bg:#f6f5f2; --card:#fff; --fg:#1d1d1b; --ash:#68675f; --seam:#dddad3; --gold:#b8860b; --ink:#fff; --bad:#a1361c; } }
-  :root[data-theme="light"] { --bg:#f6f5f2; --card:#fff; --fg:#1d1d1b; --ash:#68675f; --seam:#dddad3; --gold:#b8860b; --ink:#fff; --bad:#a1361c; }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; background: var(--bg); color: var(--fg);
-    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-  header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--seam); }
-  header h1 { margin: 0; font-size: 18px; }
-  header select { margin-left: auto; }
-  main { max-width: 980px; margin: 0 auto; padding: 16px 16px 48px; }
-  select, input, button { font: inherit; color: inherit; }
-  select, input { padding: 7px 10px; border: 1px solid var(--seam); border-radius: 8px; background: var(--card); }
-  button { cursor: pointer; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--seam); background: var(--card); }
-  button.primary { background: var(--gold); border-color: var(--gold); color: var(--ink); font-weight: 700; }
-  button:disabled { opacity: .55; cursor: default; }
-  .muted { color: var(--ash); }
-  #profile { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 18px; }
-  #profile form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  #profile strong { font-weight: 700; }
-  .where { margin: 0; color: var(--ash); font-size: 13px; letter-spacing: .02em; text-transform: uppercase; }
-  h2 { margin: 2px 0 2px; font-size: 24px; line-height: 1.2; }
-  .judge { margin: 0 0 14px; color: var(--ash); }
-  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-  .side { display: grid; gap: 10px; align-content: start; padding: 12px; border: 1px solid var(--seam); border-radius: 12px; background: var(--card); }
-  .side .label { display: flex; align-items: baseline; gap: 10px; }
-  .side .letter { font: 800 22px/1 ui-monospace, Menlo, monospace; color: var(--gold); }
-  .side .trick { font-size: 19px; font-weight: 700; overflow-wrap: anywhere; }
-  .side .spot { margin: -6px 0 0; color: var(--ash); font-size: 13px; }
-  .side video { width: 100%; aspect-ratio: 9 / 16; max-height: 62vh; background: #000; border-radius: 8px; object-fit: contain; }
-  .side button { width: 100%; padding: 12px; font-size: 16px; }
-  .after { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 14px; }
-  .linkish { background: none; border: none; padding: 0; color: var(--ash); text-decoration: underline; text-underline-offset: 3px; }
-  #status { min-height: 1.5em; margin: 10px 0 0; font-weight: 600; }
-  #status[data-kind=error] { color: var(--bad); }
-  #empty p { margin: 6px 0; }
-  .goal { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-weight: 650; font-variant-numeric: tabular-nums; }
-  .goal .bar { flex: 1; max-width: 220px; height: 6px; border-radius: 99px; background: var(--seam); overflow: hidden; }
-  .goal .bar i { display: block; height: 100%; background: var(--gold); border-radius: 99px; }
-  .goal { flex-wrap: wrap; row-gap: 2px; }
-  .goal .muted { font-weight: 400; flex-basis: 100%; }
-  #goalDone { padding: 18px; border: 1px solid var(--seam); border-radius: 12px; background: var(--card); }
-  #goalDone h2 { margin: 0 0 6px; }
-  #goalDone p { margin: 0 0 14px; }
-  @media (max-width: 640px) {
-    header select { margin-left: 0; width: 100%; }
-    .pair { gap: 8px; }
-    .side { padding: 8px; }
-    .side .trick { font-size: 16px; }
-    .side video { max-height: 48vh; }
-    h2 { font-size: 21px; }
-  }
-</style>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crown voting · Make or Bail</title>
+<link rel="stylesheet" href="crowns/vote.css">
 </head>
 <body>
 <header>
-  <h1>Crown voting</h1>
-  <select id="parkPick" aria-label="Park" autocomplete="off">
-    <option value="vote.html" selected>Vote on crown clips</option>
+  <a href="./" class="link">‹ Map</a>
+  <select id="parkPick" aria-label="Switch park" autocomplete="off">
+    <option value="vote.html" selected>Crown voting</option>
     <option value="./">All US skateparks · map</option>
     <option value="orono.html">Orono Park · Elk River</option>
     <option value="st-cloud.html">Heritage Park · St. Cloud</option>
     <option value="third-lair/">3rd Lair · Golden Valley</option>
   </select>
+  <div id="profile"><button class="linkish" id="me" aria-haspopup="dialog" hidden></button></div>
 </header>
 <main>
-  <section id="profile" aria-label="Voting profile"></section>
-  <section id="goalDone" hidden>
-    <h2 id="goalTitle"></h2>
-    <p id="goalText"></p>
-    <button class="primary" id="keepGoing" type="button">Keep voting</button>
+  <section class="panel" id="setup" hidden>
+    <h1>Vote on crown clips</h1>
+    <p>Watch two clips and pick the better make. Skip any pair. You won’t get your own clips.</p>
+    <form>
+      <label for="name">Your skater name</label>
+      <input id="name" maxlength="40" autocomplete="nickname" required>
+      <button class="primary" type="submit">Start voting</button>
+    </form>
+    <p>Your voting profile stays in this browser. Come back here to pick up where you left off.</p>
+  </section>
+  <section class="panel" id="goalDone" aria-labelledby="goalTitle" hidden>
+    <svg viewBox="0 0 128 76" aria-hidden="true">
+      <path fill="var(--accent)" d="M11 18l3 8 8 3-8 3-3 8-3-8-8-3 8-3zm98-15 3 8 8 3-8 3-3 8-3-8-8-3 8-3zm12 39 2 5 5 2-5 2-2 5-2-5-5-2 5-2zM24 55l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/>
+      <g fill="var(--gold)" stroke="#84530b" stroke-width="3" stroke-linejoin="round">
+        <path d="M32 55 24 20l23 14L64 7l17 27 23-14-8 35z"/>
+        <rect x="32" y="55" width="64" height="13" rx="5"/>
+      </g>
+      <path fill="#84530b" d="m64 29 6 9-6 9-6-9z"/>
+    </svg>
+    <h2 id="goalTitle" tabindex="-1">Daily goal complete!</h2>
+    <p><span id="goalText"></span><br><span id="goalExtra"></span></p>
+    <a class="link primary" href="./">Back to map</a>
+    <button id="keepGoing" type="button">Keep voting</button>
   </section>
   <section id="ballot" hidden>
-    <div class="goal" id="goal"></div>
-    <p class="where" id="where"></p>
-    <h2>Which make was better?</h2>
-    <p class="judge">Judge difficulty, execution and style. Watch both, then pick one.</p>
+    <div class="summary">
+      <h1>Which make was better?</h1>
+      <div id="goal"></div>
+      <p id="where">Judge difficulty, execution and style. Tap a clip to pause.</p>
+      <progress id="dailyProgress" max="15" value="0" aria-label="Daily votes"></progress>
+    </div>
     <div class="pair" id="pair"></div>
     <div class="after">
-      <span class="muted" id="needed"></span>
-      <button class="linkish" id="skip" type="button">Skip this one</button>
+      <button class="linkish" id="replay">↻ Replay both</button>
+      <button class="linkish" id="skip">Skip pair →</button>
     </div>
   </section>
-  <section id="empty" hidden></section>
+  <section class="panel" id="empty" hidden></section>
   <p id="status" role="status" aria-live="polite"></p>
 </main>
-<script src="crowns/crown-clips.js?v=live1"></script>
-<script>
-(() => {
-  const clips = window.MobCrownClips, profiles = clips.profiles, api = clips.votesEndpoint;
-  const media = id => api.replace(/\/votes$/, '/clips/media/') + id;
-  const $ = id => document.getElementById(id);
-  const skipped = [];
-  let current = null, prefer = null, busy = false;
-
-  $('parkPick').onchange = event => { location.href = event.target.value; };
-
-  // Test profiles are gone now that voting is for real; drop any this phone still holds.
-  if (profiles.testers().length) profiles.forgetTesters();
-  const hash = new URLSearchParams(location.hash.slice(1));
-  const wanted = hash.get('matchup') || hash.get('challenge') || '';
-  if (/^\d+$/.test(wanted)) prefer = Number(wanted);
-  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
-
-  function say(text, kind = '') { $('status').textContent = text; $('status').dataset.kind = kind; }
-  async function post(path, body) {
-    let response;
-    try {
-      response = await fetch(api + path, {method: 'POST', credentials: 'omit', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-    } catch { throw Error('Could not reach the voting service. Check your connection.'); }
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) { const error = Error(data.message || 'Voting is busy. Try again.'); error.status = response.status; throw error; }
-    return data;
-  }
-
-  function drawProfile() {
-    const box = $('profile'), me = profiles.active();
-    box.replaceChildren();
-    if (!me) {
-      const form = document.createElement('form');
-      form.innerHTML = '<label for="name">Your skater name</label><input id="name" maxlength="40" autocomplete="nickname" required>' +
-        '<button class="primary" type="submit">Start voting</button>';
-      const note = document.createElement('p');
-      note.className = 'muted';
-      note.style.margin = '0';
-      note.textContent = 'Your name stays on this phone and lets you vote once per matchup. You never vote on matchups with your own clips.';
-      form.onsubmit = async event => {
-        event.preventDefault();
-        const button = form.querySelector('button');
-        button.disabled = true;
-        try {
-          const data = await post('/profile', {name: form.elements.name.value.trim()});
-          profiles.save({...data.voter, token: data.token});
-          say('');
-          start();
-        } catch (error) { say(error.message, 'error'); button.disabled = false; }
-      };
-      box.append(form, note);
-      return;
-    }
-    const label = document.createElement('span');
-    label.append('Voting as ');
-    const name = document.createElement('strong');
-    name.textContent = me.name;
-    label.append(name);
-    box.append(label);
-  }
-
-  function side(letter, entry, showSpot) {
-    const el = document.createElement('article');
-    el.className = 'side';
-    el.innerHTML = '<div class="label"><span class="letter"></span><span class="trick"></span></div>' +
-      (showSpot ? '<p class="spot"></p>' : '') +
-      '<video controls playsinline loop preload="metadata"></video><button class="primary" type="button"></button>';
-    el.querySelector('.letter').textContent = letter;
-    el.querySelector('.trick').textContent = entry.trick || 'Unnamed trick';
-    if (showSpot) el.querySelector('.spot').textContent = entry.spot + ' · ' + entry.park.split(' · ')[0];
-    const video = el.querySelector('video');
-    video.src = media(entry.clip);
-    video.setAttribute('aria-label', 'Clip ' + letter + ': ' + (entry.trick || 'unnamed trick'));
-    const button = el.querySelector('button');
-    button.textContent = letter + ' was better';
-    button.onclick = () => vote(entry.clip, letter);
-    return el;
-  }
-
-  // Today's votes toward the daily ask, which the server sizes to how far behind voting is (at most 15).
-  // Once it is reached the page says so once; more votes are always optional.
-  const midnight = () => new Date().setHours(0, 0, 0, 0);
-  const doneKey = () => 'mob-voting-goal-done/' + (profiles.active()?.id || '') + '/' + midnight();
-  const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
-  const goalOf = data => Math.min(data.dailyGoal || 0, (data.today || 0) + (data.counts?.left || 0));
-  function drawGoal(data) {
-    const goal = goalOf(data), today = data.today || 0, box = $('goal');
-    const note = text => { const span = document.createElement('span'); span.className = 'muted'; span.textContent = text; return span; };
-    if (!data.dailyGoal) box.replaceChildren(plural(today, 'vote') + ' today', note('Every clip is settled. Extra votes are optional and sharpen close crown races.'));
-    else if (today < goal) {
-      const bar = document.createElement('span'); bar.className = 'bar';
-      const fill = document.createElement('i'); fill.style.width = (100 * today / goal) + '%'; bar.append(fill);
-      box.replaceChildren(today + '/' + goal + ' votes today', bar);
-    } else box.replaceChildren(plural(today, 'vote') + ' today ✓', note(data.behind
-      ? plural(data.need, 'vote') + ' still needed across ' + plural(data.needClips, 'clip') + '. Extra votes help.'
-      : 'Today’s ' + goal + ' done. Extra votes are optional.'));
-    $('goalTitle').textContent = 'That’s your ' + goal + ' for today ✓';
-    $('goalText').textContent = data.behind
-      ? 'We’re behind: ' + plural(data.needClips, 'clip') + ' still need ' + plural(data.need, 'vote') + '. Every extra vote helps today, but it’s still optional.'
-      : 'Thanks, every vote already counts. You can keep voting if you want, but it’s optional.';
-  }
-  $('keepGoing').onclick = () => {
-    try { localStorage.setItem(doneKey(), '1'); } catch {}
-    $('goalDone').hidden = true; $('ballot').hidden = !current;
-  };
-  function show(data) {
-    current = data.matchup;
-    const reached = current && goalOf(data) > 0 && data.today >= goalOf(data) && !(() => { try { return localStorage.getItem(doneKey()); } catch { return null; } })();
-    $('goalDone').hidden = !reached;
-    if (current) drawGoal(data);
-    $('ballot').hidden = !current || reached;
-    $('empty').hidden = Boolean(current);
-    if (!current) {
-      const c = data.counts, lines = [];
-      lines.push(c.voted || c.left || c.own || c.capped ? 'You’re caught up. You’ve voted in every matchup you can.' : 'No matchups yet. Voting opens once two clips are published.');
-      if (c.voted) lines.push('You’ve voted in ' + c.voted + (c.voted === 1 ? ' matchup' : ' matchups') + '.');
-      if (c.own) lines.push(c.own + (c.own === 1 ? ' matchup has' : ' matchups have') + ' your own clip, so you can’t vote in ' + (c.own === 1 ? 'it' : 'them') + '.');
-      if (c.capped) lines.push(c.capped + (c.capped === 1 ? ' matchup has' : ' matchups have') + ' a clip you’ve already voted on ' + data.perClip +
-        ' times. Other voters decide ' + (c.capped === 1 ? 'it' : 'those') + ', so no one person sets a clip’s score.');
-      lines.push('New clips open new matchups.');
-      if (skipped.length) lines.push('You skipped ' + skipped.length + '.');
-      $('empty').replaceChildren(...lines.map(text => { const p = document.createElement('p'); p.textContent = text; return p; }));
-      if (skipped.length) {
-        const again = document.createElement('button');
-        again.type = 'button';
-        again.textContent = 'Show skipped matchups';
-        again.onclick = () => { skipped.length = 0; load(); };
-        $('empty').append(again);
-      }
-      return;
-    }
-    const [left, right] = current.sides;
-    $('where').textContent = current.sameSpot ? left.park + ' · ' + left.spot : 'Two different spots';
-    $('pair').replaceChildren(side('A', left, !current.sameSpot), side('B', right, !current.sameSpot));
-    $('needed').textContent = 'Each vote counts right away.';
-  }
-
-  async function load() {
-    const me = profiles.active();
-    if (!me) { $('ballot').hidden = $('empty').hidden = true; return; }
-    try {
-      const data = await post('/next', {token: me.token, skip: skipped, prefer, since: midnight()});
-      prefer = null;
-      show(data);
-    } catch (error) {
-      if (error.status === 401) {
-        try { localStorage.removeItem('mob-voting-profile'); } catch {}
-        profiles.choose(null);
-        say('This phone’s voting profile was not found. Set up your name again.', 'error');
-        drawProfile();
-        $('ballot').hidden = $('empty').hidden = true;
-      } else say(error.message, 'error');
-    }
-  }
-
-  async function vote(clip, letter) {
-    if (busy || !current) return;
-    busy = true;
-    document.querySelectorAll('.side button, #skip').forEach(b => { b.disabled = true; });
-    document.querySelectorAll('.side video').forEach(v => v.pause());
-    try {
-      await post('/ballot', {token: profiles.active().token, matchup: current.id, clip});
-      say('Vote counted: ' + letter + '.');
-      await load();
-    } catch (error) {
-      say(error.message, 'error');
-      if (error.status === 409 || error.status === 403) await load();
-    } finally {
-      busy = false;
-      document.querySelectorAll('.side button, #skip').forEach(b => { b.disabled = false; });
-    }
-  }
-
-  $('skip').onclick = () => { if (current) { skipped.push(current.id); say(''); load(); } };
-
-  function start() { drawProfile(); load(); }
-  start();
-})();
-</script>
+<dialog id="account" aria-labelledby="accountName">
+  <h2 id="accountName"></h2>
+  <p id="stats"></p>
+  <p>Your votes are saved to this profile. Return in this browser to continue. Clearing site data or switching devices breaks the link to your profile.</p>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<template id="clip">
+  <article class="side">
+    <button class="screen"><video muted playsinline loop preload="auto"></video><span class="play-state"></span></button>
+    <div class="info">
+      <div><strong></strong><span></span><p class="spot"></p></div>
+      <button class="sound" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 9h4l5-4v14l-5-4H3Z"/>
+          <path class="off" d="m16 10 5 5m0-5-5 5"/>
+          <path class="on" d="M16 8q4 4 0 8m3-11q7 7 0 14"/>
+        </svg>
+      </button>
+    </div>
+    <div class="actions"><button class="primary"></button></div>
+  </article>
+</template>
+<script src="crowns/crown-clips.js?v=flag1"></script>
+<script src="crowns/vote.js"></script>
 </body>
 </html>

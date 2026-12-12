@@ -112,7 +112,7 @@ h1 {
   margin-left: auto;
 }
 .modes button,
-#parkCrowns {
+#parkCrowns:not(.browse) {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -130,7 +130,7 @@ h1 {
   color: #20372b;
   background: #e0ead9;
 }
-#parkCrowns {
+#parkCrowns:not(.browse) {
   color: #302415;
   background: #f5d58a;
   min-height: 38px;
@@ -512,7 +512,7 @@ main {
     padding: 4px 10px;
     font-size: 12px;
   }
-  #parkCrowns {
+  #parkCrowns:not(.browse) {
     justify-self: end;
     min-height: 32px;
     padding: 4px 10px;
@@ -562,4 +562,10 @@ main {
 body.ps-page { background: #f7f6f1; }
 .stage-head, .stage-controls, .north { display: none !important; }
 #stage.labels-on .crown-target::after { display: block; }
-#loading { background: #eeeee6; }
+#loading {
+  background: #eeeee6 url(scene/references/aerial.jpg) center / cover;
+  align-items: flex-start;
+  padding-top: 24px;
+}
+#load-text { padding: 10px 15px; border-radius: 9px; background: #fbfaf5f5; color: #202b28; }
+#loading .spinner { display: none; }

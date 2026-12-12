@@ -135,8 +135,9 @@ window.MobCrownClips = (() => {
       unavailable = false;
       if (next !== snapshot) {
         snapshot = next;
-        window.dispatchEvent(new Event('orono-clip-scores'));
+        window.dispatchEvent(new CustomEvent('orono-clip-scores', {detail: data.scores}));
       }
+      return data.scores;
     }).catch(() => { unavailable = true; }).finally(() => {
       loading = null;
       document.querySelectorAll('.crown-clip-box').forEach(update);
