@@ -87,7 +87,7 @@
     const ids = crown.shared ? ['board:' + crown.sid]
       : [crown.id, ...Object.keys(park.aliases).filter(from => park.aliases[from] === crown.id)].map(id => park.clipPrefix + id);
     const live = state.clips.filter(c => ids.includes(c.spot)).map(c => ({
-      skater: c.skater, trick: c.trick, points: c.points, provisional: !!c.provisional, created: c.created,
+      id: c.id, skater: c.skater, trick: c.trick, points: c.points, provisional: !!c.provisional, created: c.created,
       video: QUEUE + '/media/' + c.id,
     }));
     return [...live, ...(park.localClips[crown.id] || [])].sort((a, b) => (b.created || 0) - (a.created || 0));
@@ -350,7 +350,9 @@
       el('p', {}, clip.trick, clip.provisional ? el('em', {}, ' · provisional, awaiting votes') : null,
         clip.note ? el('em', {}, ' · ' + clip.note) : null),
       el('video', { controls: true, playsinline: true, preload: 'metadata', src: clip.video + '#t=0.1',
-        'aria-label': clip.trick + ' by ' + clip.skater }));
+        'aria-label': clip.trick + ' by ' + clip.skater }),
+      // Remove my clip / Flag this clip (crowns/crown-clips.js).
+      clip.id && window.MobCrownClips ? window.MobCrownClips.actions(clip.id, { linkClass: 'btn', onChanged: loadClips }) : null);
   }
 
   // A rider photo with crowns drawn where the obstacles are. `large` shows every crown in the picture.

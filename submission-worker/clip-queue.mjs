@@ -47,6 +47,11 @@ function boardCrown(sql, next) {
   return {name: at ? queue.slice(0, at.index) : queue, queue, park: at ? at[1] : 'a park on the Google 3D page'};
 }
 
+export const clipFlagsToHide = 3;
+export const clipFlagReasons = ['wrong-crown', 'not-skating', 'offensive', 'duplicate'];
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const clipRemoveKey = (env, id) => sign(env.REVIEW_PASSWORD, 'clip-owner/' + id);
+
 function validTrick(value) {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 80 && !/[\u0000-\u001f\u007f-\u009f]/u.test(value);
 }
@@ -77,6 +82,9 @@ export class ClipQueue {
       CREATE TABLE IF NOT EXISTS review_links (hash TEXT PRIMARY KEY, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS control (id INTEGER PRIMARY KEY CHECK(id=1), paused INTEGER NOT NULL DEFAULT 0);
       INSERT OR IGNORE INTO control (id) VALUES (1);
+      CREATE TABLE IF NOT EXISTS clip_flags (
+        clip TEXT NOT NULL, net TEXT NOT NULL, reason TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (clip, net)
+      );
       CREATE TABLE IF NOT EXISTS clip_emails (
         id TEXT PRIMARY KEY, spot TEXT NOT NULL, retryAt INTEGER NOT NULL DEFAULT 0, retryDelay INTEGER NOT NULL DEFAULT 60000
       );
@@ -98,6 +106,8 @@ export class ClipQueue {
         this.sql.exec("UPDATE clips SET points=?, provisional=1 WHERE state='scored'", provisionalPoints);
       });
     }
+    // A clip the owner restored after flags stays up (kept=1); new flags are still counted.
+    if (!columns.includes('kept')) this.sql.exec('ALTER TABLE clips ADD COLUMN kept INTEGER NOT NULL DEFAULT 0');
     this.votes = new CrownVotes(ctx, this.sql);
     // With review off, publish anything still waiting and drop its review emails. Upload notices for clips that
     // are already live stay queued.
@@ -164,7 +174,8 @@ export class ClipQueue {
       }
     }
     await this.votes.claim(id, data.voter);
-    return json({id}, 201);
+    // The uploading phone keeps removeKey so its rider can take the clip down later (clipRemoveKey).
+    return json({id, removeKey: await clipRemoveKey(this.env, id)}, 201);
   }
 
   storageLimit() {
@@ -315,14 +326,52 @@ export class ClipQueue {
       this.sql.exec("UPDATE clips SET state='scored', trick=?, points=?, provisional=? WHERE id=?", trick, points, Number(provisional), id);
       return json({status: 'Scored'});
     }
-    if ((data?.action === 'reject' && clip.state === 'pending') || (data?.action === 'remove' && clip.state === 'scored')) {
-      this.ctx.storage.transactionSync(() => {
-        this.sql.exec('DELETE FROM media WHERE id=?', id);
-        this.sql.exec('DELETE FROM clips WHERE id=?', id);
-      });
+    if ((data?.action === 'reject' && clip.state === 'pending') || (data?.action === 'remove' && ['scored', 'hidden'].includes(clip.state))) {
+      this.drop(id);
       return json({status: 'Removed'});
     }
+    if (data?.action === 'restore' && clip.state === 'hidden') {
+      this.sql.exec("UPDATE clips SET state='scored', kept=1 WHERE id=?", id);
+      return json({status: 'Restored'});
+    }
     return fail(400, 'Choose a pending clip and enter a whole-number score or reject it.');
+  }
+
+  // Deletes a clip with its footage and flags. A queued email stays: with review on it still alerts the owner,
+  // and with review off the alarm skips clips that are gone.
+  drop(id) {
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec('DELETE FROM media WHERE id=?', id);
+      this.sql.exec('DELETE FROM clip_flags WHERE clip=?', id);
+      this.sql.exec('DELETE FROM clips WHERE id=?', id);
+    });
+  }
+
+  // The rider who uploaded a clip can take it down from the same phone, with the key the ticket gave it.
+  async removeOwn(data) {
+    if (!this.env.REVIEW_PASSWORD || !uuidPattern.test(data?.id || '') || !/^[a-f0-9]{64}$/.test(data?.key || '')) return fail(403, 'Only the phone that posted this clip can remove it.');
+    const bytes = new TextEncoder();
+    if (!crypto.subtle.timingSafeEqual(bytes.encode(await clipRemoveKey(this.env, data.id)), bytes.encode(data.key))) return fail(403, 'Only the phone that posted this clip can remove it.');
+    const clip = this.sql.exec('SELECT state FROM clips WHERE id=?', data.id).toArray()[0];
+    if (!clip || !['pending', 'scored', 'hidden'].includes(clip.state)) return fail(404, 'This clip is already gone.');
+    this.drop(data.id);
+    return json({status: 'Removed'});
+  }
+
+  // Anyone can flag a live clip. Flags from clipFlagsToHide different networks hide it until the owner restores
+  // or deletes it; a clip the owner restored stays up.
+  flag(data) {
+    if (!uuidPattern.test(data?.id || '') || !clipFlagReasons.includes(data?.reason) || typeof data?.net !== 'string') return fail(400, 'Choose what is wrong with this clip.');
+    const clip = this.sql.exec('SELECT state,kept FROM clips WHERE id=?', data.id).toArray()[0];
+    if (!clip || clip.state !== 'scored') return fail(404, 'This clip is no longer on the map.');
+    const hidden = this.ctx.storage.transactionSync(() => {
+      this.sql.exec('INSERT OR IGNORE INTO clip_flags (clip,net,reason,created) VALUES (?,?,?,?)', data.id, data.net, data.reason, Date.now());
+      const {n} = this.sql.exec('SELECT COUNT(*) AS n FROM clip_flags WHERE clip=?', data.id).one();
+      if (clip.kept || n < clipFlagsToHide) return false;
+      this.sql.exec("UPDATE clips SET state='hidden' WHERE id=?", data.id);
+      return true;
+    });
+    return json({status: hidden ? 'hidden' : 'flagged'});
   }
 
   video(request, id, owner) {
@@ -369,6 +418,8 @@ export class ClipQueue {
     }
     if (path.startsWith('/votes/') || path.startsWith('/review/voting/')) return this.votes.fetch(request);
     if (path === '/clips') return this.feed();
+    if (path === '/clips/remove') return this.removeOwn(await readJSON(request));
+    if (path === '/clips/flag') return this.flag(await readJSON(request));
     if (path === '/review/session') return this.redeem(await readJSON(request));
     if (path === '/review/email') {
       const sent = await this.sendEmail('owner-' + Math.floor(Date.now() / 3600000), 'Your private crown review link',
@@ -377,8 +428,9 @@ export class ClipQueue {
     }
     if (path === '/review/list') {
       return json({paused: Boolean(this.sql.exec('SELECT paused FROM control').one().paused),
-        clips: this.sql.exec(`SELECT id,spotName,skater,size,duration,submittedTrick,suggestedPoints,trick,points,provisional,state,created,notified FROM clips
-          WHERE state IN ('pending','scored') ORDER BY state,created DESC,id`).toArray()});
+        clips: this.sql.exec(`SELECT id,spotName,skater,size,duration,submittedTrick,suggestedPoints,trick,points,provisional,state,created,notified,
+          (SELECT COUNT(*) FROM clip_flags WHERE clip=clips.id) AS flags FROM clips
+          WHERE state IN ('pending','scored','hidden') ORDER BY state,created DESC,id`).toArray()});
     }
     if (path === '/review/intake') {
       const data = await readJSON(request);

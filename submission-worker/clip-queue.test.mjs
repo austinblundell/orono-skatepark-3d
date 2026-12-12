@@ -12,6 +12,9 @@ import {day} from './clip-http.mjs';
 import {inspectClip} from './clip-media.mjs';
 import worker from './worker.mjs';
 import {isOwner} from './review-auth.mjs';
+import {timingSafeEqual} from 'node:crypto';
+// Cloudflare adds crypto.subtle.timingSafeEqual; Node has the same check in node:crypto.
+crypto.subtle.timingSafeEqual ??= (a, b) => a.byteLength === b.byteLength && timingSafeEqual(a, b);
 
 const sample = readFileSync(new URL('../crowns/manny-pad-try-1.mp4', import.meta.url));
 const config = JSON.parse(readFileSync(new URL('./wrangler.jsonc', import.meta.url)));
@@ -512,4 +515,53 @@ test('turning review off publishes clips that were waiting and drops their email
   assert.deepEqual({...row}, {state: 'scored', trick: 'Heelflip', points: 300, provisional: 1});
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM clip_emails').get().n, 0);
   assert.deepEqual((await after.feed().json()).pending, []);
+});
+
+test('the phone that posted a clip can remove it with its key; nobody else can', async t => {
+  const {q, db, reserve, put} = setup(t, {});
+  t.mock.method(globalThis, 'fetch', async () => Response.json({id: 'sent'}));
+  const {id, removeKey} = await (await reserve()).json();
+  assert.match(removeKey, /^[a-f0-9]{64}$/);
+  assert.equal((await put(id)).status, 201);
+  const post = (path, body) => q.fetch(new Request('https://park.test' + path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}));
+  assert.equal((await post('/clips/remove', {id, key: 'f'.repeat(64)})).status, 403);
+  assert.equal((await post('/clips/remove', {id})).status, 403);
+  const other = await (await reserve({spot: 'black-ledge'})).json();
+  assert.equal((await post('/clips/remove', {id, key: other.removeKey})).status, 403);
+  assert.equal((await q.feed().json()).scores.length, 1);
+  const removed = await post('/clips/remove', {id, key: removeKey});
+  assert.equal(removed.status, 200);
+  assert.equal((await q.feed().json()).scores.length, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM media WHERE id=?').get(id).n, 0);
+  assert.equal((await post('/clips/remove', {id, key: removeKey})).status, 404);
+});
+
+test('three flags from different networks hide a clip until the owner restores or deletes it', async t => {
+  const {q, db, reserve, put} = setup(t, {});
+  t.mock.method(globalThis, 'fetch', async () => Response.json({id: 'sent'}));
+  const {id} = await (await reserve()).json();
+  await put(id);
+  const flag = (net, reason = 'not-skating') => q.fetch(new Request('https://park.test/clips/flag', {method: 'POST',
+    headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id, reason, net})}));
+  assert.equal((await flag('1.1.1.1', 'nonsense')).status, 400);
+  assert.equal((await (await flag('1.1.1.1')).json()).status, 'flagged');
+  assert.equal((await (await flag('1.1.1.1', 'offensive')).json()).status, 'flagged'); // same network counts once
+  assert.equal((await (await flag('2.2.2.2')).json()).status, 'flagged');
+  assert.equal((await q.feed().json()).scores.length, 1);
+  assert.equal((await (await flag('3.3.3.3', 'wrong-crown')).json()).status, 'hidden');
+  assert.equal((await q.feed().json()).scores.length, 0);
+  assert.equal(q.video(new Request('https://park.test'), id, false).status, 404);
+  assert.equal((await flag('4.4.4.4')).status, 404);
+  const list = await (await q.fetch(new Request('https://park.test/review/list'))).json();
+  assert.deepEqual(list.clips.map(c => [c.state, c.flags]), [['hidden', 3]]);
+  // Restored, it stays up even with more flags.
+  assert.equal(q.review({action: 'restore'}, id).status, 200);
+  assert.equal((await q.feed().json()).scores.length, 1);
+  assert.equal((await (await flag('5.5.5.5')).json()).status, 'flagged');
+  assert.equal((await q.feed().json()).scores.length, 1);
+  // A hidden clip can be deleted for good.
+  db.prepare("UPDATE clips SET state='hidden' WHERE id=?").run(id);
+  assert.equal(q.review({action: 'remove'}, id).status, 200);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM clip_flags').get().n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM clips').get().n, 0);
 });

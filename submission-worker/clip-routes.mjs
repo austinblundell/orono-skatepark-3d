@@ -1,4 +1,4 @@
-import {cors, fail} from './clip-http.mjs';
+import {cors, fail, readJSON} from './clip-http.mjs';
 import {isOwner, sessionCookie} from './review-auth.mjs';
 import {reviewPage, reviewScript, signInPage, signInScript} from './review-page.mjs';
 
@@ -18,7 +18,7 @@ export async function clipRoute(request, env, ctx) {
   const url = new URL(request.url), path = url.pathname;
   const owner = path === '/review' || path.startsWith('/review/');
   const isMedia = media.test(path);
-  const method = (path === '/clips/tickets' || ['/review/intake','/review/session','/review/email'].includes(path) || decision.test(path)) ? 'POST'
+  const method = (['/clips/tickets', '/clips/remove', '/clips/flag'].includes(path) || ['/review/intake','/review/session','/review/email'].includes(path) || decision.test(path)) ? 'POST'
     : upload.test(path) ? 'PUT' : isMedia || ['/clips','/review','/review/list','/review/app.js','/review/open','/review/sign-in.js','/review/password'].includes(path) ? 'GET' : null;
   if (!method) return fail(404, 'Unknown route.');
   if (!owner && request.method === 'OPTIONS') return new Response(null, {status: 204, headers: cors});
@@ -69,6 +69,16 @@ export async function clipRoute(request, env, ctx) {
     response.headers.delete('Access-Control-Allow-Origin');
     response.headers.set('Cache-Control', 'private, no-store');
     if (decision.test(path) && response.ok) ctx.waitUntil(caches.default.delete(cacheKey));
+    return response;
+  }
+  // A rider removing their own clip, or anyone flagging one: small JSON posts under the visitor limit.
+  if (path === '/clips/remove' || path === '/clips/flag') {
+    if (!(await env.VISITOR_LIMIT.limit({key: path.slice(1) + '/' + network})).success) return fail(429, 'Try again in a minute.');
+    const data = await readJSON(request);
+    if (!data || typeof data !== 'object') return fail(400, 'Choose a clip.');
+    const response = await stub().fetch(new Request(url.origin + path, {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({id: data.id, key: data.key, reason: data.reason, net: network})}));
+    if (response.ok) ctx.waitUntil(caches.default.delete(cacheKey));
     return response;
   }
   if (method === 'GET' && !isMedia) {

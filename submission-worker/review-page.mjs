@@ -36,7 +36,8 @@ export const reviewScript = `(() => {
       clip.state === 'pending' ? 'Score pending review' : clip.trick,
       clip.state === 'scored' ? clip.points.toLocaleString() + ' pts' : '',
       clip.provisional ? 'Provisional score, awaiting votes' : '',
-      clip.state === 'pending' ? (clip.notified ? 'Email sent' : 'Email queued') : ''].filter(Boolean).join(' · ');
+      clip.state === 'pending' ? (clip.notified ? 'Email sent' : 'Email queued') : '',
+      clip.state === 'hidden' ? 'Hidden by ' + clip.flags + ' rider flags' : clip.flags ? clip.flags + (clip.flags === 1 ? ' flag' : ' flags') : ''].filter(Boolean).join(' · ');
     item.querySelector('video').src = '/review/media/' + clip.id;
     const form = item.querySelector('form');
     const pending = clip.state === 'pending';
@@ -64,6 +65,18 @@ export const reviewScript = `(() => {
       }
       decide({action: pending ? 'score' : 'edit', trick: trick || undefined, points: form.elements.points.valueAsNumber});
     };
+    if (clip.state === 'hidden') {
+      // Flagged off by riders: put it back (later flags will not hide it again) or delete it for good.
+      form.replaceChildren();
+      for (const [label, action] of [['Restore clip', 'restore'], ['Delete clip', 'remove']]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = label;
+        button.onclick = () => { if (action === 'restore' || confirm('Delete this clip for good?')) decide({action}); };
+        form.append(button);
+      }
+      return item;
+    }
     form.querySelector('[type=button]').onclick = () => {
       if (confirm('Remove this clip and its score from ' + clip.spotName + '?')) decide({action: clip.state === 'pending' ? 'reject' : 'remove'});
     };
@@ -77,7 +90,7 @@ export const reviewScript = `(() => {
       $('intake').textContent = paused ? 'Resume uploads' : 'Pause uploads';
       const queue = data.clips.filter(c => c.state === 'pending');
       $('pending').replaceChildren(...queue.map(card));
-      $('scored').replaceChildren(...data.clips.filter(c => c.state === 'scored').map(card));
+      $('scored').replaceChildren(...data.clips.filter(c => c.state === 'hidden').map(card), ...data.clips.filter(c => c.state === 'scored').map(card));
       $('status').textContent = (queue.length ? queue.length + (queue.length === 1 ? ' clip' : ' clips') + ' waiting for review.' : 'No clips waiting for review.') + (paused ? ' Uploads are paused.' : '');
     } catch (error) { $('status').textContent = error.message; }
   }
