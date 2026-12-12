@@ -1,6 +1,6 @@
 // Service worker for Make or Bail skatepark 3D models.
-// Cache-first for heavy immutable binary/media assets; network-first for HTML/JS/CSS.
-const ASSETS_CACHE = 'mob-park-assets-v1';
+// Stale-while-revalidate for heavy binary/media assets; network-first for HTML/JS/CSS.
+const ASSETS_CACHE = 'mob-park-assets-v2';
 const SHELL_CACHE = 'mob-park-shell-v1';
 const KEEP = new Set([ASSETS_CACHE, SHELL_CACHE]);
 
@@ -43,10 +43,18 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       caches.open(ASSETS_CACHE).then(async (cache) => {
         const hit = await cache.match(req);
-        if (hit) return hit;
-        const res = await fetch(req);
-        if (res && res.ok) cache.put(req, res.clone()).catch(() => {});
-        return res;
+        // Stale-while-revalidate: serve the cached copy instantly, but always
+        // refresh it in the background so a relit park or new texture under the
+        // same filename reaches returning visitors on their next visit.
+        const refresh = fetch(req, { cache: 'no-cache' }).then((res) => {
+          if (res && res.ok) cache.put(req, res.clone()).catch(() => {});
+          return res;
+        });
+        if (hit) {
+          event.waitUntil(refresh.catch(() => {}));
+          return hit;
+        }
+        return refresh;
       }),
     );
     return;
