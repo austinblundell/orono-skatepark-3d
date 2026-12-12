@@ -1,7 +1,17 @@
 // Independent of the colour atlas. UV0 follows the material in metres, UV1
 // carries the surveyed joints and markings, and the wheel tracks cross pours.
-window.OronoFinishes = async function (T, { renderer, rework, sunDir, skyColour, canFilm }) {
+// Supports progressive loading: neutral 1x1 uniforms compile once upfront, then
+// real surface textures and traced lightmaps swap in seamlessly with zero stutter.
+window.OronoFinishes = function (T, { renderer, rework, sunDir, skyColour, canFilm, onUpgrade }) {
   const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  function placeholder(rgba, repeat = false, mono = false) {
+    const data = mono ? new Uint8Array([rgba[0]]) : new Uint8Array(rgba);
+    const t = new T.DataTexture(data, 1, 1, mono ? T.RedFormat : T.RGBAFormat);
+    t.flipY = false;
+    if (repeat) t.wrapS = t.wrapT = T.RepeatWrapping;
+    t.needsUpdate = true;
+    return t;
+  }
   async function texture(url, repeat = false, mono = false) {
     const t = await new T.TextureLoader().loadAsync(url);
     // These are linear data channels with a top-left origin, like glTF.
@@ -11,19 +21,57 @@ window.OronoFinishes = async function (T, { renderer, rework, sunDir, skyColour,
     t.anisotropy = maxAniso;
     return t;
   }
+
   const data = window.OronoSurfaces;
-  const [slab, rubber, grounds] = data ? await Promise.all([
-    texture(data.slab, true), texture(data.rubber, false, true),
-    data.grounds && texture(data.grounds, true)
-  ]).catch(error => { console.warn('Using the original concrete', error); return []; }) : [];
+  const bake = window.OronoLightmaps;
+  const uSlab = { value: placeholder([128, 128, 128, 255], true) };
+  const uRubber = { value: placeholder([0], false, true) };
+  const pageUniforms = (bake?.pages || []).map(() => ({ value: placeholder([255, 255, 255, 255]) }));
+  const enabled = { value: 0 };
+  const originalSun = new T.Vector3().fromArray(bake?.sun || [0, 0, 0]);
+  const direct = T.ShaderChunk.lights_fragment_begin.replace(
+    /getShadow\( directionalShadowMap\[ i \][^;]+?vDirectionalShadowCoord\[ i \] \)/,
+    '(uTrace > .5 ? rays.r : $&)'
+  );
+  const sky = new T.Vector3().fromArray(bake?.sky || [1, 1, 1]);
+  const gray = sky.dot(new T.Vector3(.2126, .7152, .0722));
+  sky.lerp(new T.Vector3(gray, gray, gray), 1 - skyColour).multiplyScalar(1 / Math.PI);
+
+  let mapsReady = false;
+  let groundsTex = null;
+
+  function loadDeferred() {
+    const surfPromise = data ? Promise.all([
+      texture(data.slab, true),
+      texture(data.rubber, false, true),
+      data.grounds ? texture(data.grounds, true) : Promise.resolve(null),
+    ]).then(([slab, rubber, grounds]) => {
+      if (slab) { uSlab.value.dispose(); uSlab.value = slab; }
+      if (rubber) { uRubber.value.dispose(); uRubber.value = rubber; }
+      if (grounds) groundsTex = grounds;
+      onUpgrade?.({ grounds });
+    }).catch(error => { console.warn('Using the original concrete', error); }) : Promise.resolve();
+
+    const lmPromise = bake?.pages?.length ? Promise.all(
+      bake.pages.map((url, idx) => texture(url).then(t => {
+        pageUniforms[idx].value.dispose();
+        pageUniforms[idx].value = t;
+      }))
+    ).then(() => {
+      mapsReady = true;
+      onUpgrade?.({ lightmaps: true });
+    }).catch(error => { console.warn('Using live shadows', error); }) : Promise.resolve();
+
+    return Promise.all([surfPromise, lmPromise]);
+  }
 
   function concrete(mt) {
-    if (!slab || !mt.normalMap || !/^(concrete_|buff_|honed top|manual_pad_plinth|pale_precast)/.test(mt.name)) return;
+    if (!data || !mt.normalMap || !/^(concrete_|buff_|honed top|manual_pad_plinth|pale_precast)/.test(mt.name)) return;
     const riding = mt.name.includes(' / area '), broom = mt.name.startsWith('concrete_broom');
     const honed = /honed|manual_pad/.test(mt.name);
     rework(mt, 'concrete', shader => {
       Object.assign(shader.uniforms, {
-        uSlab: { value: slab }, uRubber: { value: rubber },
+        uSlab, uRubber,
         // Metres of base material per repeat, rubber transfer, finish roughness and tooth.
         uFinish: { value: new T.Vector4(riding ? 3 : 1, riding && !broom ? 1 : 0,
           honed ? .49 : broom ? .85 : riding ? .65 : .78, honed ? .29 : broom ? .83 : .53) },
@@ -63,28 +111,13 @@ window.OronoFinishes = async function (T, { renderer, rework, sunDir, skyColour,
     });
   }
 
-  // The direct term replaces just the default sun's shadow lookup. Diffuse
-  // and specular response still use the current camera and the detail normal.
-  const bake = window.OronoLightmaps;
-  const maps = bake ? await Promise.all(bake.pages.map(url => texture(url)))
-    .catch(error => { console.warn('Using live shadows', error); return []; }) : [];
-  const enabled = { value: 0 };
-  const originalSun = new T.Vector3().fromArray(bake?.sun || [0,0,0]);
-  const direct = T.ShaderChunk.lights_fragment_begin.replace(
-    /getShadow\( directionalShadowMap\[ i \][^;]+?vDirectionalShadowCoord\[ i \] \)/,
-    '(uTrace > .5 ? rays.r : $&)'
-  );
-  const sky = new T.Vector3().fromArray(bake?.sky || [1,1,1]);
-  const gray = sky.dot(new T.Vector3(.2126, .7152, .0722));
-  sky.lerp(new T.Vector3(gray, gray, gray), 1 - skyColour).multiplyScalar(1 / Math.PI);
-
   function lighting(mt) {
     const page = / \/ area (\d+)$/.exec(mt.name);
-    const map = page && maps[Number(page[1]) - 1];
-    if (!map || !mt.map || mt.map.channel !== 1 || direct === T.ShaderChunk.lights_fragment_begin) return;
+    const uniform = page && pageUniforms[Number(page[1]) - 1];
+    if (!uniform || !mt.map || mt.map.channel !== 1 || direct === T.ShaderChunk.lights_fragment_begin) return;
     rework(mt, 'irradiance', shader => {
       Object.assign(shader.uniforms, {
-        uLightAtlas: { value: map }, uTrace: enabled, uDiffuseSky: { value: sky }
+        uLightAtlas: uniform, uTrace: enabled, uDiffuseSky: { value: sky }
       });
       shader.fragmentShader = `
         uniform sampler2D uLightAtlas;
@@ -110,13 +143,13 @@ window.OronoFinishes = async function (T, { renderer, rework, sunDir, skyColour,
   // Check the actual GLB before using its unwrap. Keep interactive shadows
   // whenever the model, displayed parts or light differ from the bake.
   async function bind(root, bytes) {
-    if (!maps.length || !crypto.subtle) return;
+    if (!pageUniforms.length || !crypto.subtle) return;
     const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
     if (Array.from(hash, b => b.toString(16).padStart(2, '0')).join('') !== bake.model) return;
     const parts = [];
     root.traverse(part => parts.push(part));
     return (allowed, exterior) => {
-      enabled.value = allowed && originalSun.distanceToSquared(sunDir) < 1e-8
+      enabled.value = mapsReady && allowed && originalSun.distanceToSquared(sunDir) < 1e-8
         && parts.every(part => part.visible) ? 1 : 0;
       probes.uLocalLight.value = !!(enabled.value && exterior && probes.uSouthProbe.value);
       return enabled.value === 1;
@@ -223,5 +256,11 @@ window.OronoFinishes = async function (T, { renderer, rework, sunDir, skyColour,
     lighting(mt);
     steel(mt);
   }
-  return { apply, bind, grounds, capture };
+  return {
+    apply,
+    bind,
+    capture,
+    loadDeferred,
+    get grounds() { return groundsTex; },
+  };
 };

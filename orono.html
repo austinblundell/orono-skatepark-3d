@@ -169,7 +169,9 @@ label.tog input { accent-color: var(--accent); margin: 0; }
 }
 </style>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-<link rel="preload" as="fetch" href="park.glb" crossorigin>
+<link rel="preload" as="image" href="orono-assets/preview-wide.webp" media="(min-aspect-ratio: 98/100)" fetchpriority="high">
+<link rel="preload" as="image" href="orono-assets/preview-tall.webp" media="(max-aspect-ratio: 98/100)" fetchpriority="high">
+<link rel="preload" as="image" href="crowns/preview-crown.webp" fetchpriority="high">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.165.0/build/three.module.js",
@@ -197,8 +199,9 @@ html, body { background: #f7f6f1; }
   #park-bar { flex-wrap: wrap; height: auto; padding-block: 5px; }
   #park-bar > .btn { min-height: 30px; padding: 0 8px; font-size: 12px; }
 }
-#loading { background: #eeeee6; color: #5e6963; font-family: Archivo, "Helvetica Neue", Arial, sans-serif; }
-#stage.crowns-off #crownLayer { display: none !important; }
+#loading { inset: auto; top: 14px; left: 50%; transform: translateX(-50%); padding: 7px 14px; border-radius: 999px; background: rgba(251, 250, 245, 0.92); border: 1px solid #d7d9d0; box-shadow: 0 2px 10px rgba(20, 35, 28, 0.12); color: #202b28; font: 600 12px/1.3 Archivo, "Helvetica Neue", Arial, sans-serif; pointer-events: none; z-index: 8; white-space: nowrap; }
+#loading.err { inset: 0; top: 0; left: 0; transform: none; border-radius: 0; border: 0; background: #eeeee6; color: var(--err); font-size: 14px; white-space: normal; pointer-events: auto; z-index: 20; }
+#stage.crowns-off #crownLayer, #stage.crowns-off .preview-crowns { display: none !important; }
 #stage.labels-on .crown-target::after { display: block; }
 body.map-full #app { grid-template-rows: 0 0 minmax(0, 1fr); }
 </style>
@@ -248,6 +251,13 @@ body.map-full #app { grid-template-rows: 0 0 minmax(0, 1fr); }
     </aside>
     <div id="stage">
       <canvas id="c" tabindex="0"></canvas>
+      <div id="instant-preview" data-instant-preview>
+        <picture aria-hidden="true">
+          <source media="(max-aspect-ratio: 98/100)" srcset="orono-assets/preview-tall.webp">
+          <img src="orono-assets/preview-wide.webp" alt="" decoding="async" fetchpriority="high">
+        </picture>
+        <div class="preview-crowns" aria-label="Obstacle crowns"></div>
+      </div>
       <div id="labels"></div>
       <div id="crownLayer" class="crown-layer" hidden></div>
       <div id="tip" hidden></div>
@@ -259,7 +269,7 @@ body.map-full #app { grid-template-rows: 0 0 minmax(0, 1fr); }
           <div class="row"><b>Measuring</b><span class="spacer"></span><button class="btn small" id="measClear">Clear</button><button class="btn small" id="measDone">Done</button></div>
         </div>
       </div>
-      <div id="loading" role="status">Loading Orono Park…</div>
+      <div id="loading" role="status">Loading 3D map…</div>
       <!-- 2026-12-11 (user): Labels shows only at 3rd Lair; this switch (crown names) stays in the code, hidden and off. -->
       <div class="ps-tools" hidden><div class="ps-group"><button class="ps-tool" id="psLabels" aria-pressed="false" title="Show crown names">Labels<span class="ps-switch" aria-hidden="true"></span></button></div></div>
       <div class="ps-bottom">
@@ -276,22 +286,41 @@ body.map-full #app { grid-template-rows: 0 0 minmax(0, 1fr); }
 </div>
 <script>window.PARK = {"title": "Orono Park Skate Park \u00b7 Astra 6.2 Max Textured", "models": [{"slug": "astra-6.2-max-textured", "label": "GPT-6.2 Astra Max Textured", "short": "Astra Max Textured", "effort": "max", "look": {"tints": [{"match": "^(concrete_|buff_|honed top|manual_pad_plinth|pale_precast)", "color": [0.645, 0.717, 0.873], "contrast": 1.5, "sheen": 0.33}]}, "variants": {"yes": {"key": "astra-6.2-max-textured", "ready": true}}}], "photos": [], "initial": "astra-6.2-max-textured"};</script>
 <script src="crowns/crown-spots.js?v=judged1"></script>
-<script src="crowns/standings.js?v=votes2"></script>
-<script src="crowns/meshes.js"></script>
-<script src="crowns/models.js"></script>
-<script src="crowns/crown-records.js"></script>
-<script src="crowns/rider-crowns.js?v=browse2"></script>
-<script src="crowns/crown-suggestions.js?v=rider2"></script>
-<script src="crowns/crown-clips.js?v=flag1"></script>
-<script src="crowns/park-shell.js?v=1"></script>
-<script src="crowns/park-crowns.js?v=browse2"></script>
-<script src="sky.js"></script>
-<script src="landscape.js"></script>
-<script src="surfaces.js"></script>
-<script src="lightmaps.js"></script>
-<script src="finishes.js"></script>
-<script src="rain.js"></script>
-<script>window.PARK_DATA = {"astra-6.2-max-textured": {"url": "park.glb", "bytes": 53460088, "notes": "Orono Park Skate Park in Elk River, Minnesota. Dimensions are in metres. The tree panorama uses Autumn Park from Poly Haven (CC0)."}}</script>
+<script src="crowns/instant-preview.js?v=1"></script>
+<script>
+(() => {
+  let showCrowns = true;
+  try { if (localStorage.getItem('mob:park:crowns') === 'off') showCrowns = false; } catch (_) {}
+  let enabledIds = null;
+  try { const s = JSON.parse(localStorage.getItem('mob:orono:crowns:v1') || '{}'); if (Array.isArray(s.spots)) enabledIds = new Set(s.spots); } catch (_) {}
+  const spots = (window.OronoCrownSpots || []).filter(s => !enabledIds || enabledIds.has(s.id));
+  window.__oronoPreview = window.MobInstantPreview?.mount(document.getElementById('instant-preview'), {
+    wide: { pv: [1.032081,-0.224548,-0.33944,-0.339435,0,2.049221,-0.294777,-0.294772,-0.392191,-0.590915,-0.893264,-0.893249,0.211152,-5.282686,59.658053,59.757058], focal: 1.072253, ortho: false, w: 1280, h: 659 },
+    tall: { pv: [3.541548,-0.224548,-0.33944,-0.339435,0,2.049221,-0.294777,-0.294772,-1.345788,-0.590915,-0.893264,-0.893249,0.724558,-5.282686,101.481952,101.58026], focal: 1.072253, ortho: false, w: 390, h: 689 },
+    tallMedia: '(max-aspect-ratio: 98/100)',
+    crownIcon: 'crowns/preview-crown.webp',
+    imperialIcon: 'crowns/preview-imperial.webp',
+    spots,
+    crownsVisible: showCrowns,
+  });
+})();
+</script>
+<script src="crowns/standings.js?v=votes2" defer></script>
+<script src="crowns/meshes.js" defer></script>
+<script src="crowns/models.js" defer></script>
+<script src="crowns/crown-records.js" defer></script>
+<script src="crowns/rider-crowns.js?v=browse2" defer></script>
+<script src="crowns/crown-suggestions.js?v=rider2" defer></script>
+<script src="crowns/crown-clips.js?v=flag1" defer></script>
+<script src="crowns/park-shell.js?v=1" defer></script>
+<script src="crowns/park-crowns.js?v=browse2" defer></script>
+<script src="sky.js?v=fast1" defer></script>
+<script src="landscape.js?v=fast1" defer></script>
+<script src="surfaces.js?v=fast1" defer></script>
+<script src="lightmaps.js?v=fast1" defer></script>
+<script src="finishes.js?v=fast1" defer></script>
+<script src="rain.js" defer></script>
+<script>window.PARK_DATA = {"astra-6.2-max-textured": {"url": "orono-assets/park-base.glb.gz", "bytes": 3845000, "notes": "Orono Park Skate Park in Elk River, Minnesota. Dimensions are in metres. The tree panorama uses Autumn Park from Poly Haven (CC0)."}}</script>
 <script>
 // If the viewer's module never starts (no network for the three.js CDN), say so instead of leaving a blank page.
 setTimeout(function () {
@@ -305,8 +334,6 @@ setTimeout(function () {
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -338,14 +365,28 @@ const fmtBytes = b => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max
 
 const viewer = window.__viewer = { ready: false, error: null };
 
-// Faster picking (hover names, measuring, walking on the surface) when the BVH library loads; plain raycasting if not.
+// Faster picking (hover names, measuring, walking on the surface): load BVH lazily after first 3D render.
 let bvh = null;
-try {
-  bvh = await import('three-mesh-bvh');
-  THREE.BufferGeometry.prototype.computeBoundsTree = bvh.computeBoundsTree;
-  THREE.BufferGeometry.prototype.disposeBoundsTree = bvh.disposeBoundsTree;
-  THREE.Mesh.prototype.raycast = bvh.acceleratedRaycast;
-} catch (e) { console.warn('three-mesh-bvh did not load; picking falls back to plain raycasting', e); bvh = null; }
+function scheduleBvh(roots) {
+  import('three-mesh-bvh').then(mod => {
+    bvh = mod;
+    THREE.BufferGeometry.prototype.computeBoundsTree = bvh.computeBoundsTree;
+    THREE.BufferGeometry.prototype.disposeBoundsTree = bvh.disposeBoundsTree;
+    THREE.Mesh.prototype.raycast = bvh.acceleratedRaycast;
+    const queue = [];
+    for (const root of roots) if (root) root.traverse(o => {
+      if (o.isMesh && !o.isSkinnedMesh && o.geometry?.attributes?.position && !o.geometry.boundsTree) queue.push(o.geometry);
+    });
+    const pump = () => {
+      const start = performance.now();
+      while (queue.length && performance.now() - start < 10) {
+        try { queue.shift().computeBoundsTree(); } catch (e) {}
+      }
+      if (queue.length) setTimeout(pump, 16);
+    };
+    setTimeout(pump, 32);
+  }).catch(e => { console.warn('three-mesh-bvh did not load; picking falls back to plain raycasting', e); });
+}
 
 // ---------------------------------------------------------------- renderer, sky, light
 // The park is lit like a clear afternoon: one strong, slightly warm sun, and a much weaker blue light from the
@@ -387,8 +428,13 @@ const horizonScene = new THREE.Scene();
 horizonScene.background = plainBackdrop;
 const SKY = window.PARK_SKY || plainSky;
 let skyPicture = SKY.picture || null;
+let fullSkyPromise = null;
 if (!skyPicture) {
-  try { skyPicture = new Image(); skyPicture.src = SKY.jpg; await skyPicture.decode(); }
+  try {
+    skyPicture = new Image();
+    skyPicture.src = SKY.lowJpg || SKY.jpg;
+    await skyPicture.decode();
+  }
   catch (e) { console.warn('The sky picture did not load; painting a plain sky instead', e); Object.assign(SKY, plainSky); skyPicture = SKY.picture; }
 }
 const sunDirSky = new V3().fromArray(SKY.sun.dir).normalize();   // where the sun is in the sky picture
@@ -477,13 +523,15 @@ function skyLight() {
   const c = document.createElement('canvas'); c.width = 1024; c.height = 512;
   const g = c.getContext('2d', { willReadFrequently: true });
   g.drawImage(skyPicture, 0, 0, 1024, 512);
-  const px = g.getImageData(0, 0, 1024, 512), d = px.data, toLight = new Float32Array(256);
+  const px = g.getImageData(0, 0, 1024, 512), d = px.data;
+  const toLight = new Float32Array(256), toSrgb = new Uint8Array(4096);
   for (let i = 0; i < 256; i++) toLight[i] = Math.pow(i / 255, 2.2);
+  for (let i = 0; i < 4096; i++) toSrgb[i] = Math.min(255, Math.round(255 * Math.pow(i / 4095, 1 / 2.2)));
   for (let i = 0; i < d.length; i += 4) {
     const r = toLight[d[i]], gr = toLight[d[i + 1]], b = toLight[d[i + 2]], l = r * LUMA[0] + gr * LUMA[1] + b * LUMA[2];
-    d[i] = 255 * Math.pow(l + (r - l) * SKY_COLOUR, 1 / 2.2);
-    d[i + 1] = 255 * Math.pow(l + (gr - l) * SKY_COLOUR, 1 / 2.2);
-    d[i + 2] = 255 * Math.pow(l + (b - l) * SKY_COLOUR, 1 / 2.2);
+    d[i] = toSrgb[Math.max(0, Math.min(4095, Math.round((l + (r - l) * SKY_COLOUR) * 4095)))];
+    d[i + 1] = toSrgb[Math.max(0, Math.min(4095, Math.round((l + (gr - l) * SKY_COLOUR) * 4095)))];
+    d[i + 2] = toSrgb[Math.max(0, Math.min(4095, Math.round((l + (b - l) * SKY_COLOUR) * 4095)))];
   }
   g.putImageData(px, 0, 0);
   const b = BOUNCE.map(v => Math.round(255 * Math.pow(Math.min(1, v / SKY.scale), 1 / 2.2))).join(',');
@@ -627,8 +675,15 @@ function evenSheen(mt, share) {
   });
 }
 const rain = canFilm ? OronoRain(THREE, { renderer, scene, rework, creaseShade }) : null;
-const finishLoad = OronoFinishes(THREE, { renderer, rework, sunDir, skyColour: SKY_COLOUR, canFilm });
-function tuneMaterial(mt, look, finishes) {
+const finishes = OronoFinishes(THREE, {
+  renderer, rework, sunDir, skyColour: SKY_COLOUR, canFilm,
+  onUpgrade({ grounds } = {}) {
+    if (grounds) surroundings.setGrounds(grounds);
+    shadowsDirty = true;
+    needsRender = true;
+  },
+});
+function tuneMaterial(mt, look) {
   for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
     if (mt[k]) mt[k].anisotropy = MAX_ANISO;
   }
@@ -646,8 +701,6 @@ function tuneMaterial(mt, look, finishes) {
 
 // ---------------------------------------------------------------- models
 const loader = new GLTFLoader();
-loader.setDRACOLoader(new DRACOLoader().setDecoderPath(JSM + 'libs/draco/gltf/'));
-loader.setKTX2Loader(new KTX2Loader().setTranscoderPath(JSM + 'libs/basis/').detectSupport(renderer));
 loader.setMeshoptDecoder(MeshoptDecoder);
 
 // One entry per AI model. Each has up to two builds, picked by the header's Better data switch:
@@ -696,15 +749,18 @@ function ensureLoaded(m) {
 }
 
 async function loadModel(m) {
-  const bytes = await new THREE.FileLoader().setResponseType('arraybuffer').loadAsync(m.data.url, event => {
+  const raw = await new THREE.FileLoader().setResponseType('arraybuffer').loadAsync(m.data.url, event => {
     if (viewer.ready || !m.data.bytes) return;
     const percent = Math.min(100, Math.round(100 * event.loaded / m.data.bytes));
-    status(percent < 100 ? 'Loading Orono Park… ' + percent + '%' : 'Drawing Orono Park…');
+    status(percent < 100 ? 'Loading 3D map… ' + percent + '%' : 'Drawing 3D map…');
   });
+  const packed = new Uint8Array(raw);
+  const bytes = (packed[0] === 0x1f && packed[1] === 0x8b)
+    ? await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+    : raw;
   const gltf = await loader.parseAsync(bytes, '');
   const root = gltf.scene || (gltf.scenes && gltf.scenes[0]);
   if (!root) throw new Error('the glTF has no scene');
-  const finishes = await finishLoad;
   m.captureLight = finishes.capture;
   m.grounds = finishes.grounds;
   m.updateLighting = await finishes.bind(root, bytes);
@@ -725,19 +781,58 @@ async function loadModel(m) {
     for (const mt of [].concat(o.material)) {
       if (!mt || seen.has(mt)) continue;
       seen.add(mt); m.materials.push(mt);
-      tuneMaterial(mt, m.entry.look, finishes);
+      tuneMaterial(mt, m.entry.look);
       mt.userData.side0 = mt.side; mt.userData.wire0 = !!mt.wireframe;
       // a build loaded after the display switches were changed starts out matching them
       if (toggles.wire) mt.wireframe = true;
       if (toggles.backfaces) mt.side = THREE.DoubleSide;
     }
-    if (bvh && !o.isSkinnedMesh && !g.boundsTree) { try { g.computeBoundsTree(); } catch (e) { /* plain raycast for this one */ } }
   });
   m.stats = { tris, meshes, verts, materials: m.materials.length, bytes: m.data.bytes || 0 };
   m.box = new THREE.Box3().setFromObject(root, true);
   if (m.box.isEmpty()) throw new Error('the model has no geometry');
   updateLand(m);
   shadowsDirty = true;
+}
+
+async function streamHiResTextures(modelsList) {
+  const byUrl = new Map();
+  for (const m of modelsList) {
+    for (const mt of m.materials) {
+      const hi = mt.userData?.hi;
+      if (!hi) continue;
+      for (const [slot, url] of Object.entries(hi)) {
+        const tex = mt[slot];
+        if (!tex) continue;
+        if (!byUrl.has(url)) byUrl.set(url, new Set());
+        byUrl.get(url).add(tex);
+      }
+    }
+  }
+  const entries = [...byUrl.entries()].sort((a, b) => {
+    const pa = /img-0[368]\.|img-10\./.test(a[0]) ? 0 : 1;
+    const pb = /img-0[368]\.|img-10\./.test(b[0]) ? 0 : 1;
+    return pa - pb;
+  });
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < entries.length) {
+      const [url, texSet] = entries[cursor++];
+      try {
+        const res = await fetch(url);
+        if (!res.ok) continue;
+        const blob = await res.blob();
+        const bmp = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+        for (const tex of texSet) {
+          tex.dispose();
+          tex.image = bmp;
+          tex.needsUpdate = true;
+        }
+        needsRender = true;
+      } catch (e) { console.warn('Texture stream failed for', url, e); }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, entries.length) }, worker));
 }
 const allMaterials = () => ALL.flatMap(m => m.materials);
 
@@ -755,6 +850,20 @@ function updateLand(m) {
 // ground, and running out until it fades into the far field of the sky picture. It is scenery: it has no part
 // name, cannot be measured and is not walked on.
 const surroundings = OronoLandscape(THREE, {renderer, sunDir, rework, skyTex, skyScale: SKY.scale, skyDome: dome});
+if (SKY.lowJpg && SKY.jpg && SKY.lowJpg !== SKY.jpg && !SKY.picture) {
+  fullSkyPromise = (async () => {
+    const hi = new Image();
+    hi.src = SKY.jpg;
+    await hi.decode();
+    skyPicture = hi;
+    const hiTex = new THREE.Texture(hi);
+    Object.assign(hiTex, { colorSpace: THREE.SRGBColorSpace, wrapS: THREE.RepeatWrapping, anisotropy: Math.min(4, MAX_ANISO), needsUpdate: true });
+    dome.material.uniforms.map.value = hiTex;
+    surroundings.setSkyTex(hiTex);
+    skyTex.dispose();
+    needsRender = true;
+  })().catch(e => console.warn('Full sky upgrade failed:', e));
+}
 const LAND = { ease: 16, fine: 0.5, far: 240, fadeFrom: 77, fadeTo: 136 };
 const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 function patchy(x, z) {   // soft blotches, 0 to 1
@@ -1332,6 +1441,7 @@ function placeFrames(views) {
 }
 const crowns = MobParkCrowns.mount($('#crownLayer'), $('#parkCrowns'), THREE,
   () => { needsRender = true; }, (x, y) => pickScreen(x, y)?.hit);
+window.__oronoPreview?.onCrownClick(spot => crowns.openSpot(spot.id));
 let lastCrownFrame = 0;
 function render() {
   const { W, H } = stageSize();
@@ -1341,7 +1451,7 @@ function render() {
     aimCamera(W / H);
     persp.updateMatrixWorld();
     crowns.project(persp, W, H, active.root);
-  } else crowns.hide();
+  } else crowns.hide(single && !active.root && !stage.classList.contains('measuring') && !viewer.replay?.state.open);
   const show = v => { for (const m of ALL) m.group.visible = m === v.model; aimCamera(v.w / v.h); };
   if (active?.updateLighting) {
     active.traced = active.updateLighting(single && toggles.shadows && !toggles.person
@@ -1837,7 +1947,11 @@ function wireUI() {
   // Park page controls (crowns/park-shell.js): park switcher, Labels (crown names), Crowns, Fullscreen.
   MobParkShell.picker($('#parkPick'), 'orono');
   MobParkShell.toggle($('#psLabels'), null, on => { $('#stage').classList.toggle('labels-on', on); }, false);
-  MobParkShell.toggle($('#psCrowns'), 'mob:park:crowns', on => { $('#stage').classList.toggle('crowns-off', !on); needsRender = true; });
+  MobParkShell.toggle($('#psCrowns'), 'mob:park:crowns', on => {
+    $('#stage').classList.toggle('crowns-off', !on);
+    window.__oronoPreview?.setCrownsVisible(on);
+    needsRender = true;
+  });
   if (rain) {
     $('#psRain').hidden = false;
     MobParkShell.toggle($('#psRain'), null, on => { toggles.rain = on; needsRender = true; }, toggles.rain);
@@ -1889,7 +2003,7 @@ if (toggles.film) prepareFilm();
 buildToggles(); updateDataUI();
 updateHelp(); resize();
 requestAnimationFrame(frame);
-status(models.length ? `Loading ${models.length > 1 ? models.length + ' models' : 'the model'}…` : 'No models on this page.');
+status(models.length ? 'Loading 3D map…' : 'No models on this page.');
 for (const m of models) await ensureLoaded(m);
 const loaded = models.filter(m => m.root);
 if (!loaded.length) {
@@ -1899,14 +2013,35 @@ if (!loaded.length) {
 } else {
   if (!active.root) active = loaded[0];
   refreshUnion();
-  if (!compare && toggles.land && dome.visible && active.updateLighting?.(true, true)) {
-    active.captureLight(scene);
-  }
   refreshPanels();
   if (compare && qs.get('layout') === 'grid') toggleLayout('grid');
   viewOverview();
+  render();
+  window.__oronoPreview?.dismiss();
   status('');
   viewer.ready = true;
+  window.__parkPerf = window.__parkPerf || {};
+  window.__parkPerf.first3d = Math.round(performance.now());
+  window.__parkPerf.fullReady = false;
+  scheduleBvh(loaded.map(m => m.root));
+  // Stream full-res textures, 8K sky, concrete surfaces & traced lightmaps seamlessly in background.
+  Promise.all([
+    streamHiResTextures(loaded),
+    fullSkyPromise,
+    finishes.loadDeferred(),
+  ]).then(() => {
+    if (!compare && toggles.land && dome.visible && active.updateLighting?.(true, true)) {
+      const crownGroup = scene.getObjectByName('Obstacle crowns');
+      const prevVis = crownGroup?.visible;
+      if (crownGroup) crownGroup.visible = false;
+      active.captureLight(scene);
+      if (crownGroup) crownGroup.visible = prevVis;
+    }
+    shadowsDirty = true;
+    needsRender = true;
+    render();
+    window.__parkPerf.fullReady = Math.round(performance.now());
+  });
   // Load the other builds in the background, so the Better data switch flips without a wait.
   setTimeout(async () => {
     for (const m of ALL) if (!m.loading) { await ensureLoaded(m); await new Promise(r => setTimeout(r, 40)); }
@@ -1914,6 +2049,7 @@ if (!loaded.length) {
   }, 700);
 }
 </script>
+<script defer src="crowns/prefetch.js?v=1"></script>
 <script type="module" src="replay.js"></script>
 </body>
 </html>

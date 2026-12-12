@@ -397,5 +397,11 @@ window.OronoLandscape = function (T, { renderer, sunDir, rework, skyTex, skyScal
     grass(land.material);
     grass(turf.material);
   }
-  return { attach, updateSun, get foliage() { return trees; } };
+  function setGrounds(tex) {
+    if (tex) shared.uGrounds.value = tex;
+  }
+  function setSkyTex(tex) {
+    if (tex) shared.uPhoto.value = tex;
+  }
+  return { attach, updateSun, setGrounds, setSkyTex, get foliage() { return trees; } };
 };

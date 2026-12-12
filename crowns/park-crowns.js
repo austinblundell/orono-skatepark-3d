@@ -276,14 +276,14 @@ window.MobParkCrowns = (() => {
         }
       }
     }
-    function hide() {
+    function hide(keepDialog = false) {
       models.visible = false; previous = null;
       lastCamera = null;
       press = null;
       setHover(null);
       if (!suggestions.button.hidden) suggestions.reset();
       launcher.hidden = layer.hidden = suggestions.button.hidden = true;
-      if (dialog.open) dialog.close();
+      if (dialog.open && !keepDialog) dialog.close();
     }
 
     function countLabel() {
@@ -484,7 +484,11 @@ window.MobParkCrowns = (() => {
       if (find('.crown-count')) spotList();
       if (activeSpot && dialog.open) show('board', activeSpot);
     });
-    return { project, hide, tick };
+    function openSpot(id) {
+      const pin = pins.find(p => p.spot.id === id);
+      if (pin) show('board', pin.spot, pin.button);
+    }
+    return { project, hide, tick, openSpot };
   }
   return { mount };
 })();
