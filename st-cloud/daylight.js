@@ -77,38 +77,45 @@ window.HeritageDaylight = (() => {
     const mobileAssets = Boolean(q.mobileAssets);
     const fullFinishes = q.fullFinishes !== false;
     const aniso = Math.min(8, q.anisotropy || 8);
-    const atlasMax = q.rank === 0 ? 1024 : Math.max(2048, q.maxTex || 2048);
+    const atlasMax = q.maxAtlas || (q.rank === 0 ? 1024 : Math.max(2048, q.maxTex || 2048));
     const atlasUrl = mobileAssets ? 'st-cloud/daylight-mobile.webp' : 'lighting/cloud-light.webp';
-    // Low-tier devices skip extra surface/ground maps to stay within strict VRAM limits.
+    // The small canopy replaces 109,364 survey vertices, saving more buffer
+    // space than its texture costs. Keep the survey trees as an offline fallback.
     if (!fullFinishes) {
+      const atlas = await ParkLight.load(T, 'lighting/cloud', atlasUrl, { maxDim: atlasMax });
+      const trees = q.isIOS && await ParkLight.texture(T, 'lighting/mobile/canopy.webp', { maxDim: q.maxTex })
+        .catch(() => null);
       return {
         lightOnly: true,
         mobileAssets: true,
-        atlas: await ParkLight.load(T, 'lighting/cloud', atlasUrl, { maxDim: atlasMax }),
+        atlas, grounds: trees ? { trees } : null,
       };
     }
+    const surfaces = { mobileAssets, anisotropy: aniso, maxDim: q.maxTex || 0, ultra: q.rank === 3 };
     const [atlas, maps, grounds] = await Promise.all([
       ParkLight.load(T, 'lighting/cloud', atlasUrl, { maxDim: atlasMax }),
-      ParkFinish.load(T, 'lighting/', 'cloud', { mobileAssets, anisotropy: aniso, maxDim: q.maxTex || 0 }),
-      HeritageGrounds.load(T, { mobileAssets, anisotropy: aniso, maxDim: q.maxTex || 0 }),
+      ParkFinish.load(T, 'lighting/', 'cloud', surfaces),
+      HeritageGrounds.load(T, surfaces),
     ]);
     maps.floodMap = { value: null };
-    maps.fieldLamp = { value: new Float32Array(HeritageLamps.flat()) };
-    return { atlas, maps, grounds, mobileAssets };
+    if (!q.isIOS) maps.fieldLamp = { value: new Float32Array(HeritageLamps.flat()) };
+    return { atlas, maps, grounds, mobileAssets, simpleRain: q.isIOS };
   }
+  const lampLight=`
+    if (afterDark>.5) {
+      vec3 lamp=textureLod(floodMap,parkUV,mip).rgb;
+      reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(1.,.94,.84)*lamp.r*lamp.r*2.65;
+    }
+  `;
   // Keep baked sun, contact shading, the survey textures and all four times
   // of day without the extra surface maps, reflections or dynamic shadows.
-  function installMobile(T,scene,meshes,atlas) {
+  function installMobile(T,scene,meshes,atlas,grounds) {
     const floodMap={value:null};
     const lights=HeritageRain.glow(T);
     scene.add(lights);
-    const trees=meshes.filter(o=>/^(Neighborhood trees|Landscape · hardwood)/.test(o.material.name));
-    const lampLight=`
-      if (afterDark>.5) {
-        vec3 lamp=textureLod(floodMap,parkUV,mip).rgb;
-        reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(1.,.94,.84)*lamp.r*lamp.r*2.65;
-      }
-    `;
+    const surveyTrees=meshes.filter(o=>/^(Neighborhood trees|Landscape · hardwood)/.test(o.material.name));
+    const landscape=grounds ? HeritageGrounds.install(T,scene,meshes,grounds,uniforms)
+      : {trees:{set visible(on){for(const tree of surveyTrees)tree.visible=on;}}};
     for (const mesh of meshes) {
       const m=mesh.material;
       if (!m.isMeshStandardMaterial || !mesh.geometry.attributes.transferUV) continue;
@@ -123,7 +130,7 @@ window.HeritageDaylight = (() => {
     }
     let pending;
     return {
-      trees:{set visible(on){for(const tree of trees)tree.visible=on;}},
+      trees:landscape.trees,
       lights,
       prepareNight(){
         if(floodMap.value)return;
@@ -132,10 +139,10 @@ window.HeritageDaylight = (() => {
       }
     };
   }
-  function install(T,renderer,scene,model,{atlas,maps,grounds,lightOnly,mobileAssets}) {
+  function install(T,renderer,scene,model,{atlas,maps,grounds,lightOnly,mobileAssets,simpleRain}) {
     const meshes = atlas.bind(model);
     renderer.toneMapping = T.ACESFilmicToneMapping;
-    if(lightOnly)return installMobile(T,scene,meshes,atlas);
+    if(lightOnly)return installMobile(T,scene,meshes,atlas,grounds);
     const landscape=HeritageGrounds.install(T,scene,meshes,grounds,uniforms);
     let floodPending;
     landscape.prepareNight=()=>{
@@ -144,8 +151,14 @@ window.HeritageDaylight = (() => {
       return floodPending??=ParkLight.texture(T,floodUrl)
         .then(t=>{maps.floodMap.value=t;}).finally(()=>{floodPending=null;});
     };
-    landscape.mirrors=HeritageMirrors.create(T,renderer,scene);
-    Object.assign(maps,landscape.mirrors.uniforms);
+    // Disabling the reflection draw alone still links both mirror samplers
+    // and the nine-lamp specular loop into every daytime program.
+    const rainDeclarations = simpleRain ? 'uniform sampler2D floodMap;'
+      : HeritageRain.declarations+HeritageMirrors.uniformGLSL;
+    if (!simpleRain) {
+      landscape.mirrors=HeritageMirrors.create(T,renderer,scene);
+      Object.assign(maps,landscape.mirrors.uniforms);
+    }
     landscape.lights=HeritageRain.glow(T);
     scene.add(landscape.lights);
     for (const mesh of meshes) {
@@ -162,12 +175,16 @@ window.HeritageDaylight = (() => {
       if(kind==='trowel')layer.albedo=tint+layer.albedo;
       if(kind==='terracotta')layer.albedo=tintClay+layer.albedo;
       if(scenery)layer.albedo=scenery.albedo;
-      const flood=surface?HeritageRain.apply(layer,kind,m.name.startsWith('Lighting · opal')):'';
+      const flood=!surface?'':simpleRain?lampLight:HeritageRain.apply(layer,kind,m.name.startsWith('Lighting · opal'));
+      if (simpleRain && surface && layer.finish && kind !== 'metal') {
+        layer.finish+='roughnessFactor=mix(roughnessFactor,.21,afterDark);';
+        layer.albedo+='diffuseColor.rgb*=mix(1.,.58,afterDark);';
+      }
       ParkLight.patch(m, {
         ...layer,
         key:'heritage/'+kind+(m.name.startsWith('Lighting · opal')?'/lens':''), transfer:surface ? atlas.illumination : null,
         uniforms:{...uniforms,...maps,groundShade:grounds.groundShade,turfMap:grounds.turfMap},
-        declarations:'uniform float lateSun, diffuseSky;'+ParkFinish.declarations+HeritageGrounds.declarations+HeritageRain.declarations+HeritageMirrors.uniformGLSL,
+        declarations:'uniform float lateSun, diffuseSky;'+ParkFinish.declarations+HeritageGrounds.declarations+rainDeclarations,
         lighting:(surface ? lighting : '')+(scenery?.lighting||'')+flood, film
       });
     }

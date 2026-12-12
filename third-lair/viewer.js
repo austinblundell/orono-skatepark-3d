@@ -8,7 +8,8 @@
   const anchors = {street:[81,1,37],bowl:[158,5,39],mini:[137,1.5,96],ditch:[6.5,1.2,31],yard:[-42,2,121]};
   const offsets = {street:[5,-46],bowl:[9,-27],mini:[18,32],ditch:[-29,-22],yard:[-14,31]};
   let zone = "all", plan = false, labels = true, measuring = false, selection = null;
-  let camera, controls, scene, renderer, light, sky, bounce, map, modelBytes, frame = 0;
+  let camera, controls, scene, renderer, light, sky, bounce, map, frame = 0;
+  let ready = false;
   let lens,atmosphere,ground,mapCamera, videoCamera, activeShot=null, detailRow=null;
   let quality=null, governor=null;
   const yieldMain=()=>new Promise(r=>setTimeout(r,0));
@@ -391,7 +392,17 @@
       panel.position.set(...position);env.add(panel);
     }
     const gen=new T.PMREMGenerator(renderer);
-    scene.environment=gen.fromScene(env,.035,.1,60).texture;gen.dispose();
+    try {
+      if (quality.isIOS) {
+        // fromScene always renders a 256px cube. These four soft panels need
+        // only a small reflection probe, with no persistent depth attachment.
+        const cube=new T.WebGLCubeRenderTarget(64,{type:T.HalfFloatType});
+        try {
+          new T.CubeCamera(.1,60,cube).update(renderer,env);
+          scene.environment=gen.fromCubemap(cube.texture).texture;
+        } finally { cube.dispose(); }
+      } else scene.environment=gen.fromScene(env,.035,.1,60).texture;
+    } finally { gen.dispose(); }
     for(const p of env.children){p.geometry.dispose();p.material.dispose();}
     sky=new T.HemisphereLight(0xf1f1ef,0xb0a38d,.76);scene.add(sky);
     light=new T.DirectionalLight(0xfff1dc,2.15);light.castShadow=quality?quality.shadows:true;
@@ -414,6 +425,7 @@
     return meshes.filter(mesh=>mesh.visible);
   }
   function fit(detail=null,keepFrameLink=false){
+    if (!light || !vertexLists.size) return;
     const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;
     detailRow=detail;
     if(activeShot!==null){
@@ -687,7 +699,7 @@
   }
   function scheduleFrame(){
     clearTimeout(spinTimer);
-    if(!map||frame||document.hidden||renderer.getContext().isContextLost())return;
+    if(!ready||frame||document.hidden||renderer.getContext().isContextLost())return;
     frame=requestAnimationFrame(draw);
   }
   function present(active,dirty=true){
@@ -713,10 +725,20 @@
   document.addEventListener("visibilitychange",invalidate);
   document.addEventListener("close",invalidate,true);
   reducedMotion.addEventListener("change",invalidate);
-  $("download").onclick=()=>{
-    if(!modelBytes)return;
-    const url=URL.createObjectURL(new Blob([modelBytes],{type:"model/gltf-binary"}));
-    const a=document.createElement("a");a.href=url;a.download=modelName;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  async function readModel(mobile = false) {
+    const response=await fetch(mobile ? "terrain-mobile.glb.gz" : "terrain.glb.gz?v=fast1");
+    if(!response.ok)throw Error("The terrain is unavailable.");
+    return ParkLight.readBinary(response);
+  }
+  // Avoid pinning a second copy of the GLB for the rarely used download.
+  $("download").onclick=async()=>{
+    $("download").disabled=true;
+    try {
+      const url=URL.createObjectURL(new Blob([await readModel()],{type:"model/gltf-binary"}));
+      const a=document.createElement("a");a.href=url;a.download=modelName;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    } catch {
+      notice("The model couldn’t be downloaded. Try again.");
+    } finally { $("download").disabled=false; }
   };
   function resize(){
     renderer.setSize(stage.clientWidth,stage.clientHeight,false);
@@ -754,53 +776,78 @@
       const id=group.userData.area;
       if(!id||!areas[id])continue;
       groups.set(id,group);
-      const list=[],arrays=[];let count=0;
+      const list=[];let count=0;
       group.traverse(mesh=>{
         if(!mesh.isMesh)return;
         mesh.castShadow=mesh.receiveShadow=true;list.push(mesh);
-        const attr=mesh.geometry.getAttribute("position"),v=vec(0,0,0),arr=new Float32Array(attr.count*3);
-        for(let i=0;i<attr.count;i++){v.fromBufferAttribute(attr,i).applyMatrix4(mesh.matrixWorld);v.toArray(arr,i*3);}
-        arrays.push(arr);count+=arr.length;
+        count+=mesh.geometry.getAttribute("position").count;
         const aniso=Math.min(Math.min(8,quality?.anisotropy||8),renderer.capabilities.getMaxAnisotropy());
         for(const mat of Array.isArray(mesh.material)?mesh.material:[mesh.material]){
           for(const tx of [mat.map,mat.normalMap,mat.roughnessMap])if(tx)tx.anisotropy=aniso;
           mat.envMapIntensity=.55;
         }
       });
-      const joined=new Float32Array(count);let i=0;
-      for(const arr of arrays){joined.set(arr,i);i+=arr.length;}
+      const joined=new Float32Array(count*3),v=vec(0,0,0);
+      let offset=0;
+      for(const mesh of list){
+        const attr=mesh.geometry.getAttribute("position");
+        for(let i=0;i<attr.count;i++){
+          v.fromBufferAttribute(attr,i).applyMatrix4(mesh.matrixWorld).toArray(joined,offset);
+          offset+=3;
+        }
+      }
       vertexLists.set(id,joined);meshLists.set(id,list);
     }
   }
-  async function capModelTextures(root, maxDim) {
-    if (!maxDim || maxDim >= 1536 || !window.ParkQuality?.capTexture) return;
-    const seen = new Set();
-    const list = [];
-    root.traverse(mesh => {
-      if (!mesh.isMesh) return;
-      for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-        for (const tx of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap, mat.aoMap]) {
-          if (tx && !seen.has(tx)) { seen.add(tx); list.push(tx); }
-        }
-      }
-    });
-    let started = performance.now();
-    for (const tx of list) {
-      await ParkQuality.capTexture(tx, maxDim);
-      if (performance.now() - started > 8) {
-        await yieldMain();
-        started = performance.now();
-      }
+  // The mobile GLB has the same meshopt streams with 768² textures. Bound
+  // decodes on smaller devices too. Use the parser's texture loader
+  // so shared sources, samplers, color spaces and flipY stay under glTF control.
+  function sizedTextures(parser) {
+    const loader = new T.TextureLoader();
+    let pending = Promise.resolve();
+    parser.textureLoader = {
+      load(url, onLoad, progress, onError) {
+        pending = pending.then(async () => {
+          const texture = await loader.loadAsync(url, progress);
+          const source = texture.image;
+          if (await ParkQuality.capTexture(texture, quality.lairMaxGlbTex)) {
+            source.removeAttribute("src");
+          }
+          return texture;
+        }).then(onLoad, onError);
+      },
+    };
+    return { name: "LairSizedTextures" };
+  }
+  async function loadTerrain() {
+    const loader = new T.GLTFLoader().setMeshoptDecoder(T.MeshoptDecoder);
+    if (quality.lairMaxGlbTex < 1536 && window.ParkQuality?.capTexture) loader.register(sizedTextures);
+    const gltf = await loader.parseAsync(await readModel(quality.lairMaxGlbTex <= 768), "");
+    map=gltf.scene;scene.add(map);
+    const street=map.children.find(group=>group.userData.area==="street");
+    const contest=gltf.scenes.find(group=>group.userData.streetSetup==="august");
+    const contestStreet=contest?.children.find(group=>group.userData.area==="street");
+    for(const feature of [...(contestStreet?.children||[])]){
+      if(feature.userData.streetSetup==="august")street.add(feature);
     }
+    datedFeatures.push(...street.children.filter(feature=>feature.userData.streetSetup));
+    showSetup(streetSetup);
+    for(const child of [...map.children])if(child.isLight||child.isCamera)child.removeFromParent();
+    await yieldMain();
+    cacheGeometry();
+    await yieldMain();
+    await loadFinishes(gltf);
+    $("download").disabled=false;
   }
   async function start(){
     const bowlPlan=location.hash==="#indoor-bowl";
     selectArea(bowlPlan?"bowl":"all");
     await window.__lairPreview?.before3D?.();
-    const modelReq=fetch("terrain.glb.gz?v=fast1");
     const preQuality=window.ParkQuality
       ? ParkQuality.detect({ parkId: location.pathname })
-      : { tier: "ultra", rank: 3, antialias: true, powerPreference: "high-performance", pixelRatio: Math.min(window.devicePixelRatio||1,2), minPixelRatio: 1.4, maxPixelRatio: Math.min(window.devicePixelRatio||1,2), anisotropy: 8, maxTex: 4096, shadows: true, shadowMapSize: 2048, postProcess: true, mobileAssets: false, spinCrowns: true, lairMaxGlbTex: 1536 };
+      : { rank: 0, antialias: true, powerPreference: 'default', pixelRatio: Math.min(devicePixelRatio || 1, 1.5),
+          anisotropy: 2, maxTex: 512, maxAtlas: 1024, mobileAssets: true, fullFinishes: false,
+          shadowMapSize: 512, shadows: false, ktxWorkers: 1, maxKtx: 512, lairMaxGlbTex: 512 };
     renderer=new T.WebGLRenderer({canvas,antialias:preQuality.antialias,alpha:false,powerPreference:preQuality.powerPreference});
     quality=window.ParkQuality
       ? ParkQuality.detect({ parkId: location.pathname, gl: renderer.getContext() })
@@ -809,17 +856,10 @@
     renderer.outputColorSpace=T.SRGBColorSpace;
     renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1;
     renderer.shadowMap.enabled=quality.shadows;renderer.shadowMap.type=T.PCFSoftShadowMap;
-    const lighting=WorkshopLight.load(T, quality).catch(error=>{console.warn(error);return null;});
-    const response=await modelReq;
-    if(!response.ok)throw Error("The terrain is unavailable.");
-    const packed=new Uint8Array(await response.arrayBuffer());
-    modelBytes=packed[0]===0x1f&&packed[1]===0x8b
-      ? new Uint8Array(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer())
-      : packed;
-    $("download").disabled=false;
-    await yieldMain();
+    const loadLighting=()=>WorkshopLight.load(T, quality).catch(error=>{console.warn(error);return null;});
+    const lighting=!quality.isIOS && loadLighting();
     scene=new T.Scene();scene.background=new T.Color(0xe4e3db);
-    surroundings();
+    if (!quality.isIOS) surroundings();
     lens=quality.postProcess ? ParkLens.create(T,renderer,scene) : null;
     governor=window.ParkQuality?.createGovernor({
       renderer,
@@ -841,23 +881,9 @@
     controls=new T.OrbitControls(camera,mapSurface);controls.enableDamping=false;controls.screenSpacePanning=true;
     controls.minZoom=.45;controls.maxZoom=32;controls.zoomSpeed=1.17;
     controls.addEventListener("change",invalidate);
-    const gltf=await new T.GLTFLoader().setMeshoptDecoder(T.MeshoptDecoder).parseAsync(modelBytes.buffer,"");
-    map=gltf.scene;scene.add(map);
-    const street=map.children.find(group=>group.userData.area==="street");
-    const contest=gltf.scenes.find(group=>group.userData.streetSetup==="august");
-    const contestStreet=contest?.children.find(group=>group.userData.area==="street");
-    for(const feature of [...(contestStreet?.children||[])]){
-      if(feature.userData.streetSetup==="august")street.add(feature);
-    }
-    datedFeatures.push(...street.children.filter(feature=>feature.userData.streetSetup));
-    showSetup(streetSetup);
-    for(const child of [...map.children])if(child.isLight||child.isCamera)child.removeFromParent();
-    await yieldMain();
-    cacheGeometry();
-    await yieldMain();
-    await loadFinishes(gltf);
-    await capModelTextures(map, quality.lairMaxGlbTex);
-    const atlas=await lighting;
+    await loadTerrain();
+    if (quality.isIOS) surroundings();
+    const atlas=await (lighting || loadLighting());
     if(atlas){
       try { atmosphere=WorkshopLight.install(T,scene,renderer,map,light,sky,bounce,ground,atlas,yard); }
       catch (error) { console.warn("Using standard lighting",error); }
@@ -866,7 +892,8 @@
     markers=HeritageMarkers.create(T,scene,invalidate);buildCrownPins();
     if(cachedRiders)applyRiders(cachedRiders);
     resize();new ResizeObserver(resize).observe(stage);
-    if(bowlPlan)selectArea("bowl");
+    // Preview labels can change the selection while the model is decoding.
+    if(zone!=="all")selectArea(zone);
     setView(bowlPlan);
     const focus={"#euro-gap":"Euro gap step-up","#shop-ledge":"Shop ledge length","#contest-hubba":"Contest hubba grind length","#ditch-ledge":"Ditch grind edge length","#west-ramps":"Tall west quarter rise","#west-wall":"Full quarter width"};
     if(location.hash==="#street-2026")selectArea("street");
@@ -875,35 +902,8 @@
     if(location.hash.startsWith("#ride="))ride(location.hash.slice(6));
     else if($("zone-select").value.startsWith("ride:"))ride($("zone-select").value.slice(5));
     if(focus[location.hash])chooseDimension(rows.find(r=>r.label===focus[location.hash]));
-    if (quality.rank < 3) {
-      const textures = new Set();
-      map.traverse(o => {
-        if (!o.isMesh) return;
-        for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
-          for (const tx of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap, m.aoMap]) {
-            if (tx) textures.add(tx);
-          }
-        }
-      });
-      if (atlas?.atlas?.illumination) textures.add(atlas.atlas.illumination);
-      if (atlas?.tabletop) textures.add(atlas.tabletop);
-      if (atlas?.loose) textures.add(atlas.loose);
-      if (atlas?.maps) {
-        for (const entry of Object.values(atlas.maps)) {
-          if (entry?.value?.isTexture) textures.add(entry.value);
-        }
-      }
-      const ready = renderer.compileAsync ? renderer.compileAsync(scene, camera) : Promise.resolve();
-      let started = performance.now();
-      for (const tx of textures) {
-        renderer.initTexture(tx);
-        if (performance.now() - started > 6) {
-          await new Promise(resolve => requestAnimationFrame(resolve));
-          started = performance.now();
-        }
-      }
-      await ready;
-    }
+    if (quality.rank < 3) await ParkLight.warmup(T,renderer,scene,camera,quality,atlas);
+    ready=true;
     viewDirty=false;camera.updateMatrixWorld();overlays();layoutCrowns();present(camera,true);markers?.render(renderer,camera);
     window.__lairPreview?.dismiss();
     $("loading").hidden=true;

@@ -2,7 +2,47 @@
 // UVs are supplied separately so the source GLBs stay useful in other viewers.
 window.ParkLight = (() => {
   'use strict';
-  async function texture(T, url, options = {}) {
+  // Some hosts return .gz bytes, others apply Content-Encoding and hand us
+  // the raw GLB/UV. Sniff two bytes, including across chunk boundaries,
+  // without retaining an extra packed ArrayBuffer and Blob for the whole file.
+  async function readBinary(response) {
+    const reader = response.body.getReader();
+    const prefix = [];
+    let length = 0;
+    while (length < 2) {
+      const {value, done} = await reader.read();
+      if (done) throw Error('Truncated park data');
+      if (value.length) {
+        prefix.push(value);
+        length += value.length;
+      }
+    }
+    const gzip = prefix[0][0] === 0x1f && (prefix[0][1] ?? prefix[1][0]) === 0x8b;
+    const stream = new ReadableStream({
+      start(controller) {
+        for (const chunk of prefix) controller.enqueue(chunk);
+        prefix.length = 0;
+      },
+      async pull(controller) {
+        const {value, done} = await reader.read();
+        if (done) controller.close();
+        else controller.enqueue(value);
+      },
+      cancel(reason) { return reader.cancel(reason); },
+    });
+    return new Response(gzip ? stream.pipeThrough(new DecompressionStream('gzip')) : stream).arrayBuffer();
+  }
+
+  // Bound secondary image decodes, including nested finish/grounds loads.
+  // Leave the desktop downloads in parallel.
+  let pending = Promise.resolve();
+  function texture(T, url, options = {}) {
+    if (!window.__parkQuality?.isIOS) return loadTexture(T, url, options);
+    const next = pending.then(() => loadTexture(T, url, options));
+    pending = next.then(() => {}, () => {});
+    return next;
+  }
+  async function loadTexture(T, url, options) {
     const t = await new T.TextureLoader().loadAsync(url);
     // Cap secondary texture dimensions to the active device tier's VRAM budget
     // while retaining the original survey UVs.
@@ -25,6 +65,7 @@ window.ParkLight = (() => {
           t.image = scaled;
         }
       }
+      if (window.__parkQuality?.isIOS && t.image !== pic) pic.removeAttribute('src');
     }
     t.colorSpace = options.srgb ? T.SRGBColorSpace : T.NoColorSpace;
     t.flipY = false;
@@ -41,10 +82,7 @@ window.ParkLight = (() => {
     const [coords, illumination] = await Promise.all([
       fetch(prefix + '.uv.gz').then(async response => {
         if (!response.ok) throw Error('Missing light coordinates');
-        const packed = new Uint8Array(await response.arrayBuffer());
-        return packed[0] === 0x1f && packed[1] === 0x8b
-          ? new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
-          : packed.buffer;
+        return readBinary(response);
       }),
       texture(T, atlasUrl, options),
     ]);
@@ -138,5 +176,47 @@ window.ParkLight = (() => {
     material.needsUpdate = true;
   }
 
-  return { texture, load, patch };
+  // Keep the preview responsive while uploading textures. On iOS, finish
+  // uploads first, then link small batches against the real scene's lighting.
+  async function warmup(T, renderer, scene, camera, quality, atlas) {
+    const textures = new Set();
+    const meshes = [];
+    scene.traverseVisible(o => {
+      if (!o.isMesh) return;
+      meshes.push(o);
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+        for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap']) {
+          if (m[key]) textures.add(m[key]);
+        }
+      }
+    });
+    for (const t of [atlas?.atlas?.illumination, atlas?.loose, atlas?.tabletop,
+      atlas?.grounds?.trees, atlas?.grounds?.groundShade?.value, atlas?.grounds?.turfMap?.value,
+      ...Object.values(atlas?.maps || {}).map(uniform => uniform.value)]) {
+      if (t?.isTexture) textures.add(t);
+    }
+    const ready = !quality.isIOS && renderer.compileAsync?.(scene, camera);
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    let started = performance.now();
+    for (const t of textures) {
+      renderer.initTexture(t);
+      if (performance.now() - started > 6) {
+        await frame();
+        started = performance.now();
+      }
+    }
+    if (!quality.isIOS || !renderer.compileAsync) return ready;
+    await frame();
+    const batch = new T.Group();
+    for (const mesh of meshes) {
+      // Share geometry and materials without moving any pickable scene nodes.
+      batch.add(new T.Mesh(mesh.geometry, mesh.material));
+      if (batch.children.length === 8 || mesh === meshes[meshes.length - 1]) {
+        await renderer.compileAsync(batch, camera, scene);
+        batch.clear();
+      }
+    }
+  }
+
+  return { texture, readBinary, load, patch, warmup };
 })();

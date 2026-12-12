@@ -47,7 +47,7 @@ window.ParkSky = (() => {
     const maxDim=options.maxDim||0;
     const skies={},pending={};
     async function load(id){
-      const skyUrl=mobileAssets ? path+'mobile/'+id+'.webp' : path+id+'.webp';
+      const skyUrl=mobileAssets ? path+'mobile/'+id+'.webp' : path+id+(options.ultra?'.jpg':'.webp');
       const [t,hdr]=await Promise.all([ParkLight.texture(T,skyUrl,{maxDim}),
         new T.RGBELoader().loadAsync(path+id+'.hdr')]);
       t.wrapS=T.RepeatWrapping;

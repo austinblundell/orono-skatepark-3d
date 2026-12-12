@@ -303,15 +303,47 @@ window.MobInstantPreview = (() => {
       window.__viewer?.invalidate?.();
       fadeOut();
     });
-    // A killed WebKit page can reopen in the same tab without pagehide.
-    // Keep the preview visible on that retry until the rider opts back into 3D,
-    // and step down the adaptive quality tier so the retry stays within memory.
+    // WebKit can recreate the tab with empty session storage after terminating
+    // its web process. Arm both stores before any model request or GL context.
     async function before3D() {
-      if (!matchMedia('(max-width: 820px), (pointer: coarse)').matches) return;
+      const ios = window.ParkQuality?.isIOS?.();
+      if (!ios && !matchMedia('(max-width: 820px), (pointer: coarse)').matches) return;
       const key = 'mob:starting3d:' + location.pathname;
-      let previous;
-      try { previous = Number(sessionStorage.getItem(key)); } catch { return; }
-      if (previous && Date.now() - previous < 90000) {
+      const stores = [];
+      let interrupted = false;
+      for (const name of ios ? ['sessionStorage', 'localStorage'] : ['sessionStorage']) {
+        try {
+          const store = window[name];
+          const previous = Number(store.getItem(key));
+          const age = Date.now() - previous;
+          if (previous && age >= 0 && age < 90000) interrupted = true;
+          stores.push(store);
+        } catch {}
+      }
+      let stamp;
+      function arm() {
+        stamp = String(Date.now());
+        let stored = false;
+        for (const store of stores) {
+          try {
+            store.setItem(key, stamp);
+            stored ||= store.getItem(key) === stamp;
+          } catch {}
+        }
+        return stored;
+      }
+      clearAttempt = () => {
+        for (const store of stores) {
+          // A second tab may have started the same park in the meantime.
+          try { if (store.getItem(key) === stamp) store.removeItem(key); } catch {}
+        }
+      };
+      window.addEventListener('pagehide', clearAttempt);
+      window.addEventListener('pageshow', event => {
+        if (event.persisted && stamp && !dismissed) arm();
+      });
+      const stored = arm();
+      if (interrupted || (ios && !stored && performance.getEntriesByType('navigation')[0]?.type === 'reload')) {
         window.ParkQuality?.recordCrash?.(location.pathname);
         const loading = document.getElementById('loading');
         const button = document.createElement('button');
@@ -323,12 +355,8 @@ window.MobInstantPreview = (() => {
         await new Promise(resolve => button.onclick = resolve);
         button.remove();
         if (loading) loading.hidden = false;
+        arm();
       }
-      try { sessionStorage.setItem(key, String(Date.now())); } catch { return; }
-      clearAttempt = () => {
-        try { sessionStorage.removeItem(key); } catch {}
-      };
-      window.addEventListener('pagehide', clearAttempt, { once: true });
     }
 
     return {
@@ -365,7 +393,7 @@ window.MobInstantPreview = (() => {
       dismiss() {
         if (dismissed) return;
         dismissed = true;
-        if (clearAttempt) setTimeout(clearAttempt, 8000);
+        if (clearAttempt) setTimeout(clearAttempt, 15000);
         ro.disconnect();
         mq.removeEventListener('change', layout);
         fadeOut();

@@ -83,7 +83,7 @@ window.HeritageGrounds = (() => {
     const maxDim = options.maxDim || 0;
     const [groundShade,turfMap,trees]=await Promise.all([
       ParkLight.texture(T, mobileAssets ? 'st-cloud/shade-mobile.webp' : 'st-cloud/shade.webp', {maxDim}),
-      ParkLight.texture(T, mobileAssets ? 'lighting/mobile/grounds.webp' : 'lighting/grounds.webp', {tile:true, anisotropy:aniso, maxDim}),
+      ParkLight.texture(T, options.ultra ? 'lighting/grounds.jpg' : mobileAssets ? 'lighting/mobile/grounds.webp' : 'lighting/grounds.webp', {tile:true, anisotropy:aniso, maxDim}),
       ParkLight.texture(T, mobileAssets ? 'lighting/mobile/canopy.webp' : 'lighting/canopy.webp', {maxDim})
     ]);
     return {groundShade:{value:groundShade},turfMap:{value:turfMap},trees};

@@ -37,22 +37,24 @@ window.SkateYard = (() => {
     }
     return trees;
   }
-  function shadows(T,trees,texture){
+  function shadows(T,trees,texture,size){
     // Cast the silhouettes onto the grass using the same projection as the
     // wood's baked sunlight. The second, soft lobe sits under the trunk.
     const c=document.createElement('canvas');
-    c.width=c.height=1024;
+    c.width=c.height=size;
     const ctx=c.getContext('2d');
+    if (!ctx) return null;
+    const scale=size/1024;
     const tile=texture.image.width/3;
     for(const [x,,z,w,h,id] of trees){
       const cx=512+(x+8.27)*10.24,cy=512+(z-35.2)*10.24;
-      ctx.setTransform(1,0,0,1,cx,cy);
+      ctx.setTransform(scale,0,0,scale,cx*scale,cy*scale);
       const contact=ctx.createRadialGradient(0,0,0,0,0,w*4.1);
       contact.addColorStop(0,'rgba(0,0,0,.83)');
       contact.addColorStop(1,'rgba(0,0,0,0)');
       ctx.fillStyle=contact;ctx.globalAlpha=1;
       ctx.fillRect(-w*4.1,-w*4.1,8.2*w,8.2*w);
-      ctx.setTransform(.832,-.555,-.46,-.69,cx,cy);
+      ctx.setTransform(.832*scale,-.555*scale,-.46*scale,-.69*scale,cx*scale,cy*scale);
       ctx.globalAlpha=.857;
       ctx.drawImage(texture.image,(id%3)*tile,Math.floor(id/3)*tile,tile,tile,-w*5.12,-h*10.24,w*10.24,h*10.24);
     }
@@ -101,10 +103,11 @@ window.SkateYard = (() => {
     const mobileAssets=Boolean(quality.mobileAssets);
     const maxDim=quality.maxTex||0;
     const aniso=Math.min(4,quality.anisotropy||4);
+    const ultra=quality.rank===3;
     const [sky,leaves,grassMap]=await Promise.all([
-      ParkSky.create(T,scene,renderer,'../lighting/',{mobileAssets,maxDim}),
+      ParkSky.create(T,scene,renderer,'../lighting/',{mobileAssets,maxDim,ultra}),
       ParkLight.texture(T,mobileAssets?'../lighting/mobile/canopy.webp':'../lighting/canopy.webp',{maxDim}),
-      ParkLight.texture(T,mobileAssets?'../lighting/mobile/grounds.webp':'../lighting/grounds.webp',{tile:true,anisotropy:aniso,maxDim})
+      ParkLight.texture(T,ultra?'../lighting/grounds.jpg':mobileAssets?'../lighting/mobile/grounds.webp':'../lighting/grounds.webp',{tile:true,anisotropy:aniso,maxDim})
     ]);
     const sun=new T.Vector3(-.46,1,-.69).normalize();
     const weather={sunVector:{value:sun},afterDark:{value:0},lateSun:{value:0},diffuseSky:{value:0}};
@@ -123,7 +126,7 @@ window.SkateYard = (() => {
       props.visible=sky.dome.visible=show;
       yard.value=Number(show);
       if(show){
-        treeShadows.value??=shadows(T,line,leaves);
+        treeShadows.value??=shadows(T,line,leaves,quality.isIOS?512:1024);
         sky.set('day',sun);
         scene.environmentIntensity=.613;
       }else{

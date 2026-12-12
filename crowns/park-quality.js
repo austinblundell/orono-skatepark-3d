@@ -6,6 +6,12 @@ window.ParkQuality = (() => {
   const TIERS = ['low', 'mid', 'high', 'ultra'];
   const STEPDOWN_KEY = 'mob:quality-stepdown:v1';
   const STEPDOWN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+  // Some WebKit configurations throw on *reading* the storage property. A
+  // retry must still use the lower tier in this document if writes fail.
+  const crashMemory = new Map();
+  function persistentStorage() {
+    try { return window.localStorage; } catch { return null; }
+  }
 
   const SOFTWARE_GPU = /swiftshader|llvmpipe|software|microsoft basic|subzero|mesa offscreen/i;
   const WEAK_GPU = /mali-4|mali-t|adreno.*(?:3\d\d|4\d\d|50\d|51\d|610)|powervr|intel.*hd graphics (?:2|3|4|5)\d\d\d|geforce (?:6|7|8|9)\d\d\b|\bgt [1-7]\d\d\b/i;
@@ -13,36 +19,32 @@ window.ParkQuality = (() => {
   const STRONG_GPU = /nvidia|geforce (?:rtx|gtx)|radeon (?:rx|pro)|apple m[1-9]|apple.*(?:pro|max|ultra)|intel.*arc\b|adreno.*(?:7[3-9]\d|8\d\d)|immortalis|mali-g7[12]\d|xclipse/i;
 
   function readStepDowns(parkId, storage) {
-    const store = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
-    if (!store) return 0;
+    const store = storage || persistentStorage();
+    let entry = !storage && crashMemory.get(parkId);
     try {
-      const raw = store.getItem(STEPDOWN_KEY);
-      if (!raw) return 0;
-      const map = JSON.parse(raw);
-      const entry = map && (map[parkId] || map['*']);
-      if (!entry || !entry.steps) return 0;
-      if (Date.now() - (entry.at || 0) > STEPDOWN_TTL_MS) return 0;
-      return Math.min(2, Math.max(0, Number(entry.steps) || 0));
-    } catch {
-      return 0;
-    }
+      const map = JSON.parse(store?.getItem(STEPDOWN_KEY) || '{}');
+      entry ||= map[parkId] || map['*'];
+    } catch {}
+    if (!entry || Date.now() - (entry.at || 0) > STEPDOWN_TTL_MS) return 0;
+    return Math.min(2, Math.max(0, Math.floor(Number(entry.steps) || 0)));
   }
 
   function recordCrash(parkId = '*', storage) {
-    const store = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
-    if (!store) return;
+    const store = storage || persistentStorage();
+    const entry = { steps: Math.min(2, readStepDowns(parkId, storage) + 1), at: Date.now() };
     try {
-      const raw = store.getItem(STEPDOWN_KEY);
-      const map = raw ? JSON.parse(raw) : {};
-      const prev = map[parkId] && (Date.now() - (map[parkId].at || 0) <= STEPDOWN_TTL_MS)
-        ? (Number(map[parkId].steps) || 0) : 0;
-      map[parkId] = { steps: Math.min(2, prev + 1), at: Date.now() };
+      const map = JSON.parse(store.getItem(STEPDOWN_KEY) || '{}');
+      map[parkId] = entry;
       store.setItem(STEPDOWN_KEY, JSON.stringify(map));
-    } catch {}
+      if (!storage) crashMemory.delete(parkId);
+    } catch {
+      if (!storage) crashMemory.set(parkId, entry);
+    }
   }
 
   function clearCrash(parkId = '*', storage) {
-    const store = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+    const store = storage || persistentStorage();
+    if (!storage) crashMemory.delete(parkId);
     if (!store) return;
     try {
       const raw = store.getItem(STEPDOWN_KEY);
@@ -221,6 +223,31 @@ window.ParkQuality = (() => {
     };
   }
 
+  function appleMobile(env) {
+    return /iPhone|iPad|iPod/i.test(env.ua) || (env.platform === 'MacIntel' && env.maxTouchPoints > 1);
+  }
+
+  // WebKit's memory headroom is unavailable. Keep the survey budgets in
+  // place even on large screens and when the URL requests a tier override.
+  function budgetSurvey(profile, env) {
+    const retry = profile.stepDowns > 0;
+    const rank = retry ? 0 : Math.min(profile.rank, 2);
+    const minimum = retry && profile.rank === 0;
+    const detail = minimum ? 384 : [512, 640, 768][rank];
+    const ratio = profile.isPhone ? [1.5, 1.55, 1.65][rank] : 1.35;
+    const pixelRatio = Math.min(env.dpr, ratio);
+    Object.assign(profile, {
+      antialias: true, pixelRatio, maxPixelRatio: pixelRatio,
+      minPixelRatio: Math.min(pixelRatio, rank === 2 ? 1.5 : 1.3),
+      shadows: false, postProcess: false, wetMirrors: false,
+      mobileAssets: true, fullFinishes: rank > 0, secondaryKtx: false,
+      ktxWorkers: 1, maxKtx: minimum ? 384 : [512, 768, 1024][rank],
+      maxTex: detail, maxAtlas: minimum ? 768 : [1024, 1280, 1536][rank],
+      lairMaxGlbTex: detail,
+      spinCrowns: rank > 0 && !profile.reducedMotion,
+    });
+  }
+
   function detect(options = {}) {
     const parkId = options.parkId || '*';
     const env = Object.assign(readBrowserEnv(), options.env || {});
@@ -228,7 +255,8 @@ window.ParkQuality = (() => {
     const gpu = glInfo.gpu || '';
     const maxTextureSize = glInfo.maxTextureSize || 0;
 
-    const isIOS = /iPhone|iPad|iPod/i.test(env.ua) || (env.platform === 'MacIntel' && env.maxTouchPoints > 1);
+    const isIOS = appleMobile(env);
+    const survey = parkId === '*' || /(?:^|\/)(?:st-cloud(?:\.html)?|third-lair(?:\/(?:index\.html)?)?)$/i.test(parkId);
     const isIPad = /iPad/i.test(env.ua) || (env.platform === 'MacIntel' && env.maxTouchPoints > 1);
     const minDim = Math.min(env.screenWidth, env.screenHeight);
     const maxDim = Math.max(env.screenWidth, env.screenHeight);
@@ -256,13 +284,16 @@ window.ParkQuality = (() => {
     if (forcedIndex !== -1) {
       rank = forcedIndex;
       forced = true;
+      if (isIOS && survey) {
+        stepDowns = readStepDowns(parkId, options.storage);
+        rank = Math.max(0, Math.min(rank, 2) - stepDowns);
+      }
     } else {
       if (softwareGpu || weakGpu || (maxTextureSize > 0 && maxTextureSize < 4096)) {
         rank = 0;
       } else if (isPhone) {
         if (isIOS) {
-          // Distinguish older 2-3 GB iPhones (SE/8/7), standard 4-6 GB models (X-14),
-          // and modern flagship 3x Pro/Plus models (14 Pro / 15 / 16 series, 6-8 GB RAM).
+          // Use the screen for a quality hint only. iOS doesn't report deviceMemory.
           if (maxDim <= 736 || (env.dpr < 3 && minDim <= 375 && maxDim < 800)) {
             rank = 0;
           } else if (env.dpr >= 3 && maxDim >= 852) {
@@ -313,6 +344,7 @@ window.ParkQuality = (() => {
       gpu, forced, stepDowns, softwareGpu,
       cores: env.cores,
     });
+    if (isIOS && survey) budgetSurvey(profile, env);
     profile.parkId = parkId;
     if (typeof window !== 'undefined' && !options.env) {
       window.__parkQuality = profile;
@@ -320,19 +352,11 @@ window.ParkQuality = (() => {
     return profile;
   }
 
-  // Reused single scratch canvas so sequential texture downscales never stack memory.
-  let scratchCanvas = null;
-  function getScratch(w, h) {
-    if (!scratchCanvas) scratchCanvas = document.createElement('canvas');
-    scratchCanvas.width = w;
-    scratchCanvas.height = h;
-    return scratchCanvas;
-  }
-  function releaseScratch() {
-    if (scratchCanvas) {
-      scratchCanvas.width = 1;
-      scratchCanvas.height = 1;
-    }
+  function useImageElement() {
+    // Use the browser's normal image decoder on Apple WebKit. The resulting
+    // element/canvas stays valid for WebGL re-uploads after context restore.
+    const env = readBrowserEnv();
+    return appleMobile(env) || (/AppleWebKit/i.test(env.ua) && !/Chrom(e|ium)/i.test(env.ua));
   }
 
   function sourceSize(img) {
@@ -348,35 +372,29 @@ window.ParkQuality = (() => {
     const scale = maxDim / big;
     const nw = Math.max(1, Math.round(w * scale));
     const nh = Math.max(1, Math.round(h * scale));
-    const canvas = getScratch(nw, nh);
+    // Each asynchronous resize owns its canvas. Another texture can finish
+    // decoding while createImageBitmap is still reading this one.
+    const canvas = document.createElement('canvas');
+    canvas.width = nw;
+    canvas.height = nh;
     const ctx = canvas.getContext('2d');
     if (!ctx) return img;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.clearRect(0, 0, nw, nh);
     ctx.drawImage(img, 0, 0, nw, nh);
-    try {
-      if (typeof createImageBitmap === 'function') {
+    if (!useImageElement() && typeof createImageBitmap === 'function') {
+      try {
         const bmp = await createImageBitmap(canvas);
-        if (typeof img.close === 'function') img.close();
-        releaseScratch();
+        canvas.width = canvas.height = 1;
         return bmp;
-      }
-    } catch {}
-    // Fallback when createImageBitmap(canvas) is unavailable: copy into a dedicated right-sized canvas.
-    const out = document.createElement('canvas');
-    out.width = nw;
-    out.height = nh;
-    const outCtx = out.getContext('2d');
-    if (outCtx) outCtx.drawImage(canvas, 0, 0);
-    if (typeof img.close === 'function') img.close();
-    releaseScratch();
-    return out;
+      } catch {}
+    }
+    return canvas;
   }
 
   async function decodeImage(blob, maxDim) {
-    let img = null;
-    if (typeof createImageBitmap === 'function') {
+    let img;
+    if (!useImageElement() && typeof createImageBitmap === 'function') {
       try { img = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); }
       catch {
         try { img = await createImageBitmap(blob); } catch {}
@@ -385,16 +403,18 @@ window.ParkQuality = (() => {
     if (!img) {
       const url = URL.createObjectURL(blob);
       try {
-        const el = new Image();
-        el.src = url;
-        await el.decode();
-        img = el;
+        img = new Image();
+        img.src = url;
+        await img.decode();
       } finally {
         URL.revokeObjectURL(url);
       }
     }
-    if (maxDim) return downscaleImage(img, maxDim);
-    return img;
+    // Only this decoder owns the input. capTexture and downscaleImage also
+    // receive borrowed images shared by glTF materials and texture clones.
+    const sized = await downscaleImage(img, maxDim);
+    if (sized !== img) img.close?.();
+    return sized;
   }
 
   async function capTexture(tex, maxDim) {
@@ -508,6 +528,7 @@ window.ParkQuality = (() => {
 
   return {
     TIERS,
+    isIOS: () => appleMobile(readBrowserEnv()),
     detect,
     recordCrash,
     clearCrash,

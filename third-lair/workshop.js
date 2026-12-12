@@ -81,14 +81,14 @@ window.WorkshopLight = (() => {
     const mobileAssets = Boolean(quality.mobileAssets);
     const aniso = Math.min(8, quality.anisotropy || 8);
     const maxDim = quality.maxTex || 0;
-    const atlasMax = quality.rank === 0 ? 1024 : Math.max(2048, maxDim || 2048);
-    const auxMax = quality.rank !== undefined && quality.rank <= 1 ? 1024 : maxDim;
+    const atlasMax = quality.maxAtlas || (quality.rank === 0 ? 1024 : Math.max(2048, maxDim || 2048));
+    const auxMax = quality.isIOS ? maxDim : quality.rank !== undefined && quality.rank <= 1 ? 1024 : maxDim;
     const atlasUrl = mobileAssets ? "../lighting/mobile/lair-light.webp" : "../lighting/lair-light.webp";
     const [atlas,tabletop,loose,maps] = await Promise.all([
       ParkLight.load(T,"../lighting/lair", atlasUrl, { maxDim: atlasMax }),
       ParkLight.texture(T,"tabletop.webp", { maxDim: auxMax }),
       ParkLight.texture(T,"loose.webp", { maxDim: auxMax }),
-      ParkFinish.load(T,"../lighting/","lair", { mobileAssets, anisotropy: aniso, maxDim })
+      ParkFinish.load(T,"../lighting/","lair", { mobileAssets, anisotropy: aniso, maxDim, ultra: quality.rank === 3 })
     ]);
     return {atlas,tabletop,loose,ageing:maps.ageing.value,maps};
   }

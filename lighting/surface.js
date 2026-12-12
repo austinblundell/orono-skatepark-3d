@@ -7,10 +7,11 @@ window.ParkFinish = (() => {
     const aniso = options.anisotropy || 8;
     const maxDim = options.maxDim || 0;
     const travelUrl = mobileAssets ? prefix + 'mobile/' + park + '-travel.webp' : prefix + park + '-travel.webp';
-    const slabUrl = mobileAssets ? prefix + 'mobile/slab.webp' : prefix + 'slab.webp';
-    const veneerUrl = mobileAssets ? 'veneer-mobile.webp' : 'veneer.webp';
+    const extension = options.ultra ? '.jpg' : '.webp';
+    const slabUrl = mobileAssets ? prefix + 'mobile/slab.webp' : prefix + 'slab' + extension;
+    const veneerUrl = mobileAssets ? 'veneer-mobile.webp' : 'veneer' + extension;
     const [grain, travel, slab, wood] = await Promise.all([
-      ParkLight.texture(T, prefix + 'age.webp', {tile:true, anisotropy:Math.min(4, aniso), maxDim}),
+      ParkLight.texture(T, prefix + 'age' + extension, {tile:true, anisotropy:Math.min(4, aniso), maxDim}),
       ParkLight.texture(T, travelUrl, {anisotropy:aniso, maxDim}),
       ParkLight.texture(T, slabUrl, {tile:true, anisotropy:aniso, maxDim}),
       park === 'lair' ? ParkLight.texture(T, veneerUrl, {tile:true, anisotropy:aniso, maxDim}) : null

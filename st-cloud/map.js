@@ -482,10 +482,53 @@
     }
     draw();
   }
+  async function loadModel(modelReq) {
+    const response = await modelReq;
+    if (!response.ok) throw Error('Model download failed (' + response.status + ').');
+    const buffer = await ParkLight.readBinary(response);
+    $('load-text').textContent = 'Drawing Heritage Park…';
+    const ktx = new T.KTX2Loader()
+      .setTranscoderPath(path)
+      .setWorkerLimit(quality.ktxWorkers)
+      .detectSupport(renderer);
+    const loader = new T.GLTFLoader().setKTX2Loader(ktx).setMeshoptDecoder(T.MeshoptDecoder);
+    // Drop large top mip levels as each worker result arrives. Keep the
+    // existing compressed chain and the survey UVs, without a canvas decode.
+    if (quality.maxKtx) {
+      const load = ktx.load.bind(ktx);
+      ktx.load = (url, onLoad, ...args) => load(url, texture => {
+        const levels = texture.mipmaps;
+        // A new level zero must still contain whole 4 × 4 compression
+        // blocks. Some panoramic maps can only be used at their source size.
+        let first = levels.findIndex(({ width, height }) => Math.max(width, height) <= quality.maxKtx);
+        while (first > 0 && (levels[first].width % 4 || levels[first].height % 4)) first--;
+        if (first > 0) levels.splice(0, first);
+        texture.image.width = levels[0].width;
+        texture.image.height = levels[0].height;
+        onLoad(texture);
+      }, ...args);
+    }
+    // Suppress secondary decodes before GLTFLoader queues the Basis jobs.
+    if (!quality.secondaryKtx) loader.register(parser => ({
+      name: 'HeritageMobile',
+      beforeRoot() {
+        for (const material of parser.json.materials) {
+          delete material.normalTexture;
+          delete material.occlusionTexture;
+          if (material.pbrMetallicRoughness) delete material.pbrMetallicRoughness.metallicRoughnessTexture;
+        }
+      },
+    }));
+    // parseAsync reads the GLB synchronously and keeps its own BIN chunk.
+    // Return just the scene so the parser, input and workers die before lighting.
+    return loader.parseAsync(buffer, '').then(gltf => gltf.scene).finally(() => ktx.dispose());
+  }
   async function init(surveyReq, modelReq) {
     const preQuality = window.ParkQuality
       ? ParkQuality.detect({ parkId: location.pathname })
-      : { tier: 'high', rank: 2, antialias: true, powerPreference: 'high-performance', pixelRatio: Math.min(devicePixelRatio || 1, 2), minPixelRatio: 1.3, maxPixelRatio: Math.min(devicePixelRatio || 1, 2), anisotropy: 8, maxTex: 2048, shadows: true, shadowMapSize: 2048, postProcess: !prefersPhone.matches, mobileAssets: prefersPhone.matches, fullFinishes: true, secondaryKtx: true, wetMirrors: !prefersPhone.matches, spinCrowns: !reducedMotion.matches, ktxWorkers: 2 };
+      : { rank: 0, antialias: true, powerPreference: 'default', pixelRatio: Math.min(devicePixelRatio || 1, 1.5),
+          anisotropy: 2, maxTex: 512, maxAtlas: 1024, mobileAssets: true, fullFinishes: false,
+          shadowMapSize: 512, shadows: false, ktxWorkers: 1, maxKtx: 512, lairMaxGlbTex: 512 };
     renderer = new T.WebGLRenderer({
       canvas: $('map'),
       antialias: preQuality.antialias,
@@ -530,7 +573,7 @@
     planCam.up.set(0, 0, -1);
     planCam.lookAt(0, 0, 0.7618);
     planCam.updateMatrixWorld();
-    markers = window.HeritageMarkers.create(T, scene, draw);
+    if (!quality.isIOS) markers = window.HeritageMarkers.create(T, scene, draw);
     controls = new T.OrbitControls(camera, $('viewport'));
     controls.enableDamping = !reducedMotion.matches;
     controls.dampingFactor = 0.14;
@@ -550,48 +593,25 @@
     sun.shadow.mapSize.set(quality.shadowMapSize, quality.shadowMapSize);
     sun.shadow.bias = -0.00026;
     scene.add(sun, sun.target);
-    const ktx = new T.KTX2Loader()
-      .setTranscoderPath(path)
-      .setWorkerLimit(quality.ktxWorkers)
-      .detectSupport(renderer);
-    const loader = new T.GLTFLoader().setKTX2Loader(ktx).setMeshoptDecoder(T.MeshoptDecoder);
-    // On low/mid tiers, skip secondary KTX2 transcodes to save startup worker time.
-    // ParkFinish still supplies procedural concrete/steel micro-normals on mid+.
-    if (!quality.secondaryKtx) loader.register(parser => ({
-      name: 'HeritageMobile',
-      beforeRoot() {
-        for (const material of parser.json.materials) {
-          delete material.normalTexture;
-          delete material.occlusionTexture;
-          if (material.pbrMetallicRoughness) delete material.pbrMetallicRoughness.metallicRoughnessTexture;
-        }
-      },
-    }));
-    const skyPromise = ParkSky.create(T, scene, renderer, 'lighting/', {
+    const loadSky = () => ParkSky.create(T, scene, renderer, 'lighting/', {
       mobileAssets: quality.mobileAssets,
-      maxDim: quality.maxTex,
+      ultra: quality.rank === 3,
+      maxDim: quality.isIOS ? 1024 : quality.maxTex,
     }).catch(error => {
       console.warn('Using a plain sky', error);
       return null;
     });
     lightScene('day', false);
-    const lighting = HeritageDaylight.load(T, quality).catch(error => { console.warn(error); return null; });
+    const loadDaylight = () => HeritageDaylight.load(T, quality).catch(error => { console.warn(error); return null; });
+    const skyPromise = !quality.isIOS && loadSky();
+    const lighting = !quality.isIOS && loadDaylight();
     const surveyPromise = surveyReq.then((r) => {
       if (!r.ok) throw Error('Survey metadata is unavailable.');
       return r.json();
     });
-    const response = await modelReq;
-    if (!response.ok) throw Error('Model download failed (' + response.status + ').');
-    const packed = new Uint8Array(await response.arrayBuffer());
-    const buffer =
-      packed[0] === 0x1f && packed[1] === 0x8b
-        ? await new Response(
-            new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip')),
-          ).arrayBuffer()
-        : packed.buffer;
-    $('load-text').textContent = 'Drawing Heritage Park…';
-    const scenePromise = loader.parseAsync(buffer, '').then(gltf => gltf.scene).finally(() => ktx.dispose());
-    [model, atmosphere, data] = await Promise.all([scenePromise, skyPromise, surveyPromise]);
+    [model, data] = await Promise.all([loadModel(modelReq), surveyPromise]);
+    atmosphere = await (skyPromise || loadSky());
+    if (quality.isIOS) markers = window.HeritageMarkers.create(T, scene, draw);
     scene.add(model);
     model.traverse((o) => {
       if (!o.isMesh) return;
@@ -612,7 +632,7 @@
       o.material.shadowSide = o.material.side;
       o.userData.sourceParts ||= [];
     });
-    const atlas = await lighting;
+    const atlas = await (lighting || loadDaylight());
     if (atlas) {
       try { landscape = HeritageDaylight.install(T, renderer, scene, model, atlas); }
       catch (error) { console.warn('Using live shadows', error); }
@@ -661,39 +681,7 @@
     size();
     const initial=query.get('view');
     setView(Object.hasOwn(views,initial) ? initial : 'whole');
-    if (quality.rank < 3) {
-      // Warm up programs and upload textures in short slices while the instant
-      // preview still handles taps, avoiding a single blocking first frame.
-      const textures = new Set();
-      model.traverse(o => {
-        const m = o.material;
-        if (!m) return;
-        for (const prop of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap']) {
-          if (m[prop]) textures.add(m[prop]);
-        }
-      });
-      if (atlas?.atlas?.illumination) textures.add(atlas.atlas.illumination);
-      if (atlas?.maps) {
-        for (const entry of Object.values(atlas.maps)) {
-          if (entry?.value?.isTexture) textures.add(entry.value);
-        }
-      }
-      if (atlas?.grounds) {
-        if (atlas.grounds.groundShade?.value?.isTexture) textures.add(atlas.grounds.groundShade.value);
-        if (atlas.grounds.turfMap?.value?.isTexture) textures.add(atlas.grounds.turfMap.value);
-        if (atlas.grounds.trees?.isTexture) textures.add(atlas.grounds.trees);
-      }
-      const ready = renderer.compileAsync ? renderer.compileAsync(scene, activeCamera()) : Promise.resolve();
-      let started = performance.now();
-      for (const texture of textures) {
-        renderer.initTexture(texture);
-        if (performance.now() - started > 6) {
-          await new Promise(resolve => requestAnimationFrame(resolve));
-          started = performance.now();
-        }
-      }
-      await ready;
-    }
+    if (quality.rank < 3) await ParkLight.warmup(T, renderer, scene, activeCamera(), quality, atlas);
     isReady = true;
     connect();
     viewDirty = false;
