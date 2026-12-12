@@ -556,3 +556,10 @@ main {
     animation: none;
   }
 }
+
+/* 2026-12-11 (user): the park page look (crowns/park-shell.css). 3D only, with Labels, Crowns and Fullscreen;
+   the camera views, zoom, measuring, map options, view name and north arrow stay in the code, hidden. */
+body.ps-page { background: #f7f6f1; }
+.stage-head, .stage-controls, .north { display: none !important; }
+#stage.labels-on .crown-target::after { display: block; }
+#loading { background: #eeeee6; }

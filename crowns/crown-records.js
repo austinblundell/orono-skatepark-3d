@@ -69,7 +69,7 @@ globalThis.OronoSpotRecords = (() => {
     if (action !== 'approve' && action !== 'approve-move') {
       const query = new URLSearchParams({reviewSpot: spot.id});
       if (action === 'relocate') query.set('move', positionKey(spot));
-      body += '\n\n[Review this crown on the park map](https://austinblundell.github.io/orono-skatepark-3d/?' + query + ').';
+      body += '\n\n[Review this crown on the park map](https://austinblundell.github.io/orono-skatepark-3d/orono.html?' + query + ').';
     }
     return {title, body};
   }

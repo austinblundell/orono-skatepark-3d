@@ -1,0 +1,80 @@
+/* 2026-12-11 (user): the Google 3D page takes the park page look (../crowns/park-shell.css), light like 3rd Lair.
+   This sheet turns style.css's dark panel light and lays the page out as header, bar, then panel and map. */
+:root {
+  color-scheme: light;
+  --bg: #f7f6f1; --panel: #f7f6f1; --seam: #d7d9d0;
+  --paper: #202b28; --soft: #3d4843; --ash: #5e6963; --dim: #78817b;
+  --ink-gold: #7a5a0c;
+}
+body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; background: var(--bg); color: var(--paper); }
+:focus-visible { outline-color: #356350; }
+#app { flex: 1; min-height: 0; height: auto; grid-template-columns: minmax(300px, 360px) 1fr; }
+#panel { background: var(--panel); }
+#stage { background: #e6e4dd; }
+body.map-full #app { grid-template-columns: minmax(0, 1fr); }
+body.map-full #panel { display: none; }
+
+/* Header: the park's name is the park switcher, like 3rd Lair's title. */
+.ps-headmain { min-width: 0; flex: 1; }
+.ps-head .place { display: flex; align-items: center; gap: 8px; white-space: nowrap; overflow: hidden; }
+.ps-head .back-map { color: var(--ps-teal); text-decoration: none; letter-spacing: .04em; }
+.ps-head .picker { position: relative; margin: 0; max-width: 100%; }
+.ps-head .pick-btn { display: inline-flex; align-items: center; gap: .3em; width: auto; max-width: 100%; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--ps-ink); }
+.ps-head .pick-btn:hover, .ps-head .pick-btn[aria-expanded=true] { border: 0; background: none; }
+.ps-head .pick-btn span { display: block; min-width: 0; }
+.ps-head .pick-btn b { display: block; font-size: clamp(25px, 2.6vw, 37px); font-weight: 590; letter-spacing: -.055em; line-height: 1.04; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ps-head .pick-btn svg { width: clamp(15px, 1.4vw, 20px); height: auto; color: #54675f; }
+.ps-head .pick-btn:focus-visible { outline: 2px solid #356350; outline-offset: 3px; }
+.pick-menu { width: min(440px, calc(100vw - 28px)); right: auto; border-color: var(--seam); background: #fff; box-shadow: 0 14px 40px #18211c2e; color: var(--paper); font-family: Archivo, system-ui, sans-serif; }
+.pick-menu input { border-color: #c9ccc2; background: #fff; color: var(--paper); }
+.pick-menu input:focus { border-color: #356350; }
+.pick-filters button { border-color: #c9ccc2; color: var(--soft); }
+.pick-filters button b { color: var(--paper); }
+.pick-filters button[aria-pressed=true] { background: #2b4139; border-color: #2b4139; color: #fff; }
+.pick-filters button[aria-pressed=true] b { color: #fff; }
+.pick-row:hover { background: #eef0e9; }
+.pick-row[aria-current=true] { background: #f3ead2; }
+
+/* Panel */
+.park h1#parkName, .park #parkTown { display: none; }
+.park { padding-top: 14px; }
+.park .gmaps { margin-top: 0; border-color: #d9b35a; background: #fbf3dc; color: var(--ink-gold); }
+.park .gmaps:hover { background: #f7ebc6; }
+.btn { border-color: var(--seam); background: #fff; color: var(--paper); }
+.btn:hover { background: #eaece4; }
+a.btn { color: var(--paper); }
+.crown-row { border-top-color: #e4e5de; }
+.crown-row:hover { background: #eef0e9; }
+.chips .c { color: var(--ink-gold); }
+.chips .p { color: #3e7a55; }
+.foot { border-top-color: #e4e5de; }
+.draft { background: #fbf6e6; }
+.draft input, .crown-clip-fields input, .card input { border-color: #c9ccc2; background: #fff; color: var(--paper); }
+.board-head { background: #f0eee5; }
+.title-row img { filter: drop-shadow(0 3px 6px #0003); }
+.back { color: var(--ps-teal); }
+.goal { background: #fbf3e4; color: #5a430c; }
+.empty { border-color: #c9ccc2; }
+.clip, .shot { background: #fff; }
+.crown-clip-box [role=status] { color: var(--ps-teal); }
+.crown-clip-picker:focus-within { outline-color: #356350; }
+.draft .err, .flag .err, .card .err { background: #fbe3de; color: #7a2a1d; }
+#notice { background: #eeeee6; }
+.card { border-color: var(--seam); background: #fff; box-shadow: 0 20px 80px #18211c22; }
+.card a { color: var(--ps-teal); }
+#hint { top: 64px; }
+
+/* The list's own add button: the bar above has + Add a crown. */
+#addCrown { display: none; }
+
+@media (max-width: 820px) {
+  #app { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1.2fr) minmax(0, 1fr); }
+  body.map-full #app { grid-template-rows: minmax(0, 1fr); }
+}
+
+/* style.css's dark round map buttons: the Labels switch uses the park page tools instead. */
+#tools { top: 17px; right: 18px; display: flex; }
+#tools button.ps-tool { padding: 0 11px; border: 0; border-radius: 7px; background: none; color: inherit; font-size: 12px; -webkit-backdrop-filter: none; backdrop-filter: none; }
+#tools button.ps-tool:hover { background: #e3e7df; }
+#tools button.ps-tool[aria-pressed=true] { background: #2b4139; color: #fff; }
+@media (max-width: 650px) { #tools { top: 12px; right: 10px; } }

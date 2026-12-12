@@ -1,0 +1,49 @@
+/* The park page look, shared by Orono (orono.html), St. Cloud (st-cloud.html) and the Google 3D page (crowns-3d/).
+   It copies 3rd Lair's page (third-lair/index.html), which keeps its own copy so it opens from disk:
+   a light header with the place and a park switcher on the park's name, a bar with + Add a crown,
+   Upload a clip and Vote, and the 3D view below with Labels, Crowns and Fullscreen on it. */
+@font-face { font-family: Archivo; font-weight: 400 900; font-stretch: 62% 125%; font-display: swap; src: url(archivo.woff2) format('woff2'); }
+:root { --ps-paper: #f7f6f1; --ps-line: #d7d9d0; --ps-teal: #145c51; --ps-ink: #202b28; --ps-muted: #5e6963; --ps-head: 95px; --ps-bar: 46px; }
+.ps-page { color-scheme: light; font-family: Archivo, "Helvetica Neue", Arial, sans-serif; color: var(--ps-ink); background: var(--ps-paper); }
+.ps-head { height: var(--ps-head); box-sizing: border-box; padding: 15px clamp(18px, 3vw, 46px); display: flex; align-items: center; justify-content: space-between; gap: 20px; border-bottom: 1px solid var(--ps-line); background: var(--ps-paper); color: var(--ps-ink); font-family: Archivo, "Helvetica Neue", Arial, sans-serif; }
+.ps-head > div:first-child { min-width: 0; }
+.ps-head h1 { margin: 0; font-size: clamp(25px, 2.6vw, 37px); font-weight: 590; letter-spacing: -.055em; line-height: 1.04; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ps-ink); }
+.ps-head .place { margin: 0 0 7px; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; font-weight: 650; color: var(--ps-muted); }
+.ps-title { position: relative; display: inline-flex; align-items: center; gap: .3em; max-width: 100%; font-size: clamp(25px, 2.6vw, 37px); }
+.ps-title > span { font-size: .55em; color: #54675f; }
+.ps-title select { position: absolute; inset: 0; width: 100%; height: 100%; min-width: 0; margin: 0; opacity: 0; cursor: pointer; font-size: 16px; }
+.ps-title:focus-within { outline: 2px solid #356350; outline-offset: 3px; border-radius: 3px; }
+.ps-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.ps-action, .ps-head .btn, .park-bar .ps-action { display: inline-flex; align-items: center; justify-content: center; gap: 7px; font: 570 13px Archivo, "Helvetica Neue", Arial, sans-serif; border-radius: 7px; min-height: 32px; padding: 0 12px; border: 1px solid var(--ps-line); background: none; color: var(--ps-ink); cursor: pointer; white-space: nowrap; text-decoration: none; }
+.ps-action:hover, .ps-head .btn:hover { background: #eaece4; }
+.ps-head .btn.on { background: #2b4139; border-color: #2b4139; color: #fff; }
+.park-bar { height: var(--ps-bar); box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 clamp(14px, 3vw, 46px); border-bottom: 1px solid var(--ps-line); background: var(--ps-paper); overflow-x: auto; font-family: Archivo, "Helvetica Neue", Arial, sans-serif; }
+.park-bar > *, .park-bar .mob-park-actions { flex: none; flex-wrap: nowrap; }
+.park-bar .ps-action.add { background: #f5d58a; border-color: #d9b35a; color: #2a2210; }
+.park-bar .ps-action.add[aria-pressed="true"] { background: #2b4139; border-color: #2b4139; color: #fff; }
+/* Controls on the 3D view */
+.ps-tools { position: absolute; top: 17px; right: 18px; display: flex; gap: 7px; pointer-events: none; z-index: 6; }
+.ps-bottom { position: absolute; bottom: 15px; right: 18px; display: flex; gap: 7px; pointer-events: none; z-index: 6; }
+.ps-group { pointer-events: auto; background: #fbfaf5f5; display: inline-flex; align-items: center; border: 1px solid #a5aaa065; padding: 3px; border-radius: 9px; box-shadow: 0 2px 8px #18211c0a; font-family: Archivo, "Helvetica Neue", Arial, sans-serif; color: var(--ps-ink); }
+.ps-tool { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 0; background: none; color: inherit; font: 570 12px Archivo, "Helvetica Neue", Arial, sans-serif; border-radius: 7px; min-height: 31px; padding: 0 11px; cursor: pointer; }
+.ps-tool:hover { background: #e3e7df; }
+.ps-tool[aria-pressed="true"] { background: #2b4139; color: #fff; }
+.ps-tool.ps-icon { padding: 0 9px; }
+.ps-tool.ps-icon[aria-pressed="true"] { background: none; color: inherit; }
+.ps-tool svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ps-switch { height: 12px; width: 22px; border-radius: 8px; background: #a6afa8; display: inline-flex; align-items: center; padding: 2px; box-sizing: content-box; }
+.ps-switch::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #fff; }
+.ps-tool[aria-pressed="true"] .ps-switch { background: #94b9a6; }
+.ps-tool[aria-pressed="true"] .ps-switch::after { margin-left: auto; }
+/* Fullscreen: the browser's own where it allows one; the map fills the window anyway (iPhone). */
+body.map-full .ps-head, body.map-full .park-bar { display: none !important; }
+@media (max-width: 650px) {
+  :root { --ps-head: 75px; --ps-bar: 42px; }
+  .ps-head { padding: 12px 14px; gap: 8px; }
+  .ps-head .place { letter-spacing: .09em; font-size: 8.5px; }
+  .ps-actions { gap: 5px; }
+  .ps-action, .ps-head .btn { padding: 0 8px; min-height: 30px; font-size: 11px; }
+  .park-bar { padding: 0 14px; }
+  .ps-tools { top: 12px; right: 10px; }
+  .ps-bottom { bottom: 12px; right: 10px; }
+}

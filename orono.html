@@ -1,0 +1,1849 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orono Park Skate Park · Unofficial 3D map</title>
+<meta name="theme-color" content="#f7f6f1">
+<!--
+  One viewer for every model of Orono Park Skate Park. viewer/build.py fills in window.PARK (which models, which
+  photos) and the <script> tags that bring in each model (viewer/data/<slug>.js holds the .glb as base64 and the
+  model's notes) and the sky (viewer/data/sky.js, from viewer/sky.py), so the page opens straight from disk without
+  a server. three.js comes from jsDelivr.
+  Models open against the painted horizon, lit by the photographed afternoon sky. Each entry supplies its
+  daylight colour corrections (`look`). The panorama and grass outside the model are separate display options.
+-->
+<style>
+:root {
+  --bg: #0f1115;
+  --panel: rgba(17, 19, 24, 0.88);
+  --panel-solid: #16191f;
+  --chip: rgba(255, 255, 255, 0.06);
+  --chip-hover: rgba(255, 255, 255, 0.11);
+  --line: rgba(255, 255, 255, 0.12);
+  --text: #eef0f3;
+  --muted: #9aa1ab;
+  --accent: #ff8a3d;
+  --accent-ink: #1d1105;
+  --mark: #ffd23f;
+  --err: #ff6b6b;
+  --radius: 10px;
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); overflow: hidden; }
+button { font: inherit; color: inherit; }
+[hidden] { display: none !important; }
+#app { position: fixed; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; background: var(--panel-solid); border-bottom: 1px solid var(--line); z-index: 10; }
+.brand { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; margin-right: 4px; }
+.brand b { font-size: 14px; letter-spacing: 0.01em; }
+.brand span { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Which park the site shows. Each park is its own page (st-cloud.html is the 2D St. Cloud map). */
+.parkpick { position: relative; display: inline-flex; align-items: center; gap: 2px; padding-left: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--chip); }
+.parkpick:hover { background: var(--chip-hover); }
+.parkpick > span { color: var(--muted); font-size: 12px; }
+.parkpick select { appearance: none; -webkit-appearance: none; border: 0; background: transparent; color: var(--text); font: inherit; font-weight: 600; padding: 5px 26px 5px 6px; cursor: pointer; }
+.parkpick::after { content: ''; position: absolute; right: 10px; top: 50%; width: 6px; height: 6px; margin-top: -5px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); pointer-events: none; }
+.parkpick select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 6px; }
+.parkpick option { background: var(--panel-solid); color: var(--text); }
+.spacer { flex: 1; }
+.seg { display: inline-flex; flex-wrap: wrap; background: var(--chip); border: 1px solid var(--line); border-radius: 8px; padding: 2px; gap: 2px; }
+.seg button, .btn { appearance: none; border: 0; background: transparent; padding: 5px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.seg button:hover, .btn:hover { background: var(--chip-hover); }
+.seg button.on, .btn.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.seg button i, .qframe i { font-style: normal; opacity: 0.7; font-size: 11px; margin-left: 2px; }
+.seg button.on i { opacity: 0.8; }
+.seg button.bad { color: var(--err); }
+.btn { border: 1px solid var(--line); background: var(--chip); }
+.btn.small { padding: 3px 8px; font-size: 12px; }
+.icon { appearance: none; border: 0; background: transparent; width: 28px; height: 28px; border-radius: 6px; cursor: pointer; font-size: 16px; line-height: 1; }
+.icon:hover { background: var(--chip-hover); }
+.link { appearance: none; border: 0; background: none; color: var(--accent); cursor: pointer; padding: 0; font-size: 12px; }
+/* The Better data switch: which build of each model the page shows */
+.datatog { display: inline-flex; align-items: center; gap: 8px; padding: 3px 4px 3px 11px; border-radius: 10px; border: 1.5px solid var(--accent); background: rgba(255, 138, 61, 0.12); }
+.datatog > b { font-size: 13.5px; white-space: nowrap; }
+.datatog .seg { background: rgba(0, 0, 0, 0.3); }
+.datatog .seg button { min-width: 48px; font-weight: 600; font-size: 13.5px; padding: 5px 12px; }
+.datatog .seg button:disabled { opacity: 0.38; cursor: not-allowed; }
+.datatog .seg button:disabled:hover { background: transparent; }
+.datatog .what { color: var(--muted); font-size: 12px; white-space: nowrap; padding-right: 6px; }
+
+main { position: relative; display: flex; min-height: 0; }
+#stage { position: relative; flex: 1; min-width: 0; overflow: hidden; background: #8fb3dc; }
+#c { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; cursor: grab; }
+#c:active { cursor: grabbing; }
+#stage.measuring #c { cursor: crosshair; }
+
+#labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
+.mlabel { position: absolute; left: 0; top: 0; background: rgba(15, 17, 21, 0.9); border: 1px solid var(--mark); color: var(--text); border-radius: 6px; padding: 3px 7px; font-size: 12px; white-space: nowrap; line-height: 1.3; }
+.mlabel span { color: var(--muted); margin-left: 4px; }
+.mlabel small { display: block; color: var(--muted); font-size: 11px; }
+.qframe { position: absolute; border: 1px solid rgba(255, 255, 255, 0.25); }
+.qframe span { position: absolute; left: 8px; top: 8px; background: rgba(15, 17, 21, 0.82); padding: 3px 8px; border-radius: 6px; font-weight: 600; font-size: 12px; }
+.qframe.active { border-color: var(--accent); }
+.qframe.active span { background: var(--accent); color: var(--accent-ink); }
+.qframe.active span i { opacity: 0.8; }
+.qframe em { position: absolute; left: 8px; top: 38px; color: var(--err); font-style: normal; font-size: 12px; background: rgba(15, 17, 21, 0.85); padding: 3px 8px; border-radius: 6px; max-width: calc(100% - 16px); }
+#tip { position: absolute; left: 0; top: 0; z-index: 3; pointer-events: none; background: rgba(15, 17, 21, 0.92); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; font-size: 12px; white-space: nowrap; }
+#tip small { color: var(--muted); margin-left: 6px; }
+
+#side { width: 290px; flex: none; display: flex; flex-direction: column; background: var(--panel-solid); border-right: 1px solid var(--line); min-height: 0; z-index: 5; }
+.side-head { display: flex; align-items: center; gap: 6px; padding: 6px; border-bottom: 1px solid var(--line); }
+.side-head .seg { flex: 1; }
+.side-head .seg button { flex: 1; padding: 4px 6px; }
+.side-body { overflow: auto; padding: 10px 12px 12px; min-height: 0; flex: 1; }
+#sideToggle { font-size: 15px; }
+#environment { margin-bottom: 12px; }
+.model-title { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; font-size: 14px; }
+.pill { font-size: 11px; padding: 1px 7px; border-radius: 99px; background: var(--chip-hover); color: var(--muted); }
+table.kv { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+table.kv th { text-align: left; color: var(--muted); font-weight: 400; padding: 3px 8px 3px 0; vertical-align: top; white-space: nowrap; }
+table.kv td { padding: 3px 0; text-align: right; font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); }
+.err { color: var(--err); }
+.sect { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; margin: 10px 0 4px; }
+label.tog { display: flex; align-items: center; gap: 8px; padding: 3px 0; cursor: pointer; }
+label.tog input { accent-color: var(--accent); margin: 0; }
+.sunrow { display: flex; align-items: center; gap: 10px; padding: 3px 0; }
+.sunrow input { flex: 1; min-width: 0; accent-color: var(--accent); }
+.sunrow b { flex: none; width: 124px; font-weight: 500; }
+.credit { font-size: 11px; padding-top: 6px; }
+.parts-head { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+.prow { display: flex; align-items: center; gap: 4px; padding: 2px 4px; border-radius: 5px; }
+.prow:hover { background: var(--chip); }
+.prow input { accent-color: var(--accent); margin: 0 2px; flex: none; }
+.caret { appearance: none; border: 0; background: none; width: 16px; padding: 0; cursor: pointer; color: var(--muted); flex: none; font-size: 11px; }
+.caret:disabled { cursor: default; }
+.pname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; font-family: var(--mono); font-size: 12px; }
+.pname:hover { color: var(--accent); }
+.ptris { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; flex: none; }
+
+.md { font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.md h2, .md h3, .md h4, .md h5, .md h6 { font-size: 13px; margin: 14px 0 4px; }
+.md h2 { font-size: 14px; margin-top: 4px; }
+.md p { margin: 6px 0; }
+.md ul, .md ol { margin: 4px 0; padding-left: 18px; }
+.md li { margin: 2px 0; }
+.md code { font-family: var(--mono); font-size: 11.5px; background: var(--chip-hover); padding: 0 4px; border-radius: 4px; }
+.md pre { background: var(--chip); padding: 8px; border-radius: 6px; overflow: auto; }
+.md pre code { background: none; padding: 0; }
+.md .tw { overflow-x: auto; margin: 6px 0; }
+.md table { border-collapse: collapse; font-size: 11.5px; }
+.md th, .md td { border: 1px solid var(--line); padding: 3px 6px; text-align: left; vertical-align: top; }
+.md th { background: var(--chip); }
+.md blockquote { margin: 6px 0; padding-left: 10px; border-left: 2px solid var(--line); color: var(--muted); }
+.md a { color: var(--accent); }
+.md hr { border: 0; border-top: 1px solid var(--line); }
+
+#hud { position: absolute; left: 10px; bottom: 10px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; z-index: 4; pointer-events: none; max-width: calc(100% - 20px); }
+#help { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; color: var(--muted); font-size: 12px; }
+#ctl { position: absolute; right: 10px; bottom: 10px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; z-index: 4; max-width: calc(100% - 20px); }
+.hudbox { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; min-width: 230px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.hudbox .row { display: flex; align-items: center; gap: 8px; }
+
+#loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; background: var(--bg); color: var(--muted); font-size: 14px; z-index: 20; }
+#loading.err { color: var(--err); }
+
+#photos { width: min(42vw, 520px); flex: none; display: flex; flex-direction: column; background: var(--panel-solid); border-left: 1px solid var(--line); min-height: 0; }
+.ph-head { display: flex; align-items: center; gap: 4px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--line); }
+.ph-head b { font-family: var(--mono); font-size: 12px; }
+.ph-main { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 8px; }
+.ph-main img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px; }
+.ph-strip { display: flex; gap: 6px; padding: 8px; overflow-x: auto; border-top: 1px solid var(--line); flex: none; }
+.ph-strip img { height: 76px; border-radius: 5px; opacity: 0.55; cursor: pointer; border: 2px solid transparent; flex: none; }
+.ph-strip img:hover { opacity: 0.85; }
+.ph-strip img.on { opacity: 1; border-color: var(--accent); }
+
+@media (max-width: 760px) {
+  #photos { position: absolute; inset: 0; width: auto; z-index: 30; }
+  #side { position: absolute; left: 0; top: 0; bottom: 0; width: min(300px, 86vw); z-index: 25; box-shadow: 8px 0 24px rgba(0, 0, 0, 0.4); }
+  .brand span { max-width: 60vw; }
+  /* the Park picker names the park on a phone, which keeps the header to the rows it had before the picker */
+  .brand, .parkpick > span { display: none; }
+  .parkpick { padding-left: 4px; }
+}
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.165.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/",
+  "three-mesh-bvh": "https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.7.6/build/index.module.js"
+} }
+</script>
+<link rel="stylesheet" href="crowns/crowns.css?v=provisional1">
+<link rel="stylesheet" href="crowns/park-shell.css?v=1">
+<style>
+/* The park page look (crowns/park-shell.css) over the viewer's own styles. */
+#app { grid-template-rows: auto auto minmax(0, 1fr); }
+html, body { background: #f7f6f1; }
+#side, #help, .ps-gone, #parkCrowns { display: none !important; }
+#park-bar > .btn { order: 2; display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; border: 1px solid #d7d9d0; border-radius: 7px; background: none; color: #202b28; font: 570 13px Archivo, "Helvetica Neue", Arial, sans-serif; white-space: nowrap; }
+#park-bar > .btn:hover { background: #eaece4; }
+#park-bar > .btn.on { background: #2b4139; border-color: #2b4139; color: #fff; }
+@media (max-width: 650px) { #park-bar > .btn { min-height: 30px; padding: 0 8px; font-size: 11px; } }
+#loading { background: #eeeee6; color: #5e6963; font-family: Archivo, "Helvetica Neue", Arial, sans-serif; }
+#stage.crowns-off #crownLayer { display: none !important; }
+#stage.labels-on .crown-target::after { display: block; }
+body.map-full #app { grid-template-rows: 0 0 minmax(0, 1fr); }
+</style>
+</head>
+<body>
+<div id="app" class="ps-page">
+  <header class="ps-head">
+    <div><p class="place">Elk River, MN · Unofficial map</p>
+      <div class="ps-title"><h1>Orono Park Skate Park</h1><span aria-hidden="true">▾</span>
+        <select id="parkPick" aria-label="Switch skatepark" title="Switch skatepark" autocomplete="off"></select></div></div>
+    <div class="ps-actions">
+      <!-- 2026-12-11 (user): the page shows only the replays here. The model panel, Overview, Park crowns, Measure,
+           Photos, Save PNG and the model switches stay in the code, hidden. Replay buttons go after #measureBtn. -->
+      <span id="sub" hidden></span>
+      <button id="sideToggle" class="btn on" hidden title="Show or hide the model panel">☰</button>
+      <div id="dataTog" class="datatog" hidden><b>Better data</b><div class="seg" id="dataSeg"><button data-d="no">No</button><button data-d="yes">Yes</button></div><span class="what" id="dataWhat"></span></div>
+      <div id="tabs" class="seg" hidden></div>
+      <button id="gridBtn" class="btn" hidden>2×2</button>
+      <button id="overviewBtn" class="btn on ps-gone" data-view="overview" title="Frame the whole park (O)">Overview</button>
+      <button id="parkCrowns" class="btn" type="button" aria-haspopup="dialog" hidden>Park crowns</button>
+      <button id="photosBtn" hidden class="btn">Photos</button>
+      <button id="pngBtn" class="btn ps-gone" title="Save this view as a PNG">Save PNG</button>
+    </div>
+  </header>
+  <div class="park-bar" id="park-bar"><button id="measureBtn" class="btn ps-gone" title="Measure between two points (M)">Measure</button></div>
+  <main>
+    <aside id="side">
+      <div class="side-head">
+        <div class="seg" id="sideTabs">
+          <button data-tab="model" class="on">Model</button>
+          <button data-tab="parts">Parts</button>
+          <button data-tab="notes">Notes</button>
+        </div>
+      </div>
+      <div class="side-body">
+        <section data-pane="model">
+          <div class="sect" id="environmentLabel">Background</div>
+          <div id="environment" role="radiogroup" aria-labelledby="environmentLabel">
+            <label class="tog"><input type="radio" name="environment" value="plain" checked>Plain horizon</label>
+            <label class="tog"><input type="radio" name="environment" value="panorama">360° tree panorama</label>
+          </div>
+          <div id="info"></div><div id="toggles"></div>
+        </section>
+        <section data-pane="parts" hidden><div id="parts"></div></section>
+        <section data-pane="notes" hidden><div id="notes" class="md"></div></section>
+      </div>
+    </aside>
+    <div id="stage">
+      <canvas id="c" tabindex="0"></canvas>
+      <div id="labels"></div>
+      <div id="crownLayer" class="crown-layer" hidden></div>
+      <div id="tip" hidden></div>
+      <div id="hud">
+        <div id="help"></div>
+      </div>
+      <div id="ctl">
+        <div id="measCtl" class="hudbox" hidden>
+          <div class="row"><b>Measuring</b><span class="spacer"></span><button class="btn small" id="measClear">Clear</button><button class="btn small" id="measDone">Done</button></div>
+        </div>
+      </div>
+      <div id="loading">Loading…</div>
+      <div class="ps-tools"><div class="ps-group"><button class="ps-tool" id="psLabels" aria-pressed="false" title="Show crown names">Labels<span class="ps-switch" aria-hidden="true"></span></button></div></div>
+      <div class="ps-bottom"><div class="ps-group"><button class="ps-tool" id="psCrowns" aria-pressed="true" title="Show or hide crowns">Crowns<span class="ps-switch" aria-hidden="true"></span></button><button class="ps-tool ps-icon" id="psFull" aria-pressed="false" aria-label="Fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/></svg></button></div></div>
+    </div>
+    <section id="photos" hidden>
+      <div class="ph-head"><b id="phName"></b><span class="spacer"></span><button class="icon" id="phPrev" title="Previous photo ([)">‹</button><button class="icon" id="phNext" title="Next photo (])">›</button><button class="icon" id="phClose" title="Close (P)">×</button></div>
+      <div class="ph-main"><img id="phImg" alt=""></div>
+      <div class="ph-strip" id="phStrip"></div>
+    </section>
+  </main>
+</div>
+<script>window.PARK = {"title": "Orono Park Skate Park \u00b7 Astra 6.2 Max Textured", "models": [{"slug": "astra-6.2-max-textured", "label": "GPT-6.2 Astra Max Textured", "short": "Astra Max Textured", "effort": "max", "look": {"tints": [{"match": "^(concrete_|buff_|honed top|manual_pad_plinth|pale_precast)", "color": [0.645, 0.717, 0.873], "contrast": 1.5, "sheen": 0.33}]}, "variants": {"yes": {"key": "astra-6.2-max-textured", "ready": true}}}], "photos": [], "initial": "astra-6.2-max-textured"};</script>
+<script src="crowns/crown-spots.js?v=judged1"></script>
+<script src="crowns/standings.js?v=votes2"></script>
+<script src="crowns/meshes.js"></script>
+<script src="crowns/models.js"></script>
+<script src="crowns/crown-records.js"></script>
+<script src="crowns/rider-crowns.js?v=1"></script>
+<script src="crowns/crown-suggestions.js?v=rider2"></script>
+<script src="crowns/crown-clips.js?v=live1"></script>
+<script src="crowns/park-shell.js?v=1"></script>
+<script src="crowns/park-crowns.js?v=shell1"></script>
+<script src="sky.js"></script>
+<script>window.PARK_DATA = {"astra-6.2-max-textured": {"url": "park.glb", "bytes": 53460088, "notes": "Orono Park Skate Park in Elk River, Minnesota. Dimensions are in metres. The tree panorama uses Autumn Park from Poly Haven (CC0)."}}</script>
+<script>
+// If the viewer's module never starts (no network for the three.js CDN), say so instead of leaving a blank page.
+setTimeout(function () {
+  if (window.__viewer) return;
+  var l = document.getElementById('loading');
+  l.textContent = 'Could not load three.js from cdn.jsdelivr.net. The viewer needs an internet connection.';
+  l.className = 'err';
+}, 25000);
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+
+const JSM = 'https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/';
+const CFG = window.PARK || { title: 'Viewer', models: [], photos: [] };
+const DATA = window.PARK_DATA || {};
+const qs = new URLSearchParams(location.search);
+const V3 = THREE.Vector3;
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private window: fine */ } },
+};
+const fmtM = v => (Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(1)) + ' m';
+const fmtSigned = v => (v > 0.0005 ? '+' : v < -0.0005 ? '−' : '') + fmtM(Math.abs(v));
+function fmtFt(m) {
+  const ti = Math.abs(m) / 0.0254; let ft = Math.floor(ti / 12), inch = Math.round(ti - ft * 12);
+  if (inch === 12) { ft++; inch = 0; }
+  return (m < -0.0005 ? '−' : '') + ft + '′ ' + inch + '″';
+}
+const fmtCount = n => n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'k' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
+const fmtBytes = b => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
+
+const viewer = window.__viewer = { ready: false, error: null };
+
+// Faster picking (hover names, measuring, walking on the surface) when the BVH library loads; plain raycasting if not.
+let bvh = null;
+try {
+  bvh = await import('three-mesh-bvh');
+  THREE.BufferGeometry.prototype.computeBoundsTree = bvh.computeBoundsTree;
+  THREE.BufferGeometry.prototype.disposeBoundsTree = bvh.disposeBoundsTree;
+  THREE.Mesh.prototype.raycast = bvh.acceleratedRaycast;
+} catch (e) { console.warn('three-mesh-bvh did not load; picking falls back to plain raycasting', e); bvh = null; }
+
+// ---------------------------------------------------------------- renderer, sky, light
+// The park is lit like a clear afternoon: one strong, slightly warm sun, and a much weaker blue light from the
+// whole sky that fills the shadows. Both come from a photographed sky (viewer/sky.py makes viewer/data/sky.js), so
+// on level ground the sun is about three times as strong as the sky, as it is outdoors. Light is measured so that
+// a flat white card lying in the sun reads 1.0.
+const stage = $('#stage'), canvas = $('#c'), labelsEl = $('#labels'), tip = $('#tip');
+// Drawing "on film" (see the film section) keeps brightness as real numbers until the last step, which needs a
+// graphics card that can draw into that kind of picture. Nearly all can. ?film=off draws straight to the screen.
+const EXPOSURE = 1.1;   // how long the camera's shutter stays open, in effect: sunlit concrete lands near sRGB 190
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const canFilm = qs.get('film') !== 'off' && (renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;   // the park stands still: shadows are redrawn when something changes, not every frame
+renderer.setClearColor(0x000000, 0);
+const MAX_ANISO = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+
+const scene = new THREE.Scene();
+function paintedSky() {
+  const c = document.createElement('canvas'); c.width = 8; c.height = 512;
+  const g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 512);
+  gr.addColorStop(0.0, '#3f79c2'); gr.addColorStop(0.3, '#79a9df'); gr.addColorStop(0.47, '#c9dced');
+  gr.addColorStop(0.5, '#dfe6ea'); gr.addColorStop(0.505, '#8d917a'); gr.addColorStop(0.6, '#6c7258'); gr.addColorStop(1.0, '#4a4f3c');
+  g.fillStyle = gr; g.fillRect(0, 0, c.width, c.height);
+  const glow = [];
+  for (let i = 0; i < 48; i++) { const a = (i + 0.5) / 48 * 10, v = a < 0.6 ? 40 : 2.5 * Math.exp(-a / 1.4); glow.push([v, v * 0.96, v * 0.8]); }
+  return { picture: c, scale: 0.6, ground: [0.2, 0.2, 0.08], credit: '',
+    sun: { dir: [0.5, 0.56, 0.66], color: [1, 0.96, 0.8], light: 4.2, glowDegrees: 10, glow } };
+}
+const plainSky = paintedSky();
+const plainBackdrop = new THREE.CanvasTexture(plainSky.picture);
+plainBackdrop.colorSpace = THREE.SRGBColorSpace;
+plainBackdrop.mapping = THREE.EquirectangularReflectionMapping;
+// Draw the original horizon directly to the screen behind the developed park.
+const horizonScene = new THREE.Scene();
+horizonScene.background = plainBackdrop;
+const SKY = window.PARK_SKY || plainSky;
+let skyPicture = SKY.picture || null;
+if (!skyPicture) {
+  try { skyPicture = new Image(); skyPicture.src = SKY.jpg; await skyPicture.decode(); }
+  catch (e) { console.warn('The sky picture did not load; painting a plain sky instead', e); Object.assign(SKY, plainSky); skyPicture = SKY.picture; }
+}
+const sunDirSky = new V3().fromArray(SKY.sun.dir).normalize();   // where the sun is in the sky picture
+const sunDir = sunDirSky.clone();                                 // and over the park, once the sky is turned
+
+// The backdrop: the sky picture on the inside of a dome that stays centred on the camera and behind everything.
+// The picture cannot hold the sun (it is cut off at SKY.scale), so its glow is drawn back from a small table.
+function domeGeometry(nu = 96, nv = 48) {
+  const pos = [], uv = [], idx = [];
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
+    const u = i / nu, v = j / nv, phi = (u - 0.5) * 2 * Math.PI, el = (v - 0.5) * Math.PI;
+    pos.push(Math.cos(phi) * Math.cos(el), Math.sin(el), Math.sin(phi) * Math.cos(el));
+    uv.push(u, v);
+  }
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = j * (nu + 1) + i, c = a + nu + 1; idx.push(a, c, a + 1, a + 1, c, c + 1); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
+}
+function glowTexture(rows) {
+  const d = new Uint16Array(rows.length * 4), half = THREE.DataUtils.toHalfFloat;
+  rows.forEach((r, i) => d.set([half(r[0]), half(r[1]), half(r[2]), half(1)], i * 4));
+  const t = new THREE.DataTexture(d, rows.length, 1, THREE.RGBAFormat, THREE.HalfFloatType);
+  t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true;
+  return t;
+}
+const skyTex = new THREE.Texture(skyPicture);
+Object.assign(skyTex, { colorSpace: THREE.SRGBColorSpace, wrapS: THREE.RepeatWrapping, anisotropy: Math.min(4, MAX_ANISO), needsUpdate: true });
+const dome = new THREE.Mesh(domeGeometry(), new THREE.ShaderMaterial({
+  side: THREE.DoubleSide, depthWrite: false, fog: false,
+  uniforms: {
+    map: { value: skyTex }, scale: { value: SKY.scale }, sunDir: { value: sunDir },
+    sunGlow: { value: glowTexture(SKY.sun.glow) }, glowRadians: { value: THREE.MathUtils.degToRad(SKY.sun.glowDegrees) },
+  },
+  vertexShader: `
+    varying vec2 vUv; varying vec3 vDir;
+    void main() {
+      vUv = uv;
+      vDir = mat3( modelMatrix ) * position;
+      vec4 p = projectionMatrix * viewMatrix * vec4( vDir + cameraPosition, 1.0 );
+      gl_Position = p.xyww;   // as far away as anything can be
+    }`,
+  fragmentShader: `
+    uniform sampler2D map; uniform float scale; uniform vec3 sunDir; uniform sampler2D sunGlow; uniform float glowRadians;
+    varying vec2 vUv; varying vec3 vDir;
+    void main() {
+      vec3 sky = texture2D( map, vUv ).rgb * scale;
+      float a = acos( clamp( dot( normalize( vDir ), sunDir ), -1.0, 1.0 ) ) / glowRadians;
+      if ( a < 1.0 ) sky += texture2D( sunGlow, vec2( a, 0.5 ) ).rgb;
+      gl_FragColor = vec4( sky, 1.0 );
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+}));
+dome.name = 'sky'; dome.frustumCulled = false; dome.renderOrder = -1;
+scene.add(dome);
+
+// The sky's light on the park: the same picture, small, wrapped around the scene.
+// Below the horizon the picture shows a grass field. Inside the park the ground is pale concrete in the sun, which
+// throws far more light back up into the shade and onto the undersides of things, so most of that is painted in.
+const BOUNCE = [0.33, 0.315, 0.29];
+// A clear sky's light is strongly blue, and on its own it turns every shadow electric blue. Real shade also
+// catches warm light bounced around off everything the sun hits, and in photographs of this park the shadows on
+// the concrete are a soft blue-grey. So the sky's light keeps only this much of its colour.
+const SKY_COLOUR = 0.45;
+const LUMA = [0.2126, 0.7152, 0.0722], luma = c => c[0] * LUMA[0] + c[1] * LUMA[1] + c[2] * LUMA[2];
+function skyLight() {
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 512;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(skyPicture, 0, 0, 1024, 512);
+  const px = g.getImageData(0, 0, 1024, 512), d = px.data, toLight = new Float32Array(256);
+  for (let i = 0; i < 256; i++) toLight[i] = Math.pow(i / 255, 2.2);
+  for (let i = 0; i < d.length; i += 4) {
+    const r = toLight[d[i]], gr = toLight[d[i + 1]], b = toLight[d[i + 2]], l = r * LUMA[0] + gr * LUMA[1] + b * LUMA[2];
+    d[i] = 255 * Math.pow(l + (r - l) * SKY_COLOUR, 1 / 2.2);
+    d[i + 1] = 255 * Math.pow(l + (gr - l) * SKY_COLOUR, 1 / 2.2);
+    d[i + 2] = 255 * Math.pow(l + (b - l) * SKY_COLOUR, 1 / 2.2);
+  }
+  g.putImageData(px, 0, 0);
+  const b = BOUNCE.map(v => Math.round(255 * Math.pow(Math.min(1, v / SKY.scale), 1 / 2.2))).join(',');
+  const gr = g.createLinearGradient(0, 250, 0, 300);
+  gr.addColorStop(0, `rgba(${b},0)`); gr.addColorStop(1, `rgba(${b},0.65)`);
+  g.fillStyle = gr; g.fillRect(0, 250, 1024, 262);
+  const t = new THREE.CanvasTexture(c);
+  t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace;
+  const pmrem = new THREE.PMREMGenerator(renderer), light = pmrem.fromEquirectangular(t).texture;
+  t.dispose(); pmrem.dispose();
+  return light;
+}
+// White balance, as a camera sets it: a white card lying in this sun and sky comes out white.
+const WHITE = (() => {
+  const sky = SKY.skyLight || [0.8, 0.8, 0.8], l = luma(sky);
+  const card = SKY.sun.color.map((c, k) => SKY.sun.light * c * sunDirSky.y + l + (sky[k] - l) * SKY_COLOUR), level = luma(card);
+  return card.map(c => level / c);
+})();
+
+scene.environment = skyLight();
+scene.environmentIntensity = SKY.scale;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = EXPOSURE;
+const sun = new THREE.DirectionalLight(new THREE.Color().fromArray(SKY.sun.color), SKY.sun.light);
+sun.castShadow = true;
+sun.shadow.mapSize.set(4096, 4096);
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.03;
+scene.add(sun, sun.target);
+let litBox = null, shadowsDirty = true;
+function fitSun(box = litBox) {
+  if (!box) return;
+  litBox = box;
+  // a quarter wider than the park, so the lamp posts' shadows land on the grass beyond it
+  const c = box.getCenter(new V3()), r = Math.max(5, box.getSize(new V3()).length() / 2) * (toggles.land ? 1.25 : 1);
+  sun.target.position.copy(c);
+  sun.position.copy(c).addScaledVector(sunDir, r * 2);
+  const sc = sun.shadow.camera;
+  sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.near = 0.1; sc.far = r * 4;
+  sc.updateProjectionMatrix();
+  sun.target.updateMatrixWorld();
+  shadowsDirty = true;
+}
+// The sun's compass bearing: 180 is due south, 270 due west (up on the map is north). Turning the sun turns the
+// whole sky with it. Its height is the photographed sky's. It starts in the south-west (237), the angle picked
+// on 2026-12-03.
+const sunKey = 'orono-sun';
+let sunBearing;
+function aimSun(bearing) {
+  sunBearing = ((bearing % 360) + 360) % 360;
+  const b = THREE.MathUtils.degToRad(sunBearing), flat = Math.hypot(sunDirSky.x, sunDirSky.z);
+  sunDir.set(Math.sin(b) * flat, sunDirSky.y, -Math.cos(b) * flat);
+  const turn = Math.atan2(sunDirSky.z, sunDirSky.x) - Math.atan2(sunDir.z, sunDir.x);
+  dome.rotation.y = turn; dome.updateMatrixWorld();
+  scene.environmentRotation.y = turn;
+  fitSun();
+}
+
+// Creases: corners, the foot of a ledge and the underside of the table see less of the sky, so the sky lights them
+// less. The film section works out how much for every spot in view; this makes each surface use it. It dims the
+// sky's light, and takes a little off the sun's too: a crease in full sun also loses the light that would have
+// bounced into it, which nothing else here accounts for.
+// The average of a texture's picture: as light when it is a colour, or as the plain stored numbers (`raw`) when the
+// picture holds measurements such as roughness.
+const averages = new WeakMap();
+function averageColour(texture, raw = false) {
+  const kept = averages.get(texture) || {};
+  if (kept[raw]) return kept[raw];
+  let mean = [0.5, 0.5, 0.5];
+  try {
+    const c = document.createElement('canvas'); c.width = c.height = 32;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(texture.image, 0, 0, 32, 32);
+    const d = g.getImageData(0, 0, 32, 32).data, sum = [0, 0, 0];
+    for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += raw ? d[i + k] / 255 : Math.pow(d[i + k] / 255, 2.2);
+    mean = sum.map(v => v / 1024);
+  } catch (e) { /* a picture the page may not read: assume the middle */ }
+  kept[raw] = mean; averages.set(texture, kept);
+  return mean;
+}
+const creaseShade = { uCreaseMap: { value: null }, uCreaseSize: { value: new THREE.Vector2(1, 1) }, uCreaseOn: { value: 0 } };
+// Small changes to how a surface is drawn. A surface can carry several; each is added once.
+const reworked = new WeakMap();
+function rework(mt, key, change) {
+  let list = reworked.get(mt);
+  if (!list) {
+    reworked.set(mt, list = []);
+    mt.onBeforeCompile = shader => { for (const r of list) r.change(shader); };
+    mt.customProgramCacheKey = () => list.map(r => r.key).join(' ');
+  }
+  if (list.some(r => r.key === key)) return;
+  list.push({ key, change });
+  mt.needsUpdate = true;
+}
+function shadeCreases(mt) {
+  if (!canFilm || !mt.isMeshStandardMaterial) return;
+  rework(mt, 'creases', shader => {
+    Object.assign(shader.uniforms, creaseShade);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', 'uniform sampler2D uCreaseMap;\nuniform vec2 uCreaseSize;\nuniform float uCreaseOn;\n#include <common>')
+      .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+        if ( uCreaseOn > 0.0 ) {
+          float skySeen = mix( 1.0, texture2D( uCreaseMap, gl_FragCoord.xy / uCreaseSize ).r, uCreaseOn );
+          reflectedLight.indirectDiffuse *= skySeen;
+          reflectedLight.directDiffuse *= mix( 1.0, skySeen, 0.3 );
+          #if defined( USE_ENVMAP ) && defined( STANDARD )
+            reflectedLight.indirectSpecular *= computeSpecularOcclusion( saturate( dot( geometryNormal, geometryViewDir ) ), skySeen, material.roughness );
+          #endif
+        }`);
+  });
+}
+// Marks on a surface (skid arcs, stains, joints) made as much darker or lighter than the surface's average as
+// `contrast` says: 1 leaves them alone, 1.5 makes a mark that was 30% darker about 40% darker.
+function deepenMarks(mt, contrast) {
+  if (!mt.isMeshStandardMaterial || !mt.map || !(contrast > 0) || contrast === 1) return;
+  const mean = { value: Math.max(0.02, luma(averageColour(mt.map).map((c, k) => c * mt.color.toArray()[k]))) }, power = { value: contrast - 1 };
+  rework(mt, 'marks', shader => {
+    shader.uniforms.uMarkMean = mean; shader.uniforms.uMarkPower = power;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', 'uniform float uMarkMean;\nuniform float uMarkPower;\n#include <common>')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        diffuseColor.rgb *= pow( max( dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.001 ) / uMarkMean, uMarkPower );`);
+  });
+}
+// How shiny a surface is varies from spot to spot. Facing the sun, strong variation turns a smooth slab into a
+// frosted, blotchy one, so only this share of the variation is kept: 1 is all of it, 0 an even sheen.
+function evenSheen(mt, share) {
+  if (!mt.isMeshStandardMaterial || !mt.roughnessMap || !(share >= 0) || share >= 1) return;
+  const mean = { value: averageColour(mt.roughnessMap, true)[1] * mt.roughness }, keep = { value: share };
+  rework(mt, 'sheen', shader => {
+    shader.uniforms.uSheenMean = mean; shader.uniforms.uSheenKeep = keep;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', 'uniform float uSheenMean;\nuniform float uSheenKeep;\n#include <common>')
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = mix( uSheenMean, roughnessFactor, uSheenKeep );`);
+  });
+}
+// Grass: the same picture again much larger, as broad lighter and darker patches. Without it a lawn is one flat
+// green and its picture visibly repeats every few metres.
+function patchGrass(mt) {
+  if (!mt.isMeshStandardMaterial || !mt.map) return;
+  const mean = { value: new V3().fromArray(averageColour(mt.map)) };
+  rework(mt, 'grass', shader => {
+    shader.uniforms.uGrassMean = mean;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', 'uniform vec3 uGrassMean;\n#include <common>')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        #ifdef USE_MAP
+          vec3 broad = texture2D( map, vMapUv * 0.071 + 0.37 ).rgb * texture2D( map, vMapUv.yx * 0.23 + 0.11 ).rgb / ( uGrassMean * uGrassMean );
+          diffuseColor.rgb *= mix( vec3( 1.0 ), broad, 0.6 );
+        #endif`);
+  });
+}
+function tuneMaterial(mt, look) {
+  for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
+    if (mt[k]) mt[k].anisotropy = MAX_ANISO;
+  }
+  for (const t of (look && look.tints) || []) {
+    if (!mt.color || !new RegExp(t.match).test(mt.name || '')) continue;
+    if (t.color) mt.color.multiply(new THREE.Color().setRGB(t.color[0], t.color[1], t.color[2]));
+    if (t.contrast) deepenMarks(mt, t.contrast);
+    if (t.sheen !== undefined) evenSheen(mt, t.sheen);
+  }
+  if (mt.name === 'grass') patchGrass(mt);
+  shadeCreases(mt);
+}
+
+// ---------------------------------------------------------------- models
+const loader = new GLTFLoader();
+loader.setDRACOLoader(new DRACOLoader().setDecoderPath(JSM + 'libs/draco/gltf/'));
+loader.setKTX2Loader(new KTX2Loader().setTranscoderPath(JSM + 'libs/basis/').detectSupport(renderer));
+loader.setMeshoptDecoder(MeshoptDecoder);
+
+// One entry per AI model. Each has up to two builds, picked by the header's Better data switch:
+//   no:  built from the 16 photos alone
+//   yes: built from the photos plus USGS lidar and a 2023 aerial photo
+// `models` is the build of every entry that the switch currently shows, and `active` is one of them.
+const VARIANTS = ['no', 'yes'];
+const DATA_WHAT = { no: 'photos only', yes: 'photos + lidar + aerial' };
+function makeBuild(e, d, key) {
+  const m = { slug: key || `${e.slug}-${d}`, label: e.label, short: e.short, effort: e.effort, entry: e, variant: d,
+    data: key ? DATA[key] : null, group: new THREE.Group(), root: null, box: null, stats: null, materials: [], error: null, loading: null };
+  m.missing = !m.data?.url;
+  if (m.missing) m.error = d === 'yes' ? 'No better-data model yet' : 'No photos-only model yet';
+  m.group.name = 'model:' + m.slug; scene.add(m.group);
+  return m;
+}
+const entries = (CFG.models || []).map(cfg => {
+  const e = { slug: cfg.slug, label: cfg.label, short: cfg.short, effort: cfg.effort, look: cfg.look || null, variants: {}, tab: null };
+  const vs = cfg.variants || { no: { key: cfg.slug, ready: true } };
+  for (const d of VARIANTS) if (vs[d]) e.variants[d] = makeBuild(e, d, vs[d].ready ? vs[d].key : null);
+  return e;
+});
+const hasData = entries.some(e => e.variants.yes && e.variants.no);
+if (hasData) for (const e of entries) for (const d of VARIANTS) if (!e.variants[d]) e.variants[d] = makeBuild(e, d, null);
+const ALL = entries.flatMap(e => VARIANTS.map(d => e.variants[d]).filter(Boolean));
+let dataMode = entries.every(e => !e.variants.no) || (hasData && qs.get('data') === 'yes') ? 'yes' : 'no';
+const pick = (e, d = dataMode) => e.variants[d] || e.variants.no || e.variants.yes;
+let models = entries.map(e => pick(e));
+const compare = entries.length > 1;
+let active = models.find(m => m.entry.slug === CFG.initial) || models[0];
+let layout = 'single';
+const unionBox = new THREE.Box3();
+function refreshUnion() {
+  unionBox.makeEmpty();
+  for (const m of models) if (m.box) unionBox.union(m.box);
+  if (!unionBox.isEmpty()) fitSun(unionBox);
+}
+function ensureLoaded(m) {
+  if (!m.loading) {
+    m.loading = m.missing ? Promise.resolve() : loadModel(m).catch(err => {
+      m.error = (err && err.message) || String(err);
+      console.error(`Model ${m.slug} failed to load:`, err);
+    });
+  }
+  return m.loading;
+}
+
+async function loadModel(m) {
+  const gltf = await loader.loadAsync(m.data.url);
+  const root = gltf.scene || (gltf.scenes && gltf.scenes[0]);
+  if (!root) throw new Error('the glTF has no scene');
+  m.root = root;
+  m.group.add(root);
+  m.group.updateMatrixWorld(true);
+  const seen = new Set();
+  let tris = 0, meshes = 0, verts = 0;
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    meshes++;
+    o.castShadow = o.receiveShadow = true;
+    const g = o.geometry, pos = g && g.attributes.position;
+    if (!pos) return;
+    verts += pos.count;
+    tris += Math.floor((g.index ? g.index.count : pos.count) / 3) * (o.isInstancedMesh ? o.count : 1);
+    for (const mt of [].concat(o.material)) {
+      if (!mt || seen.has(mt)) continue;
+      seen.add(mt); m.materials.push(mt);
+      tuneMaterial(mt, m.entry.look);
+      mt.userData.side0 = mt.side; mt.userData.wire0 = !!mt.wireframe;
+      // a build loaded after the display switches were changed starts out matching them
+      if (toggles.wire) mt.wireframe = true;
+      if (toggles.backfaces) mt.side = THREE.DoubleSide;
+    }
+    if (bvh && !o.isSkinnedMesh && !g.boundsTree) { try { g.computeBoundsTree(); } catch (e) { /* plain raycast for this one */ } }
+  });
+  m.stats = { tris, meshes, verts, materials: m.materials.length, bytes: m.data.bytes || 0 };
+  m.box = new THREE.Box3().setFromObject(root, true);
+  if (m.box.isEmpty()) throw new Error('the model has no geometry');
+  updateLand(m);
+  shadowsDirty = true;
+}
+const allMaterials = () => ALL.flatMap(m => m.materials);
+
+function updateLand(m) {
+  if (toggles.land && m.root && m.land === undefined) {
+    try { m.land = buildLand(m); } catch (e) { console.warn(`No land around ${m.slug}:`, e); m.land = null; }
+    if (m.land) m.group.add(m.land);
+  }
+  if (m.land) m.land.visible = toggles.land;
+}
+
+// ---------------------------------------------------------------- the land around the park
+// The model stops a couple of metres past the concrete, like a slice lifted out of the ground. So that it sits in
+// a world, its grass carries on from its outer edge: level with the edge where they meet, easing down to flat
+// ground, and running out until it fades into the far field of the sky picture. It is scenery: it has no part
+// name, cannot be measured and is not walked on.
+const LAND = { ease: 16, fine: 0.5, far: 1100, fadeFrom: 260, fadeTo: 900 };
+const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
+function patchy(x, z) {   // soft blotches, 0 to 1
+  const cell = (i, j) => { const s = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return s - Math.floor(s); };
+  const xi = Math.floor(x), zi = Math.floor(z), fx = smooth(x - xi), fz = smooth(z - zi);
+  return (cell(xi, zi) * (1 - fx) + cell(xi + 1, zi) * fx) * (1 - fz) + (cell(xi, zi + 1) * (1 - fx) + cell(xi + 1, zi + 1) * fx) * fz;
+}
+function buildLand(m) {
+  // The turf: the textured grass with the most triangles.
+  let turf = null;
+  m.root.traverse(o => {
+    if (!o.isMesh || Array.isArray(o.material) || !o.material.map || !o.geometry.index || !o.geometry.attributes.uv) return;
+    if (!/grass|turf|lawn/i.test(o.material.name + ' ' + o.name)) return;
+    if (!turf || o.geometry.index.count > turf.geometry.index.count) turf = o;
+  });
+  if (!turf) return null;
+  const tg = turf.geometry, P = tg.attributes.position, UV = tg.attributes.uv, COL = tg.attributes.color, index = tg.index.array;
+
+  // Its corners, with the ones that share a place joined up, and from them the edges that belong to one triangle
+  // only: the turf's rim.
+  const pts = [], ids = new Map(), remap = new Uint32Array(P.count), v = new V3();
+  for (let i = 0; i < P.count; i++) {
+    v.fromBufferAttribute(P, i).applyMatrix4(turf.matrixWorld);
+    const key = Math.round(v.x * 500) + ',' + Math.round(v.y * 500) + ',' + Math.round(v.z * 500);
+    let id = ids.get(key);
+    if (id === undefined) {
+      id = pts.length; ids.set(key, id);
+      pts.push({ x: v.x, y: v.y, z: v.z, u: UV.getX(i), v: UV.getY(i), c: COL ? [COL.getX(i), COL.getY(i), COL.getZ(i)] : [1, 1, 1] });
+    }
+    remap[i] = id;
+  }
+  const uses = new Map();
+  for (let t = 0; t < index.length; t += 3) for (let e = 0; e < 3; e++) {
+    const a = remap[index[t + e]], b = remap[index[t + (e + 1) % 3]];
+    if (a === b) continue;
+    const key = a < b ? a * 1e7 + b : b * 1e7 + a;
+    uses.set(key, (uses.get(key) || 0) + 1);
+  }
+  const rim = [], next = new Map(), link = (a, b) => { if (!next.has(a)) next.set(a, []); next.get(a).push(b); };
+  for (const [key, n] of uses) if (n === 1) { const a = Math.floor(key / 1e7), b = key % 1e7; rim.push([a, b]); link(a, b); link(b, a); }
+  // The rim is two loops, one against the concrete and one around the outside. The outside one is the bigger.
+  const loopOf = new Map(), loops = [];
+  for (const start of next.keys()) {
+    if (loopOf.has(start)) continue;
+    const loop = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity, low: Infinity, n: 0, colour: [0, 0, 0] }, todo = [start];
+    while (todo.length) {
+      const a = todo.pop();
+      if (loopOf.has(a)) continue;
+      loopOf.set(a, loop);
+      const p = pts[a];
+      loop.x0 = Math.min(loop.x0, p.x); loop.x1 = Math.max(loop.x1, p.x); loop.z0 = Math.min(loop.z0, p.z); loop.z1 = Math.max(loop.z1, p.z);
+      loop.low = Math.min(loop.low, p.y); loop.n++; for (let k = 0; k < 3; k++) loop.colour[k] += p.c[k];
+      for (const b of next.get(a)) if (!loopOf.has(b)) todo.push(b);
+    }
+    loops.push(loop);
+  }
+  if (!loops.length) return null;
+  const outer = loops.reduce((a, b) => ((b.x1 - b.x0) * (b.z1 - b.z0) > (a.x1 - a.x0) * (a.z1 - a.z0) ? b : a));
+  const edge = rim.filter(([a]) => loopOf.get(a) === outer);
+  if (edge.length < 8) return null;
+  const turfColour = outer.colour.map(c => c / outer.n);
+
+  // How the turf's picture is laid over the ground, so the land's grass lines up with it.
+  function fit(get) {
+    let sxx = 0, sxz = 0, sx = 0, szz = 0, sz = 0, bx = 0, bz = 0, b1 = 0;
+    const n = pts.length;
+    for (const p of pts) { const t = get(p); sxx += p.x * p.x; sxz += p.x * p.z; sx += p.x; szz += p.z * p.z; sz += p.z; bx += p.x * t; bz += p.z * t; b1 += t; }
+    const det = sxx * (szz * n - sz * sz) - sxz * (sxz * n - sz * sx) + sx * (sxz * sz - szz * sx);
+    if (Math.abs(det) < 1e-9) return null;
+    const a = (bx * (szz * n - sz * sz) - sxz * (bz * n - sz * b1) + sx * (bz * sz - szz * b1)) / det;
+    const b = (sxx * (bz * n - sz * b1) - bx * (sxz * n - sz * sx) + sx * (sxz * b1 - bz * sx)) / det;
+    const c = (sxx * (szz * b1 - sz * bz) - sxz * (sxz * b1 - bz * sx) + bx * (sxz * sz - szz * sx)) / det;
+    let err = 0;
+    for (const p of pts) err += (a * p.x + b * p.z + c - get(p)) ** 2;
+    return Math.sqrt(err / n) < 0.08 ? { a, b, c } : null;
+  }
+  const fu = fit(p => p.u) || { a: 0.4, b: 0, c: 0 }, fv = fit(p => p.v) || { a: 0, b: -0.4, c: 0 };
+
+  // For any spot on the ground: how far it is from the rim, the rim's height and colour there, and whether the
+  // spot is under the model.
+  const E = edge.length, ax = new Float32Array(E), az = new Float32Array(E), dx = new Float32Array(E), dz = new Float32Array(E);
+  const ay = new Float32Array(E), dy = new Float32Array(E);
+  edge.forEach(([a, b], i) => { ax[i] = pts[a].x; az[i] = pts[a].z; ay[i] = pts[a].y; dx[i] = pts[b].x - pts[a].x; dz[i] = pts[b].z - pts[a].z; dy[i] = pts[b].y - pts[a].y; });
+  const at = { d: 0, y: 0, c: [1, 1, 1], inside: false };
+  function rimAt(x, z) {
+    let best = Infinity, bi = 0, bt = 0, inside = false, sum = 0, weight = 0;
+    for (let i = 0; i < E; i++) {
+      const px = x - ax[i], pz = z - az[i];
+      let t = (px * dx[i] + pz * dz[i]) / (dx[i] * dx[i] + dz[i] * dz[i] || 1);
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const ex = px - dx[i] * t, ez = pz - dz[i] * t, d = ex * ex + ez * ez;
+      if (d < best) { best = d; bi = i; bt = t; }
+      // the height is every stretch of rim's say, the near ones far the loudest: at the rim it is the rim's own
+      // height, and further out it has no creases where the nearest stretch changes
+      const w = 1 / ((d + 0.003) * (d + 0.003));
+      sum += w * (ay[i] + dy[i] * t); weight += w;
+      if ((pz < 0) !== (pz < dz[i]) && px < dx[i] * pz / dz[i]) inside = !inside;
+    }
+    const a = pts[edge[bi][0]], b = pts[edge[bi][1]];
+    at.d = Math.sqrt(best); at.y = sum / weight; at.inside = inside;
+    for (let k = 0; k < 3; k++) at.c[k] = a.c[k] + (b.c[k] - a.c[k]) * bt;
+    return at;
+  }
+
+  // The ground as a grid: fine around the park, coarser and coarser out to the horizon.
+  function axis(lo, hi) {
+    const a = [];
+    for (let t = lo - 2; t < hi + 2; t += LAND.fine) a.push(t);
+    for (let step = LAND.fine, t = a[a.length - 1]; t < hi + LAND.far;) { step *= 1.28; t += step; a.push(t); }
+    for (let step = LAND.fine, t = a[0]; t > lo - LAND.far;) { step *= 1.28; t -= step; a.unshift(t); }
+    return a;
+  }
+  const xs = axis(outer.x0, outer.x1), zs = axis(outer.z0, outer.z1), nx = xs.length, nz = zs.length;
+  const cx = (outer.x0 + outer.x1) / 2, cz = (outer.z0 + outer.z1) / 2, flat = outer.low - 0.05;
+  // Far away the grass takes the colour of the field in the sky picture, so there is no line where one ends.
+  const turfLight = averageColour(turf.material.map), farColour = SKY.ground.map((g, k) => clamp(g / Math.max(0.02, turfLight[k]), 0.2, 2));
+  const pos = [], uv = [], col = [], tri = [], buried = new Uint8Array(nx * nz);
+  const put = (x, y, z, c, alpha) => { pos.push(x, y, z); uv.push(fu.a * x + fu.b * z + fu.c, fv.a * x + fv.b * z + fv.c); col.push(c[0], c[1], c[2], alpha); return pos.length / 3 - 1; };
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const x = xs[i], z = zs[j];
+    const out = Math.hypot(Math.max(outer.x0 - x, 0, x - outer.x1), Math.max(outer.z0 - z, 0, z - outer.z1));
+    let y = flat, c = turfColour.slice();
+    if (out < LAND.ease + 1) {
+      const r = rimAt(x, z);
+      if (r.inside) {   // carries on level just under the model's edge, then dives out of the way
+        y = r.y - 0.015 - Math.max(0, r.d - 0.8) * 1.5;
+        if (r.d > 1.7) buried[j * nx + i] = 1;
+        c = r.c.slice();
+      } else {
+        y = r.y - 0.015 + (flat - (r.y - 0.015)) * smooth(r.d / LAND.ease);
+        const k = smooth(r.d / 6);
+        c = r.c.map((v, n) => v + (turfColour[n] - v) * k);
+      }
+    }
+    const far = Math.hypot(x - cx, z - cz), k = smooth((far - 50) / 420), cellSize = Math.max(xs[Math.min(i + 1, nx - 1)] - x, zs[Math.min(j + 1, nz - 1)] - z);
+    const blotch = 1 + (cellSize < 4 ? 0.09 * (patchy(x / 7, z / 7) - 0.5) : 0) + (cellSize < 14 ? 0.08 * (patchy(x / 26 + 9, z / 26 + 4) - 0.5) : 0);
+    for (let n = 0; n < 3; n++) c[n] = (c[n] + (farColour[n] - c[n]) * k) * blotch;
+    put(x, y, z, c, 1 - smooth((far - LAND.fadeFrom) / (LAND.fadeTo - LAND.fadeFrom)));
+  }
+  for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nx - 1; i++) {
+    const a = j * nx + i, b = a + nx, c = a + 1, d = b + 1;
+    if (buried[a] && buried[b] && buried[c] && buried[d]) continue;
+    tri.push(a, b, c, c, b, d);
+  }
+  // A narrow apron from the model's exact edge down into the ground, so no gap or bare soil shows where they meet.
+  const outward = new Map();
+  const outwardAt = id => {
+    if (outward.has(id)) return outward.get(id);
+    const p = pts[id], nb = next.get(id), q0 = pts[nb[0]], q1 = pts[nb[nb.length - 1]];
+    let tx = q1.x - q0.x, tz = q1.z - q0.z;
+    if (nb.length < 2 || Math.hypot(tx, tz) < 1e-6) { tx = p.x - q0.x; tz = p.z - q0.z; }
+    const L = Math.hypot(tx, tz) || 1;
+    let n = [tz / L, -tx / L];
+    if (rimAt(p.x + n[0] * 0.2, p.z + n[1] * 0.2).inside) n = [-n[0], -n[1]];
+    outward.set(id, n);
+    return n;
+  };
+  const apron = new Map();
+  const apronAt = id => {
+    if (apron.has(id)) return apron.get(id);
+    const p = pts[id], n = outwardAt(id);
+    const pair = [put(p.x, p.y, p.z, p.c, 1), put(p.x + n[0] * 0.3, p.y - 0.06, p.z + n[1] * 0.3, p.c, 1)];
+    apron.set(id, pair);
+    return pair;
+  };
+  for (const [a, b] of edge) {
+    const [at0, ab0] = apronAt(a), [bt0, bb0] = apronAt(b), pa = pts[a], pb = pts[b], na = outwardAt(a);
+    // wind it so the face looks up
+    const up = (pb.z - pa.z) * na[0] - (pb.x - pa.x) * na[1] > 0;
+    if (up) tri.push(at0, bt0, ab0, bt0, bb0, ab0); else tri.push(at0, ab0, bt0, bt0, ab0, bb0);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+  g.setIndex(tri);
+  g.computeVertexNormals();
+  const mat = turf.material.clone();
+  Object.assign(mat, { name: 'land', vertexColors: true, transparent: true, side: turf.material.userData.side0, wireframe: turf.material.userData.wire0 });
+  shadeCreases(mat);
+  patchGrass(mat); patchGrass(turf.material);   // the same patches on both, so they run across the join
+  const land = new THREE.Mesh(g, mat);
+  land.name = ''; land.receiveShadow = true; land.castShadow = false;
+  land.raycast = () => {};
+  return land;
+}
+
+// ---------------------------------------------------------------- cameras and controls
+const persp = new THREE.PerspectiveCamera(50, 1, 0.05, 6000);
+const controls = new OrbitControls(persp, canvas);
+Object.assign(controls, { enableDamping: true, dampingFactor: 0.09, screenSpacePanning: true, zoomToCursor: true, minDistance: 0.3, maxDistance: 3000 });
+function stageSize() { return { W: stage.clientWidth, H: stage.clientHeight }; }
+function gridDims(n, W = stageSize().W || 1400, H = stageSize().H || 900) {
+  if (n <= 1) return { cols: 1, rows: 1 };
+  if (n === 2) return W >= H ? { cols: 2, rows: 1 } : { cols: 1, rows: 2 };
+  if (n <= 4) return { cols: 2, rows: 2 };
+  if (n <= 6) return W >= H ? { cols: 3, rows: 2 } : { cols: 2, rows: 3 };
+  const cols = Math.max(2, Math.ceil(Math.sqrt(n * (W / Math.max(1, H)))));
+  return { cols, rows: Math.ceil(n / cols) };
+}
+function updateGridBtn() {
+  if (!compare) return;
+  const { cols, rows } = gridDims(models.length);
+  $('#gridBtn').textContent = `${cols}×${rows}`;
+}
+function viewports() {
+  const { W, H } = stageSize();
+  if (compare && layout === 'grid') {
+    const { cols, rows } = gridDims(models.length, W, H);
+    const w = Math.floor(W / cols), h = Math.floor(H / rows);
+    return models.map((m, i) => ({ x: (i % cols) * w, y: Math.floor(i / cols) * h, w, h, model: m }));
+  }
+  return [{ x: 0, y: 0, w: W, h: H, model: active }];
+}
+function aimCamera(aspect) {
+  if (Math.abs(persp.aspect - aspect) > 1e-6) { persp.aspect = aspect; persp.updateProjectionMatrix(); }
+}
+
+let tween = null;
+function flyTo(pos, target, ms = 650) {
+  tween = { t0: performance.now(), ms, p0: persp.position.clone(), p1: pos.clone(), q0: controls.target.clone(), q1: target.clone() };
+}
+function stepTween(now) {
+  if (!tween) return false;
+  let k = Math.min(1, (now - tween.t0) / tween.ms);
+  k = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+  persp.position.lerpVectors(tween.p0, tween.p1, k);
+  controls.target.lerpVectors(tween.q0, tween.q1, k);
+  if (k >= 1) tween = null;
+  return true;
+}
+
+function frameBox() {
+  const b = (layout === 'grid' || !active.box) ? unionBox : active.box;
+  return b.isEmpty() ? new THREE.Box3(new V3(-20, -2, -20), new V3(20, 3, 20)) : b;
+}
+function viewOverview() {
+  const b = frameBox(), c = b.getCenter(new V3()), s = b.getSize(new V3());
+  const v = viewports()[0], aspect = v.w / v.h;
+  const R = 0.5 * Math.hypot(s.x, s.z);
+  const vf = THREE.MathUtils.degToRad(persp.fov), hf = 2 * Math.atan(Math.tan(vf / 2) * aspect);
+  const dist = Math.max(4, R / Math.sin(Math.min(vf, hf) / 2) * 0.74);
+  // looking a little above the ground and from low enough that the trees and some sky are in the picture
+  const target = new V3(c.x, clamp(0, b.min.y, b.max.y) + R * 0.1, c.z);
+  const pos = target.clone().addScaledVector(new V3(0.38, 0.33, 1).normalize(), dist);
+  if (viewer.ready) flyTo(pos, target);
+  else { persp.position.copy(pos); controls.target.copy(target); persp.lookAt(target); }
+  needsRender = true;
+}
+function frameObject(o) {
+  const b = new THREE.Box3().setFromObject(o, true);
+  if (b.isEmpty()) return;
+  const c = b.getCenter(new V3()), r = Math.max(0.6, b.getSize(new V3()).length() / 2);
+  const dir = persp.position.clone().sub(controls.target);
+  if (dir.lengthSq() < 1e-6) dir.set(0.4, 0.6, 1);
+  dir.normalize();
+  if (dir.y < 0.25) { dir.y = 0.25; dir.normalize(); }
+  flyTo(c.clone().addScaledVector(dir, r / Math.sin(THREE.MathUtils.degToRad(persp.fov) / 2) * 1.05), c);
+}
+
+// ---------------------------------------------------------------- picking
+const raycaster = new THREE.Raycaster();
+const DOWN = new V3(0, -1, 0), _origin = new V3();
+function shownIn(o, root) {
+  for (let p = o; p; p = p.parent) { if (!p.visible) return false; if (p === root) break; }
+  return true;
+}
+// Picks hit both faces of a surface, so a model with flipped triangles can still be measured and walked on.
+function intersect(model) {
+  if (!model || !model.root) return null;
+  const sides = model.materials.map(mt => mt.side);
+  model.materials.forEach(mt => { mt.side = THREE.DoubleSide; });
+  let hits;
+  try { hits = raycaster.intersectObject(model.root, true); }
+  finally { model.materials.forEach((mt, i) => { mt.side = sides[i]; }); }
+  for (const h of hits) if (h.object.isMesh && shownIn(h.object, model.root)) return h;
+  return null;
+}
+function groundBelow(model, x, yFrom, z, far = 500) {
+  raycaster.set(_origin.set(x, yFrom, z), DOWN); raycaster.near = 0; raycaster.far = far;
+  const h = intersect(model);
+  return h ? h.point.y : null;
+}
+function viewAt(clientX, clientY) {
+  const r = canvas.getBoundingClientRect(), x = clientX - r.left, y = clientY - r.top;
+  for (const v of viewports()) {
+    if (x >= v.x && x < v.x + v.w && y >= v.y && y < v.y + v.h) {
+      return { v, x, y, ndc: new THREE.Vector2((x - v.x) / v.w * 2 - 1, -((y - v.y) / v.h) * 2 + 1) };
+    }
+  }
+  return null;
+}
+function pickScreen(clientX, clientY) {
+  const va = viewAt(clientX, clientY);
+  if (!va) return null;
+  aimCamera(va.v.w / va.v.h);
+  persp.updateMatrixWorld();
+  raycaster.setFromCamera(va.ndc, persp); raycaster.near = 0; raycaster.far = Infinity;
+  return { hit: intersect(va.v.model), model: va.v.model, view: va.v, x: va.x, y: va.y };
+}
+
+// ---------------------------------------------------------------- overlays: hover box, measuring, grid, person
+const hoverBox = new THREE.Box3Helper(new THREE.Box3(), 0xffd23f);
+hoverBox.material.depthTest = false; hoverBox.material.transparent = true; hoverBox.renderOrder = 998; hoverBox.visible = false;
+scene.add(hoverBox);
+function showBoxFor(o) {
+  if (o) { hoverBox.box.setFromObject(o, true); hoverBox.visible = !hoverBox.box.isEmpty(); }
+  else hoverBox.visible = false;
+  needsRender = true;
+}
+
+const MCOL = 0xffd23f;
+const meas = { on: false, pending: null, pendingObj: null, list: [] };
+const measGroup = new THREE.Group(); scene.add(measGroup);
+function measDots(pts) {
+  const p = new THREE.Points(new THREE.BufferGeometry().setFromPoints(pts),
+    new THREE.PointsMaterial({ color: MCOL, size: 9, sizeAttenuation: false, depthTest: false, transparent: true }));
+  p.renderOrder = 1000; return p;
+}
+function disposeTree(o) { o.traverse(x => { if (x.geometry) x.geometry.dispose(); if (x.material) [].concat(x.material).forEach(m => m.dispose()); }); }
+function addMeasurePoint(pt) {
+  if (!meas.pending) {
+    meas.pending = pt.clone(); meas.pendingObj = measDots([pt]); measGroup.add(meas.pendingObj);
+  } else {
+    const a = meas.pending, b = pt.clone();
+    measGroup.remove(meas.pendingObj); disposeTree(meas.pendingObj); meas.pending = meas.pendingObj = null;
+    const g = new THREE.Group();
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), new THREE.LineBasicMaterial({ color: MCOL, depthTest: false, transparent: true }));
+    line.renderOrder = 999;
+    g.add(line, measDots([a, b])); measGroup.add(g);
+    const d = a.distanceTo(b), dy = Math.abs(b.y - a.y), dh = Math.hypot(b.x - a.x, b.z - a.z);
+    meas.list.push({ a, b, mid: a.clone().lerp(b, 0.5), obj: g,
+      html: `<b>${d.toFixed(2)} m</b><span>${fmtFt(d)}</span><small>↕ ${dy.toFixed(2)} m · ↔ ${dh.toFixed(2)} m</small>` });
+  }
+  needsRender = true; updateHelp();
+}
+function clearMeasure() {
+  for (const o of measGroup.children.slice()) { measGroup.remove(o); disposeTree(o); }
+  meas.list = []; meas.pending = meas.pendingObj = null;
+  needsRender = true; updateHelp();
+}
+function toggleMeasure(on = !meas.on) {
+  meas.on = on;
+  if (!on) clearMeasure();
+  $('#measureBtn').classList.toggle('on', on);
+  $('#measCtl').hidden = !on;
+  stage.classList.toggle('measuring', on);
+  updateHelp(); needsRender = true;
+}
+
+let grid = null;
+function ensureGrid() {
+  if (grid) return;
+  const b = frameBox(), c = b.getCenter(new V3()), s = b.getSize(new V3());
+  const size = Math.ceil((Math.max(s.x, s.z) + 10) / 10) * 10;
+  grid = new THREE.Group();
+  for (const [div, op] of [[size, 0.16], [size / 5, 0.45]]) {
+    const g = new THREE.GridHelper(size, div, 0xffffff, 0xffffff);
+    g.material.transparent = true; g.material.opacity = op; g.material.depthWrite = false;
+    grid.add(g);
+  }
+  grid.position.set(Math.round(c.x), 0.015, Math.round(c.z));
+  scene.add(grid);
+}
+let person = null;
+function ensurePerson() {
+  if (person) return;
+  person = new THREE.Group(); person.name = 'scale person';
+  const mat = c => { const mt = new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 }); shadeCreases(mt); return mt; };
+  const skin = mat(0xd9a07c), shirt = mat(0xe4572e), pants = mat(0x2c3e66), deck = mat(0x222222);
+  const leg = new THREE.CylinderGeometry(0.075, 0.065, 0.86, 10);
+  const l1 = new THREE.Mesh(leg, pants); l1.position.set(-0.1, 0.43, 0);
+  const l2 = l1.clone(); l2.position.x = 0.1;
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.16, 0.62, 12), shirt); torso.position.y = 1.17;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.115, 16, 12), skin); head.position.y = 1.635;
+  const arm = new THREE.CylinderGeometry(0.05, 0.045, 0.62, 8);
+  const a1 = new THREE.Mesh(arm, shirt); a1.position.set(-0.25, 1.15, 0); a1.rotation.z = 0.12;
+  const a2 = new THREE.Mesh(arm, shirt); a2.position.set(0.25, 1.15, 0); a2.rotation.z = -0.12;
+  const board = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.02, 0.8), deck); board.position.set(0.45, 0.075, 0);
+  person.add(l1, l2, torso, head, a1, a2, board);
+  person.traverse(o => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
+  scene.add(person);
+}
+function placePerson() {
+  const t = controls.target;
+  const g = groundBelow(active, t.x, frameBox().max.y + 5, t.z, 3000);
+  person.position.set(t.x, g ?? 0, t.z);
+}
+
+const toggles = { film: canFilm, land: false, shadows: true, wire: false, backfaces: false, grid: false, person: false, names: true };
+const TOGGLES = [
+  ...(canFilm ? [['film', 'Film look (shaded creases, glow)']] : []), ['land', 'Grass around the park'],
+  ['shadows', 'Shadows'], ['wire', 'Wireframe'], ['backfaces', 'Show back faces'],
+  ['grid', 'Ground grid (1 m squares)'], ['person', 'Person for scale (1.75 m)'], ['names', 'Part names on hover'],
+];
+function applyToggle(k) {
+  if (k === 'film' && toggles.film) prepareFilm();
+  if (k === 'land') { ALL.forEach(updateLand); fitSun(); }
+  if (k === 'shadows') { renderer.shadowMap.enabled = toggles.shadows; sun.castShadow = toggles.shadows; allMaterials().forEach(m => { m.needsUpdate = true; }); for (const m of ALL) if (m.land) m.land.material.needsUpdate = true; }
+  if (k === 'wire') allMaterials().forEach(m => { m.wireframe = toggles.wire || m.userData.wire0; });
+  if (k === 'backfaces') allMaterials().forEach(m => { m.side = toggles.backfaces ? THREE.DoubleSide : m.userData.side0; m.needsUpdate = true; });
+  if (k === 'grid') { ensureGrid(); grid.visible = toggles.grid; }
+  if (k === 'person') { ensurePerson(); person.visible = toggles.person; if (toggles.person) placePerson(); }
+  if (k === 'names' && !toggles.names) hideTip();
+  needsRender = true;
+}
+
+function setBackdrop(value) {
+  dome.visible = value === 'panorama';
+  scene.background = dome.visible ? null : plainBackdrop;
+  needsRender = true;
+}
+
+// ---------------------------------------------------------------- film
+// The scene is drawn into a picture that keeps real brightness (the sun on concrete is several times brighter than
+// the same concrete in shade), and that picture is then developed for the screen, as a camera would:
+//   creases   how much of the sky each spot in view can see, worked out from the view's depths. Surfaces use it
+//             to dim the sky's light in corners and under things (see shadeCreases).
+//   glow      the sun and the brightest glints spread a little light around themselves, as in a lens.
+//   develop   bright areas roll off towards white instead of clipping. With the film look on, shadows lean a
+//             little cool and highlights warm, and the corners darken slightly. Fine grain stops the sky banding.
+const USUAL_VIEW = 0.22;   // what the light meter reads on an ordinary view of the park with the sun behind the camera
+function makeFilm() {
+  const picture = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
+  picture.scissorTest = true;
+  const creases = new GTAOPass(scene, persp, 4, 4);
+  creases.output = GTAOPass.OUTPUT.Off;
+  creases.normalMaterial.side = THREE.DoubleSide;
+  creases.updateGtaoMaterial({ radius: 1.3, distanceExponent: 1.5, thickness: 1.5, scale: 1.8, samples: 16, distanceFallOff: 1 });
+  creases.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
+  creaseShade.uCreaseMap.value = creases.gtaoMap;
+  const glow = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.14, 0.5, 1.5);
+  // Add the glow to the light in the picture, preserving the park's coverage at its cutaway edge.
+  Object.assign(glow.blendMaterial, {
+    blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor,
+    blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+  });
+  const flat = `
+      precision highp float;
+      attribute vec3 position; attribute vec2 uv;
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }`;
+  // The light meter: one number for how bright the whole view is (the middle counting for more, as in a camera).
+  const metered = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+  const meter = new FullScreenQuad(new THREE.RawShaderMaterial({
+    depthTest: false, depthWrite: false,
+    uniforms: { tPicture: { value: picture.texture }, uUsual: { value: USUAL_VIEW } },
+    vertexShader: flat,
+    fragmentShader: `
+      precision highp float;
+      uniform sampler2D tPicture; uniform float uUsual;
+      void main() {
+        float sum = 0.0, weight = 0.0;
+        for ( int j = 0; j < 24; j ++ ) for ( int i = 0; i < 24; i ++ ) {
+          vec2 p = ( vec2( float( i ), float( j ) ) + 0.5 ) / 24.0;
+          vec4 sampleColour = texture2D( tPicture, p );
+          float w = ( 1.0 - 1.6 * dot( p - 0.5, p - 0.5 ) ) * sampleColour.a;
+          float light = dot( sampleColour.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) / max( sampleColour.a, 0.0001 );
+          sum += w * log( clamp( light, 0.003, 4.0 ) );
+          weight += w;
+        }
+        gl_FragColor = vec4( weight > 0.0 ? sum / weight : log( uUsual ), 0.0, 0.0, 1.0 );
+      }`,
+  }));
+  const develop = new FullScreenQuad(new THREE.RawShaderMaterial({
+    depthTest: false, depthWrite: false, transparent: true,
+    uniforms: {
+      tPicture: { value: picture.texture }, tMetered: { value: metered.texture }, toneMappingExposure: { value: EXPOSURE },
+      uLook: { value: 1 }, uWhite: { value: new V3().fromArray(WHITE) }, uUsual: { value: USUAL_VIEW },
+    },
+    vertexShader: flat,
+    fragmentShader: `
+      precision highp float;
+      uniform sampler2D tPicture; uniform sampler2D tMetered; uniform float uLook; uniform vec3 uWhite; uniform float uUsual;
+      #include <tonemapping_pars_fragment>
+      #include <colorspace_pars_fragment>
+      varying vec2 vUv;
+      float grain( vec2 p ) { vec3 q = fract( vec3( p.xyx ) * 0.1031 ); q += dot( q, q.yzx + 33.33 ); return fract( ( q.x + q.y ) * q.z ); }
+      void main() {
+        vec4 sampleColour = texture2D( tPicture, vUv );
+        if ( sampleColour.a == 0.0 ) discard;
+        // A camera stops down when it is pointed at something bright and opens up in the shade. This goes part
+        // of the way: a view twice as bright as usual is exposed about a third less.
+        float open = clamp( pow( uUsual / exp( texture2D( tMetered, vec2( 0.5 ) ).r ), 0.55 ), 0.55, 1.5 );
+        vec3 c = ACESFilmicToneMapping( max( sampleColour.rgb / sampleColour.a, 0.0 ) * uWhite * open );
+        if ( uLook > 0.5 ) {
+          float l = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
+          c = mix( vec3( l ), c, 1.08 );
+          c *= mix( vec3( 0.97, 1.0, 1.04 ), vec3( 1.03, 1.0, 0.96 ), smoothstep( 0.05, 0.7, l ) );
+          c *= 1.0 - 0.16 * smoothstep( 0.6, 1.5, length( vUv - 0.5 ) * 2.0 );
+        }
+        c = sRGBTransferOETF( vec4( clamp( c, 0.0, 1.0 ), 1.0 ) ).rgb;
+        gl_FragColor = vec4( c + ( grain( gl_FragCoord.xy ) - 0.5 ) / 255.0, sampleColour.a );
+      }`,
+  }));
+  return {
+    picture, creases, glow,
+    setSize(w, h) {
+      picture.setSize(w, h);
+      // creases are soft, so on a dense screen half the detail is plenty
+      const k = renderer.getPixelRatio() > 1.4 ? 0.5 : 1;
+      creases.setSize(Math.max(2, Math.round(w * k)), Math.max(2, Math.round(h * k)));
+      glow.setSize(w, h);
+      creaseShade.uCreaseSize.value.set(w, h);
+    },
+    shade() {
+      const sky = dome.visible;
+      dome.visible = false;
+      creases.render(renderer, null, null);
+      dome.visible = sky;
+    },
+    metered() {   // how bright the last view measured (a white card in the sun is 1)
+      const px = new Uint16Array(4);
+      renderer.readRenderTargetPixels(metered, 0, 0, 1, 1, px);
+      return Math.exp(THREE.DataUtils.fromHalfFloat(px[0]));
+    },
+    develop(look) {
+      picture.viewport.set(0, 0, picture.width, picture.height);
+      picture.scissor.set(0, 0, picture.width, picture.height);
+      renderer.setRenderTarget(metered);
+      meter.render(renderer);
+      if (look) glow.render(renderer, null, picture);
+      develop.material.uniforms.uLook.value = look ? 1 : 0;
+      renderer.setRenderTarget(null);
+      renderer.autoClear = false;
+      develop.render(renderer);
+      renderer.autoClear = true;
+    },
+  };
+}
+let film = null;
+function prepareFilm() {
+  if (film || !canFilm) return;
+  try {
+    film = makeFilm();
+    const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+    film.setSize(size.x, size.y);
+  }
+  catch (e) { console.warn('Drawing on film is not available here; drawing straight to the screen', e); }
+}
+
+// ---------------------------------------------------------------- render loop
+let needsRender = true;
+const labelPool = [], framePool = [], _p = new V3();
+function placeLabels(v, n) {
+  for (const ms of meas.list) {
+    _p.copy(ms.mid).project(persp);
+    if (_p.z < -1 || _p.z > 1 || Math.abs(_p.x) > 1.02 || Math.abs(_p.y) > 1.02) continue;
+    const lab = labelPool[n] || (labelPool[n] = labelsEl.appendChild(el('div', 'mlabel')));
+    if (lab._html !== ms.html) { lab.innerHTML = ms.html; lab._html = ms.html; }
+    lab.style.transform = `translate(${v.x + (_p.x + 1) / 2 * v.w}px, ${v.y + (1 - _p.y) / 2 * v.h}px) translate(-50%, -125%)`;
+    lab.hidden = false; n++;
+  }
+  return n;
+}
+function placeFrames(views) {
+  const show = views.length > 1;
+  views.forEach((v, i) => {
+    const f = framePool[i] || (framePool[i] = labelsEl.appendChild(el('div', 'qframe')));
+    f.hidden = !show;
+    if (!show) return;
+    Object.assign(f.style, { left: v.x + 'px', top: v.y + 'px', width: v.w + 'px', height: v.h + 'px' });
+    const key = `${v.model.slug}:${v.model === active}:${v.model.error || ''}`;
+    if (f._k !== key) {
+      f._k = key;
+      f.innerHTML = `<span>${esc(v.model.label)} <i>${esc(v.model.effort)}</i></span>` + (v.model.error ? `<em>${esc(v.model.error)}</em>` : '');
+    }
+    f.classList.toggle('active', v.model === active);
+  });
+  for (let k = show ? views.length : 0; k < framePool.length; k++) framePool[k].hidden = true;
+}
+const crowns = MobParkCrowns.mount($('#crownLayer'), $('#parkCrowns'), THREE,
+  () => { needsRender = true; }, (x, y) => pickScreen(x, y)?.hit);
+let lastCrownFrame = 0;
+function render() {
+  const { W, H } = stageSize();
+  if (!W || !H) return;
+  const views = viewports(), single = views.length === 1;
+  if (single && active.root && !stage.classList.contains('measuring') && !viewer.replay?.state.open) {
+    aimCamera(W / H);
+    persp.updateMatrixWorld();
+    crowns.project(persp, W, H, active.root);
+  } else crowns.hide();
+  const show = v => { for (const m of ALL) m.group.visible = m === v.model; aimCamera(v.w / v.h); };
+  // One model on screen: its shadows are redrawn only when something other than the camera has changed.
+  // Several: each has its own shadows, redrawn for its turn.
+  const shadows = () => { if (!single || shadowsDirty) { renderer.shadowMap.needsUpdate = true; shadowsDirty = false; } };
+  let n = 0;
+  if (film) {
+    const backdrop = scene.background;
+    scene.background = null;
+    const creases = toggles.film && single;
+    if (creases) { show(views[0]); shadows(); film.shade(); }
+    creaseShade.uCreaseOn.value = creases ? 1 : 0;
+    const pr = renderer.getPixelRatio(), t = film.picture;
+    for (const v of views) {
+      show(v); shadows();
+      const x = Math.round(v.x * pr), y = Math.round((H - v.y - v.h) * pr), w = Math.round(v.w * pr), h = Math.round(v.h * pr);
+      t.viewport.set(x, y, w, h); t.scissor.set(x, y, w, h);
+      renderer.setRenderTarget(t);
+      renderer.render(scene, persp);
+      if (backdrop) {
+        renderer.setRenderTarget(null);
+        renderer.setViewport(v.x, H - v.y - v.h, v.w, v.h);
+        renderer.setScissor(v.x, H - v.y - v.h, v.w, v.h);
+        renderer.setScissorTest(true);
+        renderer.render(horizonScene, persp);
+      }
+      n = placeLabels(v, n);
+    }
+    scene.background = backdrop;
+    renderer.setViewport(0, 0, W, H);
+    renderer.setScissorTest(false);
+    film.develop(toggles.film);
+  } else {
+    creaseShade.uCreaseOn.value = 0;
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, W, H);
+    renderer.clear();
+    renderer.setScissorTest(true);
+    for (const v of views) {
+      show(v); shadows();
+      renderer.setViewport(v.x, H - v.y - v.h, v.w, v.h);
+      renderer.setScissor(v.x, H - v.y - v.h, v.w, v.h);
+      renderer.render(scene, persp);
+      n = placeLabels(v, n);
+    }
+    renderer.setScissorTest(false);
+  }
+  for (let k = n; k < labelPool.length; k++) labelPool[k].hidden = true;
+  placeFrames(views);
+
+}
+function frame(now) {
+  requestAnimationFrame(frame);
+  const animating = stepTween(now);
+  const changed = controls.update() || animating;
+  if (viewer.tick && viewer.tick(now)) needsRender = true;   // a replay moving its rider (replay.js)
+  const spin = now - lastCrownFrame >= 1000 / 24 && crowns.tick(now);
+  if (spin) lastCrownFrame = now;
+  if (changed || needsRender || spin) { if (needsRender) shadowsDirty = true; needsRender = false; render(); }
+}
+function resize() {
+  const { W, H } = stageSize();
+  if (!W || !H) return;
+  renderer.setSize(W, H, false);
+  if (film) { const s = renderer.getDrawingBufferSize(new THREE.Vector2()); film.setSize(s.x, s.y); }
+  updateGridBtn();
+  needsRender = true;
+}
+new ResizeObserver(resize).observe(stage);
+
+// ---------------------------------------------------------------- pointer and keys
+let down = null;
+canvas.addEventListener('pointerdown', e => {
+  canvas.focus({ preventScroll: true });
+  down = { x: e.clientX, y: e.clientY, t: performance.now(), button: e.button };
+  hideTip();
+});
+canvas.addEventListener('pointermove', e => {
+  if (!e.buttons) queueHover(e.clientX, e.clientY);
+});
+canvas.addEventListener('pointerup', e => {
+  if (!down) return;
+  const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y), quick = performance.now() - down.t < 700, left = down.button === 0;
+  down = null;
+  if (moved < 5 && quick && left) onClick(e);
+});
+canvas.addEventListener('pointerleave', () => { hoverXY = null; hideTip(); });
+canvas.addEventListener('dblclick', onDblClick);
+function onClick(e) {
+  const p = pickScreen(e.clientX, e.clientY);
+  if (!p) return;
+  if (compare && layout === 'grid' && p.model !== active) setActive(p.model);
+  if (meas.on && p.hit) addMeasurePoint(p.hit.point);
+}
+function onDblClick(e) {
+  if (meas.on) return;
+  const p = pickScreen(e.clientX, e.clientY);
+  if (!p || !p.hit) return;
+  const pt = p.hit.point;
+  const off = persp.position.clone().sub(controls.target), d = off.length();
+  flyTo(pt.clone().add(off.setLength(clamp(d * 0.55, 3, Math.max(3, d)))), pt.clone());
+}
+
+let hoverXY = null, hoverReq = 0;
+function hideTip() { tip.hidden = true; }
+function queueHover(x, y) {
+  hoverXY = [x, y];
+  if (hoverReq) return;
+  hoverReq = requestAnimationFrame(() => { hoverReq = 0; doHover(); });
+}
+function doHover() {
+  if (!toggles.names || !hoverXY) return hideTip();
+  const p = pickScreen(hoverXY[0], hoverXY[1]);
+  if (!p || !p.hit) return hideTip();
+  const names = [];
+  for (let o = p.hit.object; o && o !== p.model.root; o = o.parent) if (o.name && names[0] !== o.name) names.unshift(o.name);
+  tip.innerHTML = `${esc(names.slice(-3).join(' › ') || '(unnamed)')}<small>y ${fmtSigned(p.hit.point.y)}</small>`;
+  const r = canvas.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+  const x = hoverXY[0] - sr.left + 14, y = hoverXY[1] - sr.top + 16;
+  tip.hidden = false;
+  tip.style.transform = `translate(${Math.min(x, sr.width - tip.offsetWidth - 6)}px, ${Math.min(y, sr.height - 30)}px)`;
+}
+
+window.addEventListener('keydown', e => {
+  const typing = e.target && e.target.closest && e.target.closest('input[type=text], textarea, select');
+  if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === 'o') viewOverview();
+  else if (k === 'm') toggleMeasure();
+  else if (k === 'p') togglePhotos();
+  else if (k === 'g' && compare) toggleLayout();
+  else if (k === 'b' && hasData) setDataMode(dataMode === 'yes' ? 'no' : 'yes');
+  else if (k === '[') showPhoto(phIdx - 1);
+  else if (k === ']') showPhoto(phIdx + 1);
+  else if (/^[1-9]$/.test(k) && compare && models[+k - 1]) setActive(models[+k - 1]);
+  else if (k === 'escape') {
+    if (meas.on && (meas.list.length || meas.pending)) clearMeasure();
+    else if (meas.on) toggleMeasure(false);
+    else if (!$('#photos').hidden) togglePhotos(false);
+  }
+});
+
+// ---------------------------------------------------------------- panels
+function updateHelp() {
+  let t = 'Drag to orbit · right-drag to pan · scroll to zoom · double-click a spot to look at it';
+  if (meas.on) t = (meas.pending ? 'Click the second point' : 'Click two points on the model to measure between them') + ' · Esc clears';
+  $('#help').textContent = t;
+}
+function buildInfo() {
+  const box = $('#info'), m = active;
+  box.innerHTML = '';
+  if (!m) return;
+  const t = el('div', 'model-title');
+  t.innerHTML = `<b>${esc(m.label)}</b>` + (m.effort ? `<span class="pill">${esc(m.effort)}</span>` : '');
+  box.append(t);
+  if (m.missing) {
+    box.append(el('div', 'muted', m.variant === 'yes'
+      ? 'This model has no better-data build yet. Switch Better data to No to see the one built from the photos alone.'
+      : 'This model has no photos-only build yet. Switch Better data to Yes to see the one built with lidar and an aerial photo.'));
+    return;
+  }
+  if (m.error) { box.append(el('div', 'err', 'Could not load this model: ' + m.error)); return; }
+  if (!m.box) { box.append(el('div', 'muted', 'Loading…')); return; }
+  const s = m.box.getSize(new V3());
+  const rows = [
+    ...(hasData ? [['Better data', m.variant === 'yes' ? 'Yes' : 'No', m.variant === 'yes'
+      ? 'the 16 photos plus USGS lidar (May 2022) and a 2023 aerial photo' : 'the 16 photos alone']] : []),
+    ['Extent', `${fmtM(s.x)} × ${fmtM(s.z)}`, `${fmtFt(s.x)} × ${fmtFt(s.z)}, whole file, ground and poles included`],
+    ['Lowest point', fmtSigned(m.box.min.y), fmtFt(m.box.min.y)],
+    ['Highest point', fmtSigned(m.box.max.y), fmtFt(m.box.max.y)],
+    ['Triangles', fmtCount(m.stats.tris)],
+    ['Meshes', String(m.stats.meshes)],
+    ['Materials', String(m.stats.materials)],
+    ['File', fmtBytes(m.stats.bytes)],
+  ];
+  const tb = el('table', 'kv');
+  for (const [k, v, v2] of rows) {
+    const tr = el('tr'), td = el('td');
+    tr.append(el('th', null, k));
+    td.append(el('div', null, v));
+    if (v2) td.append(el('div', 'muted', v2));
+    tr.append(td); tb.append(tr);
+  }
+  box.append(tb);
+}
+function buildToggles() {
+  const box = $('#toggles');
+  box.innerHTML = '';
+  box.append(el('div', 'sect', 'Display'));
+  for (const [k, label] of TOGGLES) {
+    const lab = el('label', 'tog'), cb = el('input');
+    cb.type = 'checkbox'; cb.checked = toggles[k];
+    cb.onchange = () => { toggles[k] = cb.checked; applyToggle(k); };
+    lab.append(cb, el('span', null, label));
+    box.append(lab);
+  }
+  // Where the sun stands. Dragging it swings the shadows round; the whole sky turns with it.
+  box.append(el('div', 'sect', 'Sun'));
+  const row = el('div', 'row sunrow'), slide = el('input'), read = el('b');
+  const compass = d => ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'][Math.round(d / 45) % 8];
+  Object.assign(slide, { type: 'range', min: 0, max: 359, step: 1, value: Math.round(sunBearing), title: 'Which way the sun is from the park' });
+  const say = () => { read.textContent = 'from the ' + compass(sunBearing); };
+  slide.oninput = () => { aimSun(+slide.value); store.set(sunKey, sunBearing); say(); needsRender = true; };
+  say();
+  row.append(slide, read);
+  box.append(row);
+  if (SKY.credit) box.append(el('div', 'muted credit', SKY.credit));
+}
+function buildParts() {
+  const box = $('#parts'), m = active;
+  box.innerHTML = '';
+  showBoxFor(null);
+  if (!m || !m.root) { box.append(el('div', 'muted', (m && m.error) || 'Loading…')); return; }
+  const cache = new Map();
+  const tc = o => {
+    let t = cache.get(o);
+    if (t !== undefined) return t;
+    t = 0;
+    if (o.isMesh && o.geometry && o.geometry.attributes.position) {
+      const g = o.geometry;
+      t = Math.floor((g.index ? g.index.count : g.attributes.position.count) / 3) * (o.isInstancedMesh ? o.count : 1);
+    }
+    for (const c of o.children) t += tc(c);
+    cache.set(o, t); return t;
+  };
+  tc(m.root);
+  let start = m.root;
+  while (start.children.length === 1 && !start.children[0].isMesh) start = start.children[0];
+  const kids = o => o.children.filter(c => tc(c) > 0);
+  const head = el('div', 'parts-head');
+  head.append(el('span', null, `${kids(start).length} top-level parts · ${m.stats.meshes} meshes`));
+  const all = el('button', 'link', 'Show all');
+  head.append(all);
+  const list = el('div', 'plist');
+  box.append(head, list);
+  const boxes = [];
+  const addRows = (o, depth, container) => {
+    const ks = kids(o);
+    for (const c of ks) {
+      const sub = kids(c);
+      const row = el('div', 'prow');
+      row.style.paddingLeft = (2 + depth * 14) + 'px';
+      const caret = el('button', 'caret', sub.length ? '▸' : '');
+      caret.disabled = !sub.length;
+      const cb = el('input'); cb.type = 'checkbox'; cb.checked = c.visible; cb.title = 'Show or hide';
+      boxes.push([cb, c]);
+      const name = el('span', 'pname', c.name || (c.isMesh ? '(mesh)' : '(group)'));
+      name.title = (c.name || '') + ' · click to zoom to it';
+      row.append(caret, cb, name, el('span', 'ptris', fmtCount(tc(c))));
+      container.append(row);
+      if (sub.length) {
+        const kidsBox = el('div', 'pkids'); kidsBox.hidden = true; container.append(kidsBox);
+        let built = false;
+        caret.onclick = () => {
+          if (!built) { addRows(c, depth + 1, kidsBox); built = true; }
+          kidsBox.hidden = !kidsBox.hidden; caret.textContent = kidsBox.hidden ? '▸' : '▾';
+        };
+        if (depth === 0 && ks.length <= 4 && sub.length <= 40) caret.onclick();
+      }
+      cb.onchange = () => { c.visible = cb.checked; needsRender = true; };
+      name.onclick = () => frameObject(c);
+      row.onmouseenter = () => showBoxFor(c);
+      row.onmouseleave = () => showBoxFor(null);
+    }
+  };
+  addRows(start, 0, list);
+  all.onclick = () => { m.root.traverse(o => { o.visible = true; }); boxes.forEach(([cb]) => { cb.checked = true; }); needsRender = true; };
+}
+function renderMarkdown(src) {
+  const escH = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const inline = s => {
+    const codes = [];
+    s = s.replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return '\u0000' + (codes.length - 1) + '\u0000'; });
+    s = escH(s)
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/(^|[\s(])\*(?!\s)(.+?)\*(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>')
+      .replace(/(^|[\s(])_(?!\s)(.+?)_(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    return s.replace(/\u0000(\d+)\u0000/g, (_, i) => '<code>' + escH(codes[+i]) + '</code>');
+  };
+  const isRow = l => /^\s*\|.*\|\s*$/.test(l);
+  const isItem = l => /^\s*(?:[-*+]|\d+[.)])\s+/.test(l);
+  const isRule = l => /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(l);
+  const starts = l => /^```/.test(l) || /^#{1,6}\s/.test(l) || isRow(l) || isItem(l) || /^>/.test(l) || isRule(l);
+  const list = (items, a, b) => {
+    const base = items[a].ind, tag = items[a].ord ? 'ol' : 'ul';
+    let html = `<${tag}>`, k = a;
+    while (k < b) {
+      let j = k + 1;
+      while (j < b && items[j].ind > base) j++;
+      html += '<li>' + inline(items[k].text) + (j > k + 1 ? list(items, k + 1, j) : '') + '</li>';
+      k = j;
+    }
+    return html + `</${tag}>`;
+  };
+  const lines = String(src || '').replace(/\r\n?/g, '\n').split('\n'), out = [];
+  let i = 0;
+  while (i < lines.length) {
+    const l = lines[i];
+    let m;
+    if (/^\s*$/.test(l)) { i++; continue; }
+    if (/^```/.test(l)) {
+      const buf = []; i++;
+      while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
+      i++; out.push('<pre><code>' + escH(buf.join('\n')) + '</code></pre>'); continue;
+    }
+    if ((m = l.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/))) { const n = Math.min(6, m[1].length + 1); out.push(`<h${n}>${inline(m[2])}</h${n}>`); i++; continue; }
+    if (isRule(l)) { out.push('<hr>'); i++; continue; }
+    if (isRow(l)) {
+      const rows = [];
+      while (i < lines.length && isRow(lines[i])) rows.push(lines[i++]);
+      const cells = r => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+      const sep = rows.length > 1 && /^[\s|:-]+$/.test(rows[1]) && rows[1].includes('-') ? 1 : -1;
+      let html = '<div class="tw"><table>';
+      rows.forEach((r, k) => {
+        if (k === sep) return;
+        const tag = sep === 1 && k === 0 ? 'th' : 'td';
+        html += '<tr>' + cells(r).map(c => `<${tag}>${inline(c)}</${tag}>`).join('') + '</tr>';
+      });
+      out.push(html + '</table></div>'); continue;
+    }
+    if (/^>/.test(l)) {
+      const buf = [];
+      while (i < lines.length && /^>/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, ''));
+      out.push('<blockquote>' + renderMarkdown(buf.join('\n')) + '</blockquote>'); continue;
+    }
+    if (isItem(l)) {
+      const items = [];
+      while (i < lines.length && (isItem(lines[i]) || (items.length && /^\s{2,}\S/.test(lines[i])))) {
+        const mm = lines[i].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
+        if (mm) items.push({ ind: mm[1].replace(/\t/g, '    ').length, ord: /\d/.test(mm[2]), text: mm[3] });
+        else items[items.length - 1].text += ' ' + lines[i].trim();
+        i++;
+      }
+      out.push(list(items, 0, items.length)); continue;
+    }
+    const buf = [l]; i++;
+    while (i < lines.length && !/^\s*$/.test(lines[i]) && !starts(lines[i])) buf.push(lines[i++]);
+    out.push('<p>' + inline(buf.join(' ')) + '</p>');
+  }
+  return out.join('\n');
+}
+function buildNotes() {
+  const n = $('#notes'), src = active && active.data && active.data.notes;
+  n.innerHTML = src ? renderMarkdown(src)
+    : `<p class="muted">${active && active.missing ? 'This build isn’t finished yet.' : 'This model came without notes.'}</p>`;
+}
+function updateSub() {
+  if (!active) return;
+  $('#sub').textContent = [active.label, active.effort, hasData ? DATA_WHAT[dataMode] : ''].filter(Boolean).join(' · ');
+}
+function updateTabs() {
+  for (const e of entries) {
+    if (!e.tab) continue;
+    const m = pick(e);
+    e.tab.classList.toggle('on', !!active && e === active.entry);
+    e.tab.classList.toggle('bad', !!m.error);
+    e.tab.title = `${e.label} · ${e.effort}` + (m.error ? ` · ${m.error}` : '') + ` (${entries.indexOf(e) + 1})`;
+  }
+}
+function updateDataUI() {
+  $('#dataTog').hidden = !hasData;
+  if (!hasData) return;
+  for (const b of $$('#dataSeg button')) {
+    const d = b.dataset.d;
+    // on a one-model page, a side with no finished build can't be picked
+    const none = !compare && active && active.entry.variants[d].missing;
+    b.classList.toggle('on', d === dataMode);
+    b.disabled = !!none && d !== dataMode;
+    b.title = none ? 'Not built yet' : d === 'yes' ? 'Built with USGS lidar and a 2023 aerial photo as well as the photos (B)' : 'Built from the 16 photos alone (B)';
+  }
+  $('#dataWhat').textContent = DATA_WHAT[dataMode];
+}
+function refreshPanels() {
+  updateTabs(); updateSub(); updateDataUI();
+  buildInfo(); buildParts(); buildNotes();
+  needsRender = true;
+}
+function setActive(m) {
+  if (!m || m === active) return;
+  active = m;
+  refreshPanels();
+}
+// Better data: show every model's other build. The camera stays put, so the two builds compare in place.
+async function setDataMode(d) {
+  if (!hasData || d === dataMode || !VARIANTS.includes(d)) return;
+  dataMode = d;
+  models = entries.map(e => pick(e));
+  active = pick(active.entry);
+  refreshPanels();
+  if (models.some(m => !m.loading)) { status('Loading…'); await Promise.all(models.map(ensureLoaded)); status(''); }
+  else await Promise.all(models.map(ensureLoaded));
+  if (dataMode !== d) return;   // switched back while this was loading
+  refreshUnion();
+  if (toggles.person && person) placePerson();
+  refreshPanels();
+}
+function toggleLayout(next = layout === 'grid' ? 'single' : 'grid') {
+  layout = next;
+  $('#gridBtn').classList.toggle('on', layout === 'grid');
+  controls.zoomToCursor = layout !== 'grid';
+  needsRender = true;
+}
+function buildTabs() {
+  if (!compare) return;
+  const t = $('#tabs');
+  t.hidden = false; $('#gridBtn').hidden = false;
+  updateGridBtn();
+  entries.forEach((e, i) => {
+    const b = el('button');
+    b.innerHTML = `${esc(e.short || e.label)} <i>${esc(e.effort)}</i>`;
+    b.title = `${e.label} · ${e.effort} (${i + 1})`;
+    b.onclick = () => setActive(pick(e));
+    e.tab = b; t.append(b);
+  });
+}
+
+const photos = (CFG.photos || []).map(name => ({ name, src: 'photos/' + name }));
+let phIdx = 0;
+function buildPhotos() {
+  const strip = $('#phStrip');
+  $('#photosBtn').textContent = `Photos (${photos.length})`;
+  photos.forEach((p, i) => {
+    const im = el('img'); im.loading = 'lazy'; im.src = p.src; im.alt = p.name; im.title = p.name;
+    im.onclick = () => showPhoto(i);
+    p.thumb = im; strip.append(im);
+  });
+}
+function showPhoto(i) {
+  if (!photos.length) return;
+  phIdx = (i + photos.length) % photos.length;
+  const p = photos[phIdx];
+  $('#phImg').src = p.src; $('#phName').textContent = `${p.name}  (${phIdx + 1} of ${photos.length})`;
+  photos.forEach(x => x.thumb.classList.toggle('on', x === p));
+  p.thumb.scrollIntoView({ block: 'nearest', inline: 'center' });
+}
+function togglePhotos(on = $('#photos').hidden) {
+  if (!photos.length) return;
+  $('#photos').hidden = !on;
+  $('#photosBtn').classList.toggle('on', on);
+  if (on) showPhoto(phIdx);
+  resize();
+}
+function savePng() {
+  render();
+  canvas.toBlob(b => {
+    if (!b) return;
+    const a = el('a');
+    a.href = URL.createObjectURL(b);
+    a.download = `orono-${layout === 'grid' ? 'compare' : active.slug}-orbit.png`;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }, 'image/png');
+}
+function wireUI() {
+  $('#environment input[value="panorama"]').disabled = !SKY.jpg || !!SKY.picture;
+  $('#environment').onchange = e => setBackdrop(e.target.value);
+  $('#overviewBtn').onclick = viewOverview;
+  $('#measureBtn').onclick = () => toggleMeasure();
+  $('#measClear').onclick = () => clearMeasure();
+  $('#measDone').onclick = () => toggleMeasure(false);
+  $('#photosBtn').onclick = () => togglePhotos();
+  $('#phPrev').onclick = () => showPhoto(phIdx - 1);
+  $('#phNext').onclick = () => showPhoto(phIdx + 1);
+  $('#phClose').onclick = () => togglePhotos(false);
+  $('#phImg').onclick = () => window.open(photos[phIdx].src, '_blank');
+  $('#pngBtn').onclick = savePng;
+  $('#gridBtn').onclick = () => toggleLayout();
+  $$('#dataSeg button').forEach(b => { b.onclick = () => setDataMode(b.dataset.d); });
+  $$('#sideTabs button').forEach(b => {
+    b.onclick = () => {
+      $$('#sideTabs button').forEach(x => x.classList.toggle('on', x === b));
+      $$('.side-body section').forEach(s => { s.hidden = s.dataset.pane !== b.dataset.tab; });
+    };
+  });
+  const side = on => { $('#side').hidden = !on; $('#sideToggle').classList.toggle('on', on); resize(); };
+  $('#sideToggle').onclick = () => side($('#side').hidden);
+  side(false);   // the model panel is no longer shown (2026-12-11)
+  // Park page controls (crowns/park-shell.js): park switcher, Labels (crown names), Crowns, Fullscreen.
+  MobParkShell.picker($('#parkPick'), 'orono');
+  MobParkShell.toggle($('#psLabels'), 'mob:park:crown-names', on => { $('#stage').classList.toggle('labels-on', on); }, false);
+  MobParkShell.toggle($('#psCrowns'), 'mob:park:crowns', on => { $('#stage').classList.toggle('crowns-off', !on); needsRender = true; });
+  MobParkShell.fullscreen($('#psFull'), () => resize());
+}
+
+// ---------------------------------------------------------------- start
+function status(msg, bad) {
+  const l = $('#loading');
+  l.textContent = msg || ''; l.hidden = !msg; l.classList.toggle('err', !!bad);
+}
+Object.assign(viewer, {
+  THREE, scene, renderer, persp, controls, entries,
+  setView: viewOverview, setActive: i => setActive(models[i]), setData: d => setDataMode(d), toggleLayout, toggleMeasure, addMeasurePoint, clearMeasure, togglePhotos,
+  setToggle: (k, v) => { toggles[k] = v; applyToggle(k); buildToggles(); },
+  render() { shadowsDirty = true; render(); },
+  renderCameraOnly() { render(); },   // as when only the camera has moved: shadows are not redrawn
+  setSun(bearing) { aimSun(bearing); needsRender = true; },
+  film: () => film,
+  invalidate() { needsRender = true; },
+  flyTo,
+  summary: () => models.map(m => ({
+    slug: m.slug, model: m.entry.slug, betterData: m.variant, error: m.error, stats: m.stats,
+    min: m.box && m.box.min.toArray().map(v => +v.toFixed(3)), max: m.box && m.box.max.toArray().map(v => +v.toFixed(3)),
+    top: m.root ? m.root.children.map(c => c.name || '(unnamed)').slice(0, 40) : [],
+  })),
+});
+Object.defineProperties(viewer, {
+  mode: { value: 'orbit' }, active: { get: () => active && active.slug }, layout: { get: () => layout },
+  data: { get: () => dataMode }, models: { get: () => models },
+  sun: { get: () => ({ bearing: sunBearing, dir: sunDir.toArray() }) },
+});
+
+// Nothing finished on the side the page opened on (say, a model whose photos-only build isn't done): show the other side.
+if (hasData && models.every(m => m.missing)) {
+  const other = dataMode === 'yes' ? 'no' : 'yes';
+  if (entries.some(e => !e.variants[other].missing)) {
+    dataMode = other; models = entries.map(e => pick(e)); active = pick(active.entry);
+  }
+}
+buildTabs(); buildPhotos(); wireUI(); setBackdrop('plain');
+aimSun(qs.has('sun') ? +qs.get('sun') : store.get(sunKey, 237));
+if (toggles.film) prepareFilm();
+buildToggles(); updateDataUI();
+updateHelp(); resize();
+requestAnimationFrame(frame);
+status(models.length ? `Loading ${models.length > 1 ? models.length + ' models' : 'the model'}…` : 'No models on this page.');
+for (const m of models) await ensureLoaded(m);
+const loaded = models.filter(m => m.root);
+if (!loaded.length) {
+  viewer.error = models.map(m => `${m.slug}: ${m.error}`).join('; ') || 'no models';
+  status('Could not load ' + (models.length > 1 ? 'any model' : 'the model') + ': ' + (models.map(m => m.error).filter(Boolean).join('; ') || 'no data'), true);
+  buildInfo();
+} else {
+  if (!active.root) active = loaded[0];
+  refreshUnion();
+  refreshPanels();
+  if (compare && qs.get('layout') === 'grid') toggleLayout('grid');
+  viewOverview();
+  status('');
+  viewer.ready = true;
+  // Load the other builds in the background, so the Better data switch flips without a wait.
+  setTimeout(async () => {
+    for (const m of ALL) if (!m.loading) { await ensureLoaded(m); await new Promise(r => setTimeout(r, 40)); }
+    updateTabs(); updateDataUI();
+  }, 700);
+}
+</script>
+<script type="module" src="replay.js"></script>
+</body>
+</html>

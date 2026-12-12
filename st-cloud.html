@@ -3,13 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-    <meta name="theme-color" content="#19382e" />
+    <meta name="theme-color" content="#f7f6f1" />
     <link rel="icon" href="data:," />
     <title>Heritage Park Skate Plaza · St. Cloud</title>
     <link rel="stylesheet" href="crowns/crowns.css?v=provisional1" />
-    <link rel="stylesheet" href="st-cloud/map.css?v=rider1" />
+    <link rel="stylesheet" href="st-cloud/map.css?v=shell1" />
+    <link rel="stylesheet" href="crowns/park-shell.css?v=1" />
   </head>
-  <body>
+  <body class="ps-page">
     <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
       <symbol id="i-cube" viewBox="0 0 24 24"><path d="m12 3 9 5v9l-9 5-9-5V8l9-5Zm0 9v10M3 8l9 4 9-4" /></symbol>
       <symbol id="i-plan" viewBox="0 0 24 24">
@@ -37,40 +38,17 @@
         <path d="m3 7 4.5 4 4.5-7 4.5 7L21 7l-2.5 10h-13L3 7Zm3 13h12" />
       </symbol>
     </svg>
-    <header class="mast">
-      <div class="identity">
-        <svg class="brand" viewBox="0 0 48 48" aria-hidden="true">
-          <rect width="48" height="48" rx="11" fill="#d8e8ba" />
-          <g fill="none" stroke="#244035" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M8 16h7c3 0 3 10 9 10s7-10 11-10h5" />
-            <path d="M8 23h6c4 0 5 11 11 11 7 0 9-11 14-11" />
-          </g>
-        </svg>
-        <div>
-          <h1>Heritage Park</h1>
-          <p>St. Cloud, Minnesota</p>
-        </div>
+    <header class="ps-head">
+      <div><p class="place">St. Cloud, MN · Unofficial map</p>
+        <div class="ps-title"><h1>Heritage Park</h1><span aria-hidden="true">▾</span>
+          <select id="parkPick" aria-label="Switch skatepark" title="Switch skatepark" autocomplete="off"></select></div></div>
+      <!-- 2026-12-11 (user): 3D only. The Aerial mode and Park crowns list stay in the code, hidden. -->
+      <div class="ps-actions" hidden>
+        <button id="orbit" aria-pressed="true">3D map</button><button id="aerial" aria-pressed="false">Aerial</button>
+        <button id="parkCrowns" aria-haspopup="dialog">Park crowns</button>
       </div>
-      <label class="park-picker"
-        ><span class="sr">Park</span
-        ><select id="parkPick" aria-label="Park" autocomplete="off">
-          <option value="./">Orono Park · Elk River</option>
-          <option value="st-cloud.html" selected>Heritage Park · St. Cloud</option>
-        <option value="third-lair/">3rd Lair · Golden Valley</option>
-        <option value="map.html">All US skateparks · map</option>
-        <option value="vote.html">Vote on crown clips</option>
-        </select></label
-      >
-      <div class="modes" aria-label="Map mode">
-        <button id="orbit" aria-pressed="true">
-          <svg><use href="#i-cube" /></svg>3D map
-        </button>
-        <button id="aerial" aria-pressed="false">
-          <svg><use href="#i-plan" /></svg>Aerial
-        </button>
-      </div>
-      <button id="parkCrowns" aria-haspopup="dialog"><img src="crowns/f31-gold.png" alt="" />Park crowns</button>
     </header>
+    <div class="park-bar" id="park-bar"></div>
     <main>
       <section id="stage" aria-label="Interactive three-dimensional map">
         <div id="viewport">
@@ -86,9 +64,6 @@
         </div>
         <div class="stage-head">
           <div class="view-tag"><span id="view-dot"></span><span id="view-name">Whole park</span></div>
-          <button id="togglePins" aria-pressed="true" title="Show or hide crowns on the map">
-            <svg><use href="#i-crown" /></svg>Crowns
-          </button>
           <details id="map-options">
             <summary aria-label="Map options">Map options</summary>
             <div class="options-menu">
@@ -103,6 +78,8 @@
             </div>
           </details>
         </div>
+        <div class="ps-tools"><div class="ps-group"><button class="ps-tool" id="psLabels" aria-pressed="false" title="Show crown names">Labels<span class="ps-switch" aria-hidden="true"></span></button></div></div>
+        <div class="ps-bottom"><div class="ps-group"><button class="ps-tool" id="togglePins" aria-pressed="true" title="Show or hide crowns">Crowns<span class="ps-switch" aria-hidden="true"></span></button><button class="ps-tool ps-icon" id="psFull" aria-pressed="false" aria-label="Fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/></svg></button></div></div>
         <div class="crown-placement" hidden><span role="status"></span><button type="button">Cancel</button></div>
         <div class="north" title="North">
           <span>N</span
@@ -147,11 +124,12 @@
     </main>
     <script src="crowns/crown-clips.js?v=live1"></script>
     <script src="crowns/rider-crowns.js?v=1"></script>
+    <script src="crowns/park-shell.js?v=1"></script>
     <script src="st-cloud/spots.js?v=judged1"></script>
     <script src="crowns/meshes.js"></script>
     <script src="crowns/models.js"></script>
     <script src="st-cloud/floating-crowns.js?v=orono-light1"></script>
-    <script src="st-cloud/boards.js?v=rider1"></script>
+    <script src="st-cloud/boards.js?v=shell1"></script>
     <script src="st-cloud/scene/runtime.js?v=orono-light1"></script>
     <script src="st-cloud/map.js?v=orono-light1"></script>
   </body>

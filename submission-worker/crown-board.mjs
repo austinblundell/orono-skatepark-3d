@@ -248,7 +248,7 @@ const reviewScript = `(() => {
       p.textContent = (c.hidden ? 'HIDDEN · ' : c.kept ? 'Kept by you · ' : '') + 'Park ' + c.park + ' · placed by ' + (c.by || 'a rider') +
         ' · ' + new Date(c.created).toLocaleString() + (flags ? ' · flags: ' + flags : '');
       const link = document.createElement('a');
-      const page = {'orono-model': '', 'st-cloud-model': 'st-cloud.html', 'third-lair-model': 'third-lair/'}[c.park];
+      const page = {'orono-model': 'orono.html', 'st-cloud-model': 'st-cloud.html', 'third-lair-model': 'third-lair/'}[c.park];
       link.href = page !== undefined ? 'https://austinblundell.github.io/orono-skatepark-3d/' + page + '?crown=board:' + c.id
         : 'https://www.google.com/maps/search/?api=1&query=' + c.lat + ',' + c.lng;
       link.target = '_blank'; link.rel = 'noopener';

@@ -80,13 +80,16 @@ window.MobParkCrowns = (() => {
     });
     suggestions.button.onclick = () => show('suggest', null, suggestions.button);
     // + Add a crown, Upload a clip and Vote sit in the page header from the start.
-    const top = window.MobRiderCrowns && MobRiderCrowns.actions(launcher.parentElement, {
-      buttonClass: launcher.className.replace(/\bon\b/, '').trim() || 'btn',
+    // With a park bar (the park page look, crowns/park-shell.css) they go there instead.
+    const bar = document.getElementById('park-bar');
+    const top = window.MobRiderCrowns && MobRiderCrowns.actions(bar || launcher.parentElement, {
+      buttonClass: bar ? 'ps-action' : launcher.className.replace(/\bon\b/, '').trim() || 'btn',
+      addClass: bar ? 'ps-action add' : undefined,
       crowns: () => pins.map(p => ({spot: p.spot, name: p.spot.name, detail: p.spot.detail})),
       add: () => show('suggest', null, top.addButton),
       open: spot => show('board', spot, top.upload),
     });
-    if (top) { launcher.after(top.wrap); suggestions.button.remove(); }
+    if (top) { if (!bar) launcher.after(top.wrap); suggestions.button.remove(); }
 
     // OrbitControls captures pointers on the shared surface. Remember a crown
     // press through capture, while leaving drags, wheel and pinches to the camera.

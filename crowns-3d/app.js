@@ -617,7 +617,7 @@
     for (const { node } of state.pins.values()) node.remove();
     for (const { node } of state.models.values()) node.remove();
     state.pins.clear(); state.models.clear();
-    for (const crown of crownsOf(state.park)) {
+    for (const crown of state.hideCrowns ? [] : crownsOf(state.park)) {
       addPin(crown);
       if (state.look === 'model' && !crown.custom) addModel(crown);
     }
@@ -784,11 +784,11 @@
   // ---------- start ----------
   // Arrived from the skatepark map (mn-map.html / us-map.html): its address, with the view to return to.
   const from = query.get('from') || '';
-  if (/^(\.\.\/)?[a-z0-9-]+\.html(\?[\w.,=&%-]*)?$/i.test(from)) { $('#backToMap').href = from; $('#backToMap').hidden = false; }
+  if (/^(\.\.\/)?([a-z0-9-]+\.html)?(\?[\w.,=&%-]*)?$/i.test(from) && from) { $('#backToMap').href = from; $('#backToMap').hidden = false; }
   $('#addCrown').onclick = () => setPlacing(!state.placing);
   // The masthead keeps + Add a crown, Upload a clip and Vote in reach on every park, list or board.
   top = window.MobRiderCrowns?.actions($('#topActions'), {
-    buttonClass: 'btn', addClass: 'btn gold',
+    buttonClass: 'ps-action', addClass: 'ps-action add',
     crowns: () => crownsOf(state.park).filter(c => !c.custom).map(c => ({spot: c, name: c.name, detail: titleOf(c)})),
     add: () => {
       if (state.placing) return setPlacing(false);
@@ -802,11 +802,10 @@
   $('#resetView').onclick = () => { stopOrbit(); state.map.flyCameraTo({ endCamera: camera(state.park, null), durationMillis: 1200 }); };
   $('#orbit').onclick = toggleOrbit;
   $('#look').onclick = toggleLook;
-  $('#names').onclick = () => {
-    state.names = !state.names;
-    $('#names').setAttribute('aria-pressed', String(state.names));
-    paintCrowns();
-  };
+  // Labels (crown names), Crowns and Fullscreen on the map (crowns/park-shell.js).
+  MobParkShell.toggle($('#names'), 'mob:park:crown-names', on => { state.names = on; if (state.map) paintCrowns(); }, false);
+  MobParkShell.toggle($('#psCrowns'), 'mob:park:crowns', on => { state.hideCrowns = !on; if (state.map) drawCrowns(); });
+  MobParkShell.fullscreen($('#psFull'), () => { if (state.map) paintCrowns(); });
   $('#lbClose').onclick = () => $('#lightbox').close();
   $('#lightbox').addEventListener('click', e => { if (e.target === $('#lightbox')) $('#lightbox').close(); });
 

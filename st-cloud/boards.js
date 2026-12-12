@@ -651,23 +651,24 @@
     else if (edition !== selected.edition) showEdition(selected);
   });
   window.addEventListener('focus', () => clipStore?.sync());
-  $('parkPick').onchange = (e) => {
-    location.href = new URL(e.target.value, location.href).href;
-  };
-  window.addEventListener('pageshow', () => {
-    $('parkPick').value = 'st-cloud.html';
-  });
+  // Park page controls (crowns/park-shell.js): park switcher, Labels (crown names) and Fullscreen.
+  if (window.MobParkShell) {
+    MobParkShell.picker($('parkPick'), 'st-cloud');
+    MobParkShell.toggle($('psLabels'), 'mob:park:crown-names', (on) => $('stage').classList.toggle('labels-on', on), false);
+    MobParkShell.fullscreen($('psFull'), () => viewer?.draw());
+  }
   rebuild();
   // + Add a crown, Upload a clip and Vote sit in the header from the start.
   const top =
     window.MobRiderCrowns &&
-    MobRiderCrowns.actions($('parkCrowns').parentElement, {
-      buttonClass: 'park-act',
+    MobRiderCrowns.actions($('park-bar') || $('parkCrowns').parentElement, {
+      buttonClass: $('park-bar') ? 'ps-action' : 'park-act',
+      addClass: $('park-bar') ? 'ps-action add' : 'park-act',
       crowns: () => ranked.map((s) => ({ spot: s, name: s.name, detail: s.detail })).filter((c) => !c.spot.suggested),
       add: () => show('suggest', null, top.addButton),
       open: (s) => show('board', s, top.upload),
     });
-  if (top) $('parkCrowns').after(top.wrap);
+  if (top && !$('park-bar')) $('parkCrowns').after(top.wrap);
   const params = new URLSearchParams(location.search);
   const wanted = byId(params.get('spot') || params.get('reviewSpot'));
   if (wanted) {

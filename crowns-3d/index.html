@@ -3,29 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#1f201d">
+<meta name="theme-color" content="#f7f6f1">
 <title>Park crowns · Google 3D view</title>
 <link rel="icon" href="media/crowns/gold.png">
 <link rel="stylesheet" href="fonts/archivo.css">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=shell1">
+<link rel="stylesheet" href="../crowns/park-shell.css?v=1">
+<link rel="stylesheet" href="light.css?v=1">
 </head>
-<body>
-<div id="app">
-  <aside id="panel" aria-label="Park and crowns">
-    <header class="mast">
-      <div class="brand">
-        <svg viewBox="0 0 48 48" aria-hidden="true">
-          <rect width="48" height="48" rx="11" fill="#d8e8ba"/>
-          <g fill="none" stroke="#244035" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M8 16h7c3 0 3 10 9 10s7-10 11-10h5"/><path d="M8 23h6c4 0 5 11 11 11 7 0 9-11 14-11"/>
-          </g>
-        </svg>
-        <b>Make or Bail</b><span>Google 3D view</span>
-        <a class="back-map" id="backToMap" hidden>‹ Map</a>
-      </div>
+<body class="ps-page">
+<header class="ps-head">
+  <div class="ps-headmain"><p class="place"><a class="back-map" id="backToMap" hidden>‹ Map</a><span id="pickTown"></span></p>
       <div class="picker">
         <button type="button" class="pick-btn" id="pickBtn" aria-expanded="false" aria-controls="pickMenu">
-          <span><b id="pickName"></b><small id="pickTown"></small></span>
+          <span><b id="pickName"></b></span>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
         </button>
         <div class="pick-menu" id="pickMenu" hidden>
@@ -34,8 +25,11 @@
           <div class="pick-list" id="pickList"></div>
         </div>
       </div>
-      <div class="top-actions" id="topActions"></div>
-    </header>
+  </div>
+</header>
+<div class="park-bar" id="topActions"></div>
+<div id="app">
+  <aside id="panel" aria-label="Park and crowns">
     <div class="scroll" id="scroll">
       <section id="listView">
         <div class="park">
@@ -59,12 +53,12 @@
   </aside>
   <main id="stage" aria-label="Google 3D view of the park">
     <div id="mapHost"></div>
-    <div id="tools" hidden>
-      <button type="button" id="resetView">Reset view</button>
-      <button type="button" id="orbit" aria-pressed="false">Orbit</button>
-      <button type="button" id="names" aria-pressed="false">Names</button>
-      <button type="button" id="look" aria-pressed="false">3D crowns</button>
+    <!-- 2026-12-11 (user): Labels, Crowns and Fullscreen only. Reset view, Orbit and 3D crowns stay in the code, hidden. -->
+    <div class="ps-tools" id="tools" hidden>
+      <div hidden><button type="button" id="resetView">Reset view</button><button type="button" id="orbit" aria-pressed="false">Orbit</button><button type="button" id="look" aria-pressed="false">3D crowns</button></div>
+      <div class="ps-group"><button type="button" class="ps-tool" id="names" aria-pressed="false" title="Show crown names">Labels<span class="ps-switch" aria-hidden="true"></span></button></div>
     </div>
+    <div class="ps-bottom"><div class="ps-group"><button type="button" class="ps-tool" id="psCrowns" aria-pressed="true" title="Show or hide crowns">Crowns<span class="ps-switch" aria-hidden="true"></span></button><button type="button" class="ps-tool ps-icon" id="psFull" aria-pressed="false" aria-label="Fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/></svg></button></div></div>
     <p id="hint" hidden><span id="placeMessage" role="status">Tap the next crown’s spot</span> <button type="button" id="cancelPlace">Done</button></p>
     <div id="notice" hidden></div>
   </main>
@@ -80,6 +74,7 @@
 <script src="data/list-parks.js"></script>
 <script src="../crowns/crown-clips.js?v=live1"></script>
 <script src="../crowns/rider-crowns.js?v=1"></script>
-<script src="app.js?v=top1"></script>
+<script src="../crowns/park-shell.js?v=1"></script>
+<script src="app.js?v=shell1"></script>
 </body>
 </html>

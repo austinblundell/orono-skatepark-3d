@@ -313,6 +313,14 @@ dialog.crown-dialog {
 
 #map-surface{position:absolute;inset:0;isolation:isolate;touch-action:none}
 .actions [hidden]{display:none!important}
+/* 2026-12-11 (user): the page keeps only Labels, Crowns and Fullscreen on the map, and the riding areas.
+   Frames, Compare, Sources & scale, download, Dimensions, Plan, Textures (always on), Ruler, zoom and the
+   scale bar stay in the code but are not shown. */
+header .actions,.dimension-list,.scale-note,#open-dims,#orbit,#plan,#textures,#ruler-button,#in,#out,.bottom .scale,.legend-hint{display:none!important}
+.toolbar .group:first-child{display:none!important}.toolbar{justify-content:flex-end}.bottom{justify-content:flex-end!important}
+#fit-view{border-left:0!important;margin-left:0!important}
+body.map-full header,body.map-full .park-bar,body.map-full aside,body.map-full .mobile-area{display:none!important}
+body.map-full main{height:100svh!important;grid-template-columns:minmax(0,1fr)!important}
 .park-bar{height:var(--bar);box-sizing:border-box;display:flex;align-items:center;gap:6px;padding:0 clamp(14px,3vw,46px);border-bottom:1px solid var(--line);overflow-x:auto}
 .park-bar .action{min-height:32px;white-space:nowrap;text-decoration:none;display:inline-flex;align-items:center}
 .park-bar .action.add{background:#f5d58a;border-color:#d9b35a;color:#2a2210}
@@ -335,10 +343,10 @@ dialog.crown-dialog {
 <header><div><p class="place">Golden Valley, MN · Unofficial map</p><div class="site-park-title">
 <h1>3rd Lair Skatepark</h1><span aria-hidden="true">▾</span>
 <select id="site-park" aria-label="Switch skatepark" title="Switch skatepark" autocomplete="off">
-<option value="../">Orono Park · Elk River</option>
+<option value="../">All US skateparks · map</option>
+<option value="../orono.html">Orono Park · Elk River</option>
 <option value="../st-cloud.html">Heritage Park · St. Cloud</option>
 <option value="./" selected>3rd Lair · Golden Valley</option>
-<option value="../map.html">All US skateparks · map</option>
 <option value="../vote.html">Vote on crown clips</option>
 </select></div></div>
 <div class="actions"><button type="button" id="street-frames-open" class="action" aria-label="Open street reference frames" title="Open street reference frames">Frames</button><button class="action" id="compare-open" disabled>Compare</button><button id="sources" class="action" aria-label="Sources and scale"><span class="wide-source-copy">Sources &amp; </span>Scale</button><button id="download" class="action dark" aria-label="Download the 3D model" title="Download the 3D model" disabled><svg class="icon"><use href="#down"/></svg><span class="download-copy">Save model</span></button></div></header>
@@ -360,7 +368,7 @@ dialog.crown-dialog {
 <div id="status" role="status" hidden></div>
 <div class="bottom"><div class="scale"><i id="bar"></i><span id="scale-text"></span></div>
 <span class="legend-hint" id="gestures">Drag to orbit · Shift-drag to pan · Scroll to zoom</span>
-<div class="group"><button type="button" class="tool" id="crowns" aria-pressed="true" aria-controls="crown-layer" title="Show or hide spot crowns" disabled>Crowns<span class="switch-track" aria-hidden="true"></span></button><button class="step" id="out" aria-label="Zoom out">−</button><button class="step" id="in" aria-label="Zoom in">+</button><button class="step sep" id="fit-view" aria-label="Fit selected area"><svg class="icon"><use href="#fit"/></svg></button></div></div>
+<div class="group"><button type="button" class="tool" id="crowns" aria-pressed="true" aria-controls="crown-layer" title="Show or hide spot crowns" disabled>Crowns<span class="switch-track" aria-hidden="true"></span></button><button class="step" id="out" aria-label="Zoom out">−</button><button class="step" id="in" aria-label="Zoom in">+</button><button class="step sep" id="fit-view" aria-label="Fullscreen" aria-pressed="false" title="Fullscreen"><svg class="icon"><use href="#fit"/></svg></button></div></div>
 <div id="loading" class="loading" role="status">Loading riding surfaces…</div>
 </section></main>
 <dialog id="crown-board" class="crown-dialog" data-edition="standard" aria-labelledby="crown-title">
@@ -4913,10 +4921,13 @@ window.HeritageMarkers = (() => {
   $("street-setup").value=streetSetup;
   const texturePreference = "third-lair-map-textures";
   let textured = true;
-  try { textured = localStorage.getItem(texturePreference)!=="off"; } catch {}
+  // Textures are always on now (the toggle is hidden); the saved preference is ignored.
   const ray = new T.Raycaster(), canvas = $("map"), stage = $("view");
   const mapSurface = $("map-surface"), crownLayer = $("crown-layer"), board = $("crown-board");
-  const {spots, medals} = JSON.parse($("crown-data").textContent);
+  // 2026-12-11 (user): the built-in crowns are no longer shown at 3rd Lair; only crowns riders add appear.
+  // Their data stays in #crown-data (the clip queue still knows the old ids).
+  const {spots: builtInSpots, medals} = JSON.parse($("crown-data").textContent);
+  const spots = [];
   const crownPins = new Map(), score = new Intl.NumberFormat("en-US");
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const crownPreference = "third-lair-map-crowns";
@@ -5542,7 +5553,18 @@ window.HeritageMarkers = (() => {
     try { localStorage.setItem(texturePreference,textured?"on":"off"); } catch {}
     showFinish();
   };
-  $("fit-view").onclick=()=>{if(map)fit();};
+  // The corner button fills the screen with the map (the browser's fullscreen where it allows one, such as
+  // desktop and Android; iPhone gets the map filling the window instead).
+  function setFull(on){
+    document.body.classList.toggle("map-full",on);pressed($("fit-view"),on);
+    $("fit-view").setAttribute("aria-label",on?"Exit fullscreen":"Fullscreen");
+    const root=document.documentElement;
+    if(on&&!document.fullscreenElement&&root.requestFullscreen)root.requestFullscreen().catch(()=>{});
+    if(!on&&document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+  }
+  $("fit-view").onclick=()=>setFull(!document.body.classList.contains("map-full"));
+  document.addEventListener("fullscreenchange",()=>{if(!document.fullscreenElement&&document.body.classList.contains("map-full"))setFull(false);});
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&document.body.classList.contains("map-full")&&!document.querySelector("dialog[open]"))setFull(false);});
   function zoom(factor){
     if(!camera)return;
     camera.zoom=Math.max(.45,Math.min(32,camera.zoom*factor));camera.updateProjectionMatrix();invalidate();
