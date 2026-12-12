@@ -41,15 +41,15 @@ window.WorkshopLight = (() => {
     gl_FragColor.rgb *= mix(vec3(.91,.976,1.066),vec3(1.024,1.,.956),smoothstep(.025,.62,brightness));
   `;
   async function load(T) {
-    const [atlas,tabletop,loose,ageing] = await Promise.all([
+    const [atlas,tabletop,loose,maps] = await Promise.all([
       ParkLight.load(T,"../lighting/lair"),
       ParkLight.texture(T,"tabletop.webp"),
       ParkLight.texture(T,"loose.webp"),
-      ParkLight.texture(T,"../lighting/age.jpg",{tile:true,anisotropy:4})
+      ParkFinish.load(T,"../lighting/","lair")
     ]);
-    return {atlas,tabletop,loose,ageing};
+    return {atlas,tabletop,loose,ageing:maps.ageing.value,maps};
   }
-  function install(T,scene,renderer,map,sun,sky,bounce,ground,{atlas,tabletop,loose,ageing}) {
+  function install(T,scene,renderer,map,sun,sky,bounce,ground,{atlas,tabletop,loose,ageing,maps}) {
     const layout={value:new T.Vector3(1,0,0)};
     const meshes = atlas.bind(map);
     scene.environmentIntensity = .44;
@@ -75,12 +75,18 @@ window.WorkshopLight = (() => {
       const m = mesh.material = mesh.material.clone();
       m.envMapIntensity = .7;
       m.shadowSide = T.DoubleSide;
+      const kind = ParkFinish.indoor(m);
+      if (kind === 'board' && m.clearcoat) {
+        m.clearcoat = .25;
+        m.clearcoatRoughness = .32;
+      }
       ParkLight.patch(m, {
-        key: 'workshop', transfer: atlas.illumination, uniforms: {
+        ...ParkFinish.layer(kind),
+        key: 'workshop/'+kind, transfer: atlas.illumination, uniforms: { ...maps,
           outsidePark:{value: Number(yard)},looseField:{value:loose},layoutMask:layout,
           streetFloor:{value: Number(!moving && !yard)}
         },
-        declarations: 'uniform float outsidePark,streetFloor;uniform vec3 layoutMask;uniform sampler2D looseField;\n' + openings,
+        declarations: 'uniform float outsidePark,streetFloor;uniform vec3 layoutMask;uniform sampler2D looseField;\n' + openings + ParkFinish.declarations,
         lighting, film
       });
     }
