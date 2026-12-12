@@ -393,6 +393,7 @@ window.MobInstantPreview = (() => {
       dismiss() {
         if (dismissed) return;
         dismissed = true;
+        window.ParkDiag?.note('3d-shown', { ms: Math.round(performance.now()) });
         if (clearAttempt) setTimeout(clearAttempt, 15000);
         ro.disconnect();
         mq.removeEventListener('change', layout);

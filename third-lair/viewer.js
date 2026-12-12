@@ -852,6 +852,7 @@
     quality=window.ParkQuality
       ? ParkQuality.detect({ parkId: location.pathname, gl: renderer.getContext() })
       : preQuality;
+    window.ParkDiag?.attach({ renderer, park: 'third-lair', quality });
     renderer.setPixelRatio(quality.pixelRatio);
     renderer.outputColorSpace=T.SRGBColorSpace;
     renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1;
