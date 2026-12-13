@@ -160028,5 +160028,31 @@ window.MOB_PARKS.parks.push(...[
   "close": 30
  },
  "crowns": []
+},
+{
+ "listNo": 2580,
+ "kind": "outdoor",
+ "mapsQuery": "Las Mujeres Park, 4550 10th St, Guadalupe, California",
+ "id": "ca-guadalupe-las-mujeres-park-skatepark",
+ "name": "Las Mujeres Park Skatepark",
+ "town": "Guadalupe, California",
+ "clipPrefix": "ca-guadalupe-las-mujeres-park-skatepark:",
+ "aliases": {},
+ "photos": [],
+ "localClips": {},
+ "check": "no crowns",
+ "note": "Added by hand: not on the OpenStreetMap list. Guadalupe's first skatepark, in the renovated Las Mujeres Park (old Central Park), opened September 2026. Pin placed on the slab beside Pacheco St; the public air photo predates it, so not checked on site. No crowns placed here yet; you can add crowns by hand.",
+ "centre": {
+  "lat": 34.970203,
+  "lng": -120.570738
+ },
+ "ground": 25.5,
+ "view": {
+  "range": 110,
+  "tilt": 56,
+  "heading": 30,
+  "close": 30
+ },
+ "crowns": []
 }
 ]);
