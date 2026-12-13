@@ -13,7 +13,6 @@ window.MobParkSearch = (() => {
     .replace(/[.'’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\bsaint\b/g, 'st');
   const states = new Map(Object.entries(STATE_ABBR).flatMap(([name, code]) =>
     [[normalize(name), code], [code.toLowerCase(), code]]));
-  const COUNTRY_ALIAS = { 'uk': 'united kingdom', 'usa': 'united states', 'uae': 'united arab emirates' };
   const index = new WeakMap();
   function fields(park) {
     if (!index.has(park)) {
@@ -23,10 +22,9 @@ window.MobParkSearch = (() => {
     return index.get(park);
   }
   function matching(parks, text) {
-    let q = normalize(text);
+    const q = normalize(text);
     if (!q) return text.trim() ? [] : parks;
-    if (COUNTRY_ALIAS[q]) q = COUNTRY_ALIAS[q];
-    const words = q.split(' ').flatMap(w => COUNTRY_ALIAS[w] ? COUNTRY_ALIAS[w].split(' ') : [w]);
+    const words = q.split(' ');
     // A state alone or a trailing abbreviation ("St Cloud MN") is a filter.
     const state = states.get(q) || (words.at(-1).length === 2 && states.get(words.at(-1)));
     if (states.has(q)) return parks.filter(p => fields(p).state === state);
