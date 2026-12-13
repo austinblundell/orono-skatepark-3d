@@ -97,8 +97,8 @@ const pinIcon = (color, scale, glyph) => ({
 });
 
 async function start() {
-  const { Map, InfoWindow } = await google.maps.importLibrary("maps");
-  const map = new Map(document.getElementById("map"), {
+  const { Map: GoogleMap, InfoWindow } = await google.maps.importLibrary("maps");
+  const map = new GoogleMap(document.getElementById("map"), {
     center: { lat: 46.35, lng: -94.3 }, zoom: 6, styles: mapStyle(), gestureHandling: "greedy", clickableIcons: false,
     mapTypeControl: true, streetViewControl: false, fullscreenControl: true,
   });
@@ -141,7 +141,7 @@ async function start() {
   const flatOf = x => {
     if (!flat) {
       const el = document.createElement("div");
-      flat = new Map(el, { mapTypeId: "satellite", tilt: 0, zoom: 19, center: x.pos, disableDefaultUI: true,
+      flat = new GoogleMap(el, { mapTypeId: "satellite", tilt: 0, zoom: 19, center: x.pos, disableDefaultUI: true,
                            zoomControl: true, gestureHandling: "greedy", clickableIcons: false, keyboardShortcuts: false });
     } else { flat.setCenter(x.pos); flat.setZoom(19); }
     return flat.getDiv();
