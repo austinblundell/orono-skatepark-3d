@@ -592,8 +592,10 @@ export class ScanViewport {
     for (const m of this.measurements) {
       const main = api ? api.fmtDist(m.dist, u, false) : m.dist.toFixed(2) + ' m';
       const subParts = [];
-      if (m.vert > 0.025) subParts.push('↑ ' + (api ? api.fmtDist(m.vert, u, false) : m.vert.toFixed(2) + ' m'));
-      if (m.horiz > 0.025 && m.vert > 0.025) subParts.push('↔ ' + (api ? api.fmtDist(m.horiz, u, false) : m.horiz.toFixed(2) + ' m'));
+      if (m.vert > 0.025 && m.horiz > 0.025) {
+        subParts.push('↑ ' + (api ? api.fmtDist(m.vert, u, false) : m.vert.toFixed(2) + ' m'));
+        subParts.push('↔ ' + (api ? api.fmtDist(m.horiz, u, false) : m.horiz.toFixed(2) + ' m'));
+      }
       m.badgeEl.replaceChildren();
       if (m.label) {
         const strong = document.createElement('strong');

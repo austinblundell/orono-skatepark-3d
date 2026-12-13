@@ -50,6 +50,7 @@ $('unitToggle').onclick = () => {
   api.setUnits(api.getUnits() === 'm' ? 'ft' : 'm');
   refreshUnitButton();
   renderBrowse();
+  renderDemos();
   renderBuiltins();
   renderPinnedMeasurements();
   if (state.viewport) {
@@ -84,11 +85,11 @@ $('goUpload').onclick = () => setTab('upload');
 // ---------- Browse & Built-ins ----------
 function scanCard(scan) {
   const thumb = el('div', {class: 'scan-thumb'},
-    scan.builtin ? el('img', {src: scan.thumbUrl, alt: scan.name, loading: 'lazy'})
+    scan.thumbUrl ? el('img', {src: scan.thumbUrl, alt: scan.name, loading: 'lazy'})
       : scan.hasThumb ? el('img', {src: api.thumbUrl(scan.id), alt: scan.name, loading: 'lazy'})
       : el('span', {}, '3D ' + (scan.format || 'GLB').toUpperCase() + ' scan'),
-    el('span', {class: 'scan-badge ' + (scan.builtin ? 'builtin' : scan.kind)},
-      scan.builtin ? 'Built-in 3D' : scan.kind === 'street' ? 'Street spot' : 'Park scan')
+    el('span', {class: 'scan-badge ' + (scan.demo ? 'demo' : scan.builtin ? 'builtin' : scan.kind)},
+      scan.demo ? 'FAKE DEMO SCAN' : scan.builtin ? 'Built-in 3D' : scan.kind === 'street' ? 'Street spot' : 'Park scan')
   );
   const specs = [];
   if (scan.bounds) specs.push(api.fmtBounds(scan.bounds));
@@ -98,15 +99,18 @@ function scanCard(scan) {
   if (scan.created) specs.push(api.fmtDate(scan.created));
 
   const openHref = 'scan.html?id=' + encodeURIComponent(scan.id);
-  const compareHref = 'scan.html?id=' + encodeURIComponent(scan.id) + '&compare=' +
-    encodeURIComponent(scan.id === 'builtin:orono' ? 'builtin:st-cloud' : 'builtin:orono');
+  const compareTarget = scan.id === 'demo:plaza' ? 'demo:7stair'
+    : scan.id === 'demo:7stair' ? 'builtin:orono'
+    : scan.id === 'builtin:orono' ? 'builtin:st-cloud' : 'builtin:orono';
+  const compareHref = 'scan.html?id=' + encodeURIComponent(scan.id) + '&compare=' + encodeURIComponent(compareTarget);
 
   return el('article', {class: 'scan-card'},
     thumb,
     el('div', {class: 'scan-body'},
       el('h3', {}, scan.name),
       scan.town ? el('p', {class: 'scan-town'}, scan.town) : null,
-      el('span', {class: 'mapped-by'}, scan.builtin ? scan.mapper : 'Mapped by ' + scan.mapper),
+      el('span', {class: 'mapped-by' + (scan.demo ? ' demo' : '')},
+        scan.demo ? 'FAKE DEMO SCAN · Example data' : scan.builtin ? scan.mapper : 'Mapped by ' + scan.mapper),
       specs.length ? el('div', {class: 'scan-specs'}, ...specs.map(s => el('span', {}, s))) : null,
       el('div', {class: 'scan-actions'},
         el('a', {class: 'btn gold small', href: openHref}, 'Open 3D & measure'),
@@ -114,6 +118,16 @@ function scanCard(scan) {
       )
     )
   );
+}
+
+function renderDemos() {
+  const q = $('browseSearch').value.trim().toLowerCase();
+  const demos = (api.DEMO_SCANS || []).filter(s => {
+    if (state.filterKind !== 'all' && s.kind !== state.filterKind) return false;
+    if (!q) return true;
+    return [s.name, s.town, s.notes].some(v => (v || '').toLowerCase().includes(q));
+  });
+  $('demoGrid').replaceChildren(...demos.map(scanCard));
 }
 
 function renderBuiltins() {
@@ -154,9 +168,10 @@ for (const chip of document.querySelectorAll('.chip[data-kind]')) {
       c.setAttribute('aria-pressed', String(c === chip));
     }
     renderBrowse();
+    renderDemos();
   };
 }
-$('browseSearch').oninput = renderBrowse;
+$('browseSearch').oninput = () => { renderBrowse(); renderDemos(); };
 
 // ---------- Mappers Leaderboard ----------
 function renderMappers() {
@@ -628,5 +643,6 @@ $('uploadForm').onsubmit = async e => {
 
 setUploadKind(state.uploadKind);
 setTab(state.tab);
+renderDemos();
 renderBuiltins();
 loadData();

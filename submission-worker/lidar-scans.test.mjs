@@ -128,7 +128,7 @@ const parkMeta = {
   town: 'Minneapolis, Minnesota',
   lat: 44.9692,
   lng: -93.2614,
-  mapper: 'Hans Rosser',
+  mapper: 'Alex Skater',
   device: 'iPhone 15 Pro · Scaniverse',
   notes: 'Smooth poured concrete, waxed ledge on west end.',
   format: 'glb',
@@ -149,7 +149,7 @@ test('park LiDAR scan uploads in chunks, streams back intact, and awards mapper 
   assert.match(ticket.id, /^[0-9a-f]{16}$/);
   assert.match(ticket.editKey, /^[a-f0-9]{64}$/);
   assert.equal(putRes.status, 201);
-  assert.equal(body.scan.mapper, 'Hans Rosser');
+  assert.equal(body.scan.mapper, 'Alex Skater');
   assert.equal(body.scan.modelPark, 'scan-' + ticket.id + '-model');
   assert.equal(body.scan.measurements.length, 2);
   assert.equal(body.scan.measurements[0].vert, 0.52);
@@ -170,9 +170,9 @@ test('park LiDAR scan uploads in chunks, streams back intact, and awards mapper 
 
   const summary = await (await call('/scans/summary')).json();
   assert.equal(summary.totalScans, 1);
-  assert.equal(summary.byPark[parkMeta.park].mapper, 'Hans Rosser');
+  assert.equal(summary.byPark[parkMeta.park].mapper, 'Alex Skater');
   assert.equal(summary.byPark[parkMeta.park].latestId, ticket.id);
-  assert.equal(summary.mappers[0].mapper, 'Hans Rosser');
+  assert.equal(summary.mappers[0].mapper, 'Alex Skater');
   assert.equal(summary.mappers[0].credits, 12);
   assert.equal(summary.mappers[0].parks, 1);
 
@@ -190,7 +190,7 @@ test('street spot scan supports gzipped PLY/OBJ, thumbnail, up-to-date photos, a
     town: 'Minneapolis, Minnesota',
     lat: 44.9806,
     lng: -93.2698,
-    mapper: 'Hans Rosser',
+    mapper: 'Alex Skater',
     device: 'iPhone 16 Pro · Polycam',
     format: 'ply',
     encoding: 'gzip',
@@ -245,7 +245,7 @@ test('street spot scan supports gzipped PLY/OBJ, thumbnail, up-to-date photos, a
   assert.equal(objRes.putRes.status, 201);
 
   // Verify CrownBoard accepts 3D crowns directly on the LiDAR scan's modelPark
-  const crownRes = await call('/crowns', {body: {park: body.scan.modelPark, name: '7-stair handrail', by: 'Hans Rosser', point: [1.1, 0.9, 0.2], mesh: 'stairs'}});
+  const crownRes = await call('/crowns', {body: {park: body.scan.modelPark, name: '7-stair handrail', by: 'Alex Skater', point: [1.1, 0.9, 0.2], mesh: 'stairs'}});
   assert.equal(crownRes.status, 201);
   const crownsList = await (await call('/crowns?park=' + body.scan.modelPark)).json();
   assert.equal(crownsList.crowns.length, 1);
@@ -258,7 +258,7 @@ test('invalid binary scan files and bad metadata are rejected cleanly', async t 
     {...parkMeta, kind: 'other', size: 100},
     {...parkMeta, mapper: '', size: 100},
     {...parkMeta, name: 'Check https://spam.com', size: 100},
-    {kind: 'street', name: 'Spot', town: 'MN', mapper: 'Hans', format: 'glb', size: 100}, // missing lat/lng
+    {kind: 'street', name: 'Spot', town: 'MN', mapper: 'Alex', format: 'glb', size: 100}, // missing lat/lng
     {...parkMeta, format: 'usdz', size: 100},
     {...parkMeta, bounds: {w: -1, d: 2, h: 1}, size: 100},
   ]) {

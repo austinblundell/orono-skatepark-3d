@@ -34,6 +34,41 @@ window.MobLidarScans = (() => {
     drop(key) { try { localStorage.removeItem(key); } catch {} },
   };
 
+  // Synthetic example scans clearly labeled FAKE DEMO SCAN so visitors can test 3D measurements & side-by-side comparison right away.
+  const DEMO_SCANS = [
+    {
+      id: 'demo:plaza', demo: true, builtin: true, kind: 'park', park: '',
+      name: 'FAKE DEMO SCAN · Concrete Plaza', town: 'Synthetic demo park scan (not a real location)',
+      mapper: 'FAKE DEMO SCAN', device: 'Synthetic example mesh (GLB)',
+      notes: 'FAKE DEMO SCAN — synthetic skate plaza with a 1′ 0″ manual pad and a 1′ 9½″ concrete ledge so you can test the 3D tape measure and 1:1 side-by-side comparison.',
+      modelUrl: 'scans/demo/demo-plaza.glb', thumbUrl: 'scans/demo/demo-plaza-thumb.webp',
+      format: 'glb', encoding: 'identity', size: 2824,
+      bounds: {w: 8.0, d: 5.0, h: 0.63},
+      transform: {scale: 1, rotX: 0, rotY: 0, rotZ: 0},
+      measurements: [
+        {label: 'Demo ledge length', a: [0.0, 0.63, -1.25], b: [4.0, 0.63, -1.25], dist: 4.0, horiz: 4.0, vert: 0},
+        {label: 'Demo ledge height', a: [4.0, 0.08, -0.9], b: [4.0, 0.63, -0.9], dist: 0.55, horiz: 0, vert: 0.55},
+        {label: 'Demo manual pad height', a: [-3.0, 0.08, 0.6], b: [-3.0, 0.38, 0.6], dist: 0.30, horiz: 0, vert: 0.30},
+      ],
+      photos: [], photoCount: 0,
+    },
+    {
+      id: 'demo:7stair', demo: true, builtin: true, kind: 'street', park: '',
+      name: 'FAKE DEMO SCAN · 7-Stair Street Spot', town: 'Synthetic demo street spot (not a real location)',
+      mapper: 'FAKE DEMO SCAN', device: 'Synthetic example mesh (PLY)',
+      notes: 'FAKE DEMO SCAN — synthetic 7-stair set and side hubba so you can test 3D rise/run/angle measurements and 1:1 scale comparison against skateparks.',
+      modelUrl: 'scans/demo/demo-7stair.ply', thumbUrl: 'scans/demo/demo-7stair-thumb.webp',
+      format: 'ply', encoding: 'identity', size: 7274,
+      bounds: {w: 3.5, d: 2.5, h: 1.65},
+      transform: {scale: 1, rotX: 0, rotY: 0, rotZ: 0},
+      measurements: [
+        {label: 'Demo 7-stair drop', a: [-0.25, 1.40, -1.08], b: [-0.25, 0.0, 1.13], dist: 2.616, horiz: 2.21, vert: 1.40},
+        {label: 'Demo hubba height', a: [1.5, 0.0, 1.25], b: [1.5, 1.65, 1.25], dist: 1.65, horiz: 0, vert: 1.65},
+      ],
+      photos: [], photoCount: 0,
+    },
+  ];
+
   // Built-in hand-surveyed 3D parks available as 1:1 scale comparison targets.
   const BUILT_IN = [
     {
@@ -167,7 +202,7 @@ window.MobLidarScans = (() => {
   }
 
   async function get(id) {
-    const built = BUILT_IN.find(b => b.id === id);
+    const built = DEMO_SCANS.find(b => b.id === id) || BUILT_IN.find(b => b.id === id);
     if (built) return built;
     return (await requestJSON('/item/' + encodeURIComponent(id))).scan;
   }
@@ -273,7 +308,7 @@ window.MobLidarScans = (() => {
   }
 
   return {
-    base, endpoint, crownsEndpoint, BUILT_IN,
+    base, endpoint, crownsEndpoint, DEMO_SCANS, BUILT_IN,
     getUnits, setUnits, fmtFeet, fmtMetres, fmtDist, fmtBounds, fmtBytes, fmtDate,
     modelUrl, thumbUrl, photoUrl, editKeyOf, saveEditKey, dropEditKey, canEdit,
     mapperName, saveMapperName, flaggedSet, markFlagged,

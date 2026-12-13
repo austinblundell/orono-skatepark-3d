@@ -36,7 +36,7 @@
     <button type="button" class="tab" role="tab" id="tabUpload" aria-selected="false" aria-controls="viewUpload">Upload scan / spot</button>
     <button type="button" class="tab" role="tab" id="tabMappers" aria-selected="false" aria-controls="viewMappers">Mapper credits <span class="pill-count" id="countMappers">0</span></button>
   </div>
-  <a class="btn teal small" id="quickCompare" href="scan.html?id=builtin:orono&compare=builtin:st-cloud">Compare parks side-by-side</a>
+  <a class="btn teal small" id="quickCompare" href="scan.html?id=demo:plaza&compare=demo:7stair">Compare side-by-side</a>
 </div>
 
 <main class="hub-main">
@@ -52,6 +52,12 @@
     </div>
     <div id="browseStatus" class="status-bar" role="status"></div>
     <div id="scanGrid" class="scan-grid"></div>
+
+    <div class="section-head">
+      <h2>FAKE DEMO SCANS (Try 3D Measure &amp; Compare)</h2>
+      <p>Synthetic example scans clearly marked as fake demos so you can try 3D measurements and 1:1 side-by-side comparison right away.</p>
+    </div>
+    <div id="demoGrid" class="scan-grid"></div>
 
     <div class="section-head">
       <h2>Built-in 3D parks for 1:1 scale comparison</h2>

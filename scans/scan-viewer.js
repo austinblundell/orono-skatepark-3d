@@ -170,13 +170,14 @@ async function loadPrimary(id) {
     state.scanA = scan;
     document.title = scan.name + ' · LiDAR 3D Scan · Make or Bail';
     $('scanTitle').textContent = scan.name;
-    $('scanKindTag').textContent = scan.builtin ? 'Built-in 3D park' : scan.kind === 'street' ? 'Street spot LiDAR' : 'Park LiDAR scan';
+    $('scanKindTag').textContent = scan.demo ? 'FAKE DEMO SCAN' : scan.builtin ? 'Built-in 3D park' : scan.kind === 'street' ? 'Street spot LiDAR' : 'Park LiDAR scan';
     $('scanTownTag').textContent = scan.town ? '· ' + scan.town : '';
     const badge = $('mappedByBadge');
-    badge.textContent = scan.builtin ? scan.mapper : 'Mapped by ' + scan.mapper;
+    badge.className = 'mapped-by' + (scan.demo ? ' demo' : '');
+    badge.textContent = scan.demo ? 'FAKE DEMO SCAN · Example' : scan.builtin ? scan.mapper : 'Mapped by ' + scan.mapper;
     badge.hidden = false;
     $('tagATitle').textContent = scan.name;
-    $('tagABy').textContent = scan.builtin ? scan.mapper : 'Mapped by ' + scan.mapper;
+    $('tagABy').textContent = scan.demo ? 'FAKE DEMO SCAN · Example' : scan.builtin ? scan.mapper : 'Mapped by ' + scan.mapper;
 
     const vp = ensureVpA();
     vp.clearMeasurements();
@@ -212,7 +213,7 @@ async function loadComparison(id) {
     const scan = await api.get(id);
     state.scanB = scan;
     $('tagBTitle').textContent = scan.name;
-    $('tagBBy').textContent = scan.builtin ? scan.mapper : 'Mapped by ' + scan.mapper;
+    $('tagBBy').textContent = scan.demo ? 'FAKE DEMO SCAN · Example' : scan.builtin ? scan.mapper : 'Mapped by ' + scan.mapper;
     const vp = ensureVpB();
     vp.clearMeasurements();
     state.latestMeasureB = null;
@@ -270,7 +271,7 @@ function setComparing(on) {
 function allCompareOptions() {
   const seen = new Set();
   const out = [];
-  for (const s of [...state.catalog, ...api.BUILT_IN]) {
+  for (const s of [...state.catalog, ...(api.DEMO_SCANS || []), ...api.BUILT_IN]) {
     if (!seen.has(s.id)) { seen.add(s.id); out.push(s); }
   }
   return out;
@@ -285,6 +286,11 @@ function populateCompareSelect() {
       ...community.map(s => el('option', {value: s.id},
         (s.kind === 'street' ? '[Street] ' : '[Park] ') + s.name + ' · by ' + s.mapper)));
     sel.append(g1);
+  }
+  if (api.DEMO_SCANS?.length) {
+    const gDemo = el('optgroup', {label: 'FAKE DEMO SCANS (Examples)'},
+      ...api.DEMO_SCANS.map(d => el('option', {value: d.id}, d.name)));
+    sel.append(gDemo);
   }
   const g2 = el('optgroup', {label: 'Built-in 3D parks'},
     ...api.BUILT_IN.map(b => el('option', {value: b.id}, b.name + ' (' + b.town.split(',')[0] + ')')));
@@ -436,7 +442,8 @@ $('btnCrownsVis').onclick = () => {
 function renderSidebar() {
   const s = state.scanA;
   if (!s) return;
-  $('sideMapper').textContent = s.builtin ? s.mapper : 'Mapped by ' + s.mapper + (s.credits ? ' · ' + s.credits + ' credits' : '');
+  $('demoNotice').hidden = !s.demo;
+  $('sideMapper').textContent = s.demo ? 'FAKE DEMO SCAN (synthetic example)' : s.builtin ? s.mapper : 'Mapped by ' + s.mapper + (s.credits ? ' · ' + s.credits + ' credits' : '');
   const specs = [];
   if (s.bounds) specs.push('Footprint: ' + api.fmtBounds(s.bounds));
   if (s.device) specs.push(s.device);
