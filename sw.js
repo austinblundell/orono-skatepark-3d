@@ -35,8 +35,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
 
-  // Never intercept service worker itself or live API / Google Maps calls.
-  if (url.origin === self.location.origin && url.pathname.endsWith('/sw.js')) return;
+  // Never intercept service worker itself, large world pin data (avoid Safari res.clone buffering), or live API / Google Maps calls.
+  if (url.origin === self.location.origin && /\/(?:sw\.js|crowns\/world-pins\.json|crowns-3d\/data\/list-parks\.js)$/.test(url.pathname)) return;
   if (url.origin !== self.location.origin && !isHeavyAsset(url)) return;
 
   if (isHeavyAsset(url)) {
