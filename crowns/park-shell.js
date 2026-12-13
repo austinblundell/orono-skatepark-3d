@@ -9,6 +9,7 @@ window.MobParkShell = (() => {
     ['orono', 'orono.html', 'Orono Park · Elk River'],
     ['st-cloud', 'st-cloud.html', 'Heritage Park · St. Cloud'],
     ['third-lair', 'third-lair/', '3rd Lair · Golden Valley'],
+    ['scans', 'scans.html', 'LiDAR scans & street spots'],
     ['vote', 'vote.html', 'Vote on crown clips'],
   ];
   function picker(select, current) {

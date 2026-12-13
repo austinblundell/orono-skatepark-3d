@@ -82,3 +82,13 @@ a.btn { color: var(--paper); }
 /* 2026-12-11 (user): no "Opens Google's own page…" line and no park note under the Google Maps button. */
 .park p.gmaps-note, .park p.park-note { display: none !important; }
 #mapHost { touch-action: none; overscroll-behavior: contain; }
+
+/* Community LiDAR scan card in the park panel */
+.lidar-card { margin: 0 18px 14px; padding: 12px 13px; border: 1px solid #c3d6cd; border-radius: 10px; background: #eef5f1; }
+.lidar-card .kicker { color: #145c51; margin: 0 0 6px; }
+.lidar-card img { width: 100%; aspect-ratio: 16 / 10; max-height: 160px; object-fit: cover; border-radius: 7px; margin: 0 0 8px; display: block; background: #dce3dc; }
+.lidar-card .lidar-by { display: inline-block; padding: 2px 8px; border-radius: 5px; background: #145c51; color: #fff; font-size: 11.5px; font-weight: 660; margin-bottom: 5px; }
+.lidar-card p { margin: 0 0 8px; font-size: 12.5px; color: var(--soft); line-height: 1.4; }
+.lidar-card .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.lidar-card .btn.teal { background: #145c51; border-color: #145c51; color: #fff; }
+.lidar-card .btn.teal:hover { background: #197163; }

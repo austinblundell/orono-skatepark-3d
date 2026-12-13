@@ -2,9 +2,11 @@ import '../crowns/crown-spots.js';
 import '../crowns/crown-records.js';
 import {clipRoute} from './clip-routes.mjs';
 import {crownRoute} from './crown-board.mjs';
+import {scanRoute} from './lidar-scans.mjs';
 import {votesRoute} from './votes-route.mjs';
 export {ClipQueue} from './clip-queue.mjs';
 export {CrownBoard} from './crown-board.mjs';
+export {LidarScans} from './lidar-scans.mjs';
 
 const {valid, repo, catalog, issueFields, samePosition} = globalThis.OronoSpotRecords;
 const issuesURL = 'https://api.github.com/repos/' + repo + '/issues';
@@ -32,6 +34,7 @@ async function readSubmission(request) {
 export default {
   async fetch(request, env, ctx) {
     if (/^\/(crowns(\/|$)|review\/crowns)/.test(new URL(request.url).pathname)) return crownRoute(request, env);
+    if (/^\/(scans(\/|$)|review\/scans)/.test(new URL(request.url).pathname)) return scanRoute(request, env, ctx);
     if (/^\/(votes\/|review\/voting(\/|\.js$|$))/.test(new URL(request.url).pathname)) return votesRoute(request, env, ctx);
     if (/^\/(clips|review)(\/|$)/.test(new URL(request.url).pathname)) return clipRoute(request, env, ctx);
     if (new URL(request.url).pathname !== '/submissions') return reply(404, 'Unknown route.');

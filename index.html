@@ -13,6 +13,7 @@
     <button type="button" data-region="us" aria-pressed="true">US</button><button type="button" data-region="de" aria-pressed="false">Germany</button>
   </div>
   <a class="vote-link" href="vote.html">Vote on clips</a>
+  <a class="scans-link" id="scansLink" href="scans.html">LiDAR scans</a>
   <button id="theme" aria-label="Dark map" aria-pressed="false">Dark</button>
   <div id="search" role="search">
     <input type="search" id="q" placeholder="Find a park, town, state or country" autocomplete="off"
@@ -33,12 +34,14 @@ const PINS = [{"name":"Aitkin City Park Skatepark","town":"Aitkin, Minnesota","l
 </script>
 <script src="crowns/park-search.js"></script>
 <script src="crowns/map-search.js"></script>
+<script src="scans/scans-api.js"></script>
 <script defer src="crowns/prefetch.js?v=3"></script>
 <script>
 // Where the crowns page lives and how its Back link reaches this map (the public site keeps them in different folders).
 const CROWN_PAGE = "crowns-3d/index.html", BACK_PREFIX = "../";
 const KINDS = {
   crowns:   { label: "Has crowns", color: "#e2a821", crown: true },
+  street:   { label: "LiDAR street spot", color: "#145c51", street: true },
   checked:  { label: "Checked outdoor", color: "#8a8f98" },
   indoor:   { label: "Indoor", color: "#8a8f98" },
   seasonal: { label: "Checked seasonal / pop-up", color: "#8a8f98" },
@@ -83,6 +86,7 @@ const NIGHT = [
 const mapStyle = () => document.documentElement.dataset.theme === "dark" ? NIGHT : QUIET;
 // A crown park's pin carries a small crown instead of the round dot.
 const CROWN_GLYPH = `<path d="M7.2 17h11.6l1.1-7.6-3.7 2.8L13 7l-3.2 5.2-3.7-2.8z" fill="#fff"/>`;
+const STREET_GLYPH = `<path d="M13 6.5l5.4 3.1v6.2L13 18.9l-5.4-3.1V9.6L13 6.5zm0 2.1l-3.3 1.9L13 12.4l3.3-1.9L13 8.6z" fill="#fff"/>`;
 const pinIcon = (color, scale, glyph) => ({
   url: "data:image/svg+xml," + encodeURIComponent(
     `<svg xmlns="http://www.w3.org/2000/svg" width="26" height="36" viewBox="0 0 26 36">` +
@@ -99,7 +103,7 @@ async function start() {
     mapTypeControl: true, streetViewControl: false, fullscreenControl: true,
   });
   const info = new InfoWindow();
-  const icons = Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, pinIcon(v.color, v.crown ? 1.1 : k === "osm" ? 0.8 : 1, v.crown ? CROWN_GLYPH : "")]));
+  const icons = Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, pinIcon(v.color, v.crown || v.street ? 1.1 : k === "osm" ? 0.8 : 1, v.crown ? CROWN_GLYPH : v.street ? STREET_GLYPH : "")]));
   // Zoomed out (a state or the whole country), pins become small dots so they don't bury the map.
   const DOTS_BELOW = 9;
   const dotIcon = (color, r) => ({
@@ -107,7 +111,7 @@ async function start() {
       `<svg xmlns="http://www.w3.org/2000/svg" width="${2 * r + 2}" height="${2 * r + 2}"><circle cx="${r + 1}" cy="${r + 1}" r="${r}" fill="${color}" stroke="#fff" stroke-width="1"/></svg>`),
     anchor: new google.maps.Point(r + 1, r + 1),
   });
-  const dots = Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, v.crown ? pinIcon(v.color, 0.8, CROWN_GLYPH) : dotIcon(v.color, k === "osm" ? 3.5 : 4.5)]));
+  const dots = Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, v.crown ? pinIcon(v.color, 0.8, CROWN_GLYPH) : v.street ? pinIcon(v.color, 0.85, STREET_GLYPH) : dotIcon(v.color, k === "osm" ? 3.5 : 4.5)]));
   const markers = PINS.map((p, i) => {
     const k = kindOf(p);
     // With a place ID Google opens the park's own page; without one, the exact spot. Never a name search:
@@ -125,7 +129,7 @@ async function start() {
   map.data.setStyle(f => {
     const k = f.getProperty("k");
     const far = map.getZoom() < DOTS_BELOW;
-    return { icon: far ? dots[k] : icons[k], title: f.getProperty("title"), zIndex: KINDS[k].crown ? 3 : k === "osm" ? 1 : 2 };
+    return { icon: far ? dots[k] : icons[k], title: f.getProperty("title"), zIndex: KINDS[k].crown || KINDS[k].street ? 3 : k === "osm" ? 1 : 2 };
   });
   let wasFar = null;
   map.addListener("zoom_changed", () => {
@@ -150,16 +154,28 @@ async function start() {
     return `${CROWN_PAGE}?park=${encodeURIComponent(p.p3d)}${add ? "&add=1" : ""}&from=${encodeURIComponent(back)}`;
   };
   let sharedCounts = null;
+  let scanSummary = null;
+  let streetMarkers = new Map();
   let refreshPopup;
   // Every park's popup has the gold button (user, 2026-12-11): "See the N crowns", or "Add crowns" when it has
   // none, with no line of text under it. Hand-built parks open their own page; the rest open the Google 3D page.
   // Machine-placed crowns count only at the MobCrownParks; rider crowns count everywhere.
   const crownPart = p => {
+    if (p.street) {
+      const dims = p.bounds && window.MobLidarScans ? `<div class="lidar-dims">${esc(window.MobLidarScans.fmtBounds(p.bounds))}</div>` : "";
+      const thumb = p.hasThumb && window.MobLidarScans ? `<img class="lidar-thumb" src="${esc(window.MobLidarScans.thumbUrl(p.id))}" alt="${esc(p.name)}">` : "";
+      return `<span class="lidar-by">Street spot · Mapped by ${esc(p.mapper)}</span>${dims}${thumb}` +
+        `<a class="cta lidar" href="scan.html?id=${encodeURIComponent(p.id)}">Open 3D LiDAR scan &amp; measure</a>`;
+    }
     if (!p.p3d) return "";
     const ours = window.MobCrownParks.has(p.p3d) ? p.crowns : 0;
     const total = p.page ? ours + modelCrowns(p, sharedCounts) : ours + (sharedCounts?.[p.p3d] || 0);
     const href = p.page || crownPage(p, !total);
-    return `<a class="cta" href="${href}">${total ? (total === 1 ? "See 1 crown" : `See the ${total} crowns`) : "Add crowns"}</a>`;
+    const scan = scanSummary?.byPark?.[p.p3d];
+    const lidar = scan
+      ? `<a class="cta lidar" href="scan.html?id=${encodeURIComponent(scan.latestId)}">3D LiDAR scan · Mapped by ${esc(scan.mapper)}</a>`
+      : "";
+    return `<a class="cta" href="${href}">${total ? (total === 1 ? "See 1 crown" : `See the ${total} crowns`) : "Add crowns"}</a>${lidar}`;
   };
   const open = x => {
     if (x.p.page) window.MobPrefetch?.park(x.p.page);
@@ -172,7 +188,11 @@ async function start() {
     box.append(crown);
     const frame = document.createElement("div"); frame.className = "view";
     frame.append(flatOf(x));
-    const foot = document.createElement("div"); foot.innerHTML = x.foot;
+    const foot = document.createElement("div"); foot.className = "foot-links";
+    const extraFoot = x.p.street
+      ? `<a href="scan.html?id=${encodeURIComponent(x.p.id)}&compare=builtin:orono">Compare side-by-side</a>`
+      : x.p.p3d ? `<a href="scans.html?upload=1&park=${encodeURIComponent(x.p.p3d)}">+ Add LiDAR scan</a>` : "";
+    foot.innerHTML = x.foot + extraFoot;
     foot.style.margin = "2px 0 0";
     box.append(foot, frame);
     info.setContent(box); info.setPosition(x.pos);
@@ -180,7 +200,11 @@ async function start() {
     info.open(map);
     google.maps.event.trigger(flat, "resize");
   };
-  map.data.addListener("click", e => open(markers[e.feature.getId()]));
+  map.data.addListener("click", e => {
+    const id = e.feature.getId();
+    const target = typeof id === "string" && id.startsWith("street:") ? streetMarkers.get(id) : markers[id];
+    if (target) open(target);
+  });
 
   const VIEW = {"lat": 39.5, "lng": -98.35, "zoom": 4};   // {lat, lng, zoom} to open on, or null to fit every pin
   // The country buttons: the US opens on VIEW, Germany fits the whole country (user, 2026-12-13).
@@ -230,16 +254,43 @@ async function start() {
       // Keep the park links usable if the community board is temporarily offline.
     }
   }
+  async function refreshScans() {
+    if (!window.MobLidarScans) return;
+    const data = await window.MobLidarScans.summary();
+    if (!data) return;
+    scanSummary = data;
+    const link = document.getElementById("scansLink");
+    if (link) link.textContent = data.totalScans ? `LiDAR scans (${data.totalScans})` : "LiDAR scans";
+    for (const entry of streetMarkers.values()) map.data.remove(entry.f);
+    streetMarkers.clear();
+    const searchExtras = [];
+    for (const s of data.streets || []) {
+      if (!Number.isFinite(s.lat) || !Number.isFinite(s.lng)) continue;
+      const fid = "street:" + s.id;
+      const spot = { ...s, street: true, lon: s.lng, scanUrl: "scan.html?id=" + encodeURIComponent(s.id) };
+      const go = `https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lng}`;
+      const html = `<b>${esc(s.name)}</b><br><span class="t">${esc(s.town)}</span>`;
+      const foot = `<a href="${go}" target="_blank" rel="noopener">Open in Google Maps</a>`;
+      const f = map.data.add({ id: fid, geometry: new google.maps.Data.Point({ lat: s.lat, lng: s.lng }),
+                               properties: { k: "street", title: s.name + " (Street spot)" } });
+      streetMarkers.set(fid, { p: spot, k: "street", f, html, foot, pos: { lat: s.lat, lng: s.lng } });
+      searchExtras.push(spot);
+    }
+    MobMapSearch.setExtras(searchExtras);
+    refreshPopup?.();
+  }
   refreshCounts();
+  refreshScans();
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) refreshCounts();
+    if (!document.hidden) { refreshCounts(); refreshScans(); }
   });
   window.addEventListener("pageshow", event => {
-    if (event.persisted) refreshCounts();
+    if (event.persisted) { refreshCounts(); refreshScans(); }
   });
 
   MobMapSearch.connect(park => {
-    const hit = markers[PINS.indexOf(park)];
+    const hit = park.street ? streetMarkers.get("street:" + park.id) : markers[PINS.indexOf(park)];
+    if (!hit) return;
     map.setZoom(15); map.setCenter(hit.pos);
     map.panBy(0, -Math.min(260, document.getElementById("map").clientHeight * 0.36));
     open(hit);

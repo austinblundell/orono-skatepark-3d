@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f7f6f1">
+<title>LiDAR Scans &amp; Street Spots · Make or Bail</title>
+<link rel="icon" href="crowns-3d/media/crowns/gold.png">
+<link rel="stylesheet" href="scans/scans.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.165.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<header class="hub-head">
+  <div class="hub-brand">
+    <span class="hub-kicker">Community 3D mapping</span>
+    <h1>LiDAR Scans &amp; Street Spots</h1>
+  </div>
+  <nav class="hub-nav" aria-label="Site navigation">
+    <a class="btn" href="./">‹ Map</a>
+    <a class="btn" href="vote.html">Vote on clips</a>
+    <button type="button" class="btn" id="unitToggle" title="Switch imperial / metric units">ft / in</button>
+    <button type="button" class="btn gold" id="goUpload">+ Upload LiDAR scan</button>
+  </nav>
+</header>
+
+<div class="tabs-bar">
+  <div class="tabs" role="tablist" aria-label="LiDAR scan sections">
+    <button type="button" class="tab" role="tab" id="tabBrowse" aria-selected="true" aria-controls="viewBrowse">Browse scans <span class="pill-count" id="countBrowse">0</span></button>
+    <button type="button" class="tab" role="tab" id="tabUpload" aria-selected="false" aria-controls="viewUpload">Upload scan / spot</button>
+    <button type="button" class="tab" role="tab" id="tabMappers" aria-selected="false" aria-controls="viewMappers">Mapper credits <span class="pill-count" id="countMappers">0</span></button>
+  </div>
+  <a class="btn teal small" id="quickCompare" href="scan.html?id=builtin:orono&compare=builtin:st-cloud">Compare parks side-by-side</a>
+</div>
+
+<main class="hub-main">
+  <!-- BROWSE TAB -->
+  <section id="viewBrowse" role="tabpanel" aria-labelledby="tabBrowse">
+    <div class="filter-row">
+      <div class="chip-group" role="group" aria-label="Filter spot type">
+        <button type="button" class="chip" data-kind="all" aria-pressed="true">All</button>
+        <button type="button" class="chip" data-kind="park" aria-pressed="false">Parks</button>
+        <button type="button" class="chip" data-kind="street" aria-pressed="false">Street spots</button>
+      </div>
+      <input type="search" class="search-input" id="browseSearch" placeholder="Search by spot, park, town, or mapper name" aria-label="Search scans">
+    </div>
+    <div id="browseStatus" class="status-bar" role="status"></div>
+    <div id="scanGrid" class="scan-grid"></div>
+
+    <div class="section-head">
+      <h2>Built-in 3D parks for 1:1 scale comparison</h2>
+      <p>Compare any local LiDAR scan side-by-side against these metric park models.</p>
+    </div>
+    <div id="builtinGrid" class="scan-grid"></div>
+  </section>
+
+  <!-- UPLOAD TAB -->
+  <section id="viewUpload" role="tabpanel" aria-labelledby="tabUpload" hidden>
+    <div class="upload-layout">
+      <form id="uploadForm" class="panel-card" novalidate>
+        <h2>Upload a LiDAR scan</h2>
+        <details class="guide-box">
+          <summary>How to LiDAR scan a park or street spot (iPhone / iPad Pro)</summary>
+          <ol>
+            <li>Open <b>Scaniverse</b>, <b>Polycam</b>, <b>3d Scanner App</b>, or <b>RealityScan</b> and walk around the obstacles or spot.</li>
+            <li>Export as <b>GLB</b> (recommended — keeps textures and true metric scale) or <b>PLY</b> / <b>OBJ</b>, up to 50 MB.</li>
+            <li>Drop the file below to preview it in 3D, check scale/measurements, attach up-to-date photos, and claim your <b>Mapped by</b> credit.</li>
+          </ol>
+        </details>
+
+        <div class="seg" role="group" aria-label="Spot type">
+          <button type="button" id="kindPark" aria-pressed="true">Skatepark</button>
+          <button type="button" id="kindStreet" aria-pressed="false">Street spot</button>
+        </div>
+
+        <!-- Park picker -->
+        <div id="parkFields">
+          <div class="field">
+            <label for="parkQuery">Find the skatepark on the map</label>
+            <input type="search" id="parkQuery" placeholder="Type park name, town, or state…" autocomplete="off">
+            <div id="parkSuggest" class="park-suggest" hidden></div>
+          </div>
+          <div id="selectedParkBox" class="selected-park" hidden>
+            <div><b id="selParkName"></b><small id="selParkTown"></small></div>
+            <button type="button" class="btn small" id="clearPark">Change</button>
+          </div>
+          <div class="field" style="margin-top:11px">
+            <label for="parkSection">Scan label (park name or section)</label>
+            <input type="text" id="parkSection" maxlength="80" placeholder="e.g. Elliot Park — Main Plaza" required>
+          </div>
+        </div>
+
+        <!-- Street spot fields -->
+        <div id="streetFields" hidden>
+          <div class="field">
+            <label for="streetName">Street spot name</label>
+            <input type="text" id="streetName" maxlength="80" placeholder="e.g. Central Library 7-Stair, Downtown Marble Ledge">
+          </div>
+          <div class="field">
+            <label for="streetTown">City &amp; state / country</label>
+            <input type="text" id="streetTown" maxlength="80" placeholder="e.g. Minneapolis, Minnesota or Berlin, Germany">
+          </div>
+          <div class="field">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <span class="field-label">Spot pin on the map</span>
+              <button type="button" class="btn small" id="useGps">Use my GPS</button>
+            </div>
+            <div id="streetMap" class="pin-map-box"><div class="pin-fallback">Tap on the map to drop the street spot pin, or enter coordinates below.</div></div>
+            <div class="row-2" style="margin-top:8px">
+              <input type="number" id="streetLat" step="any" min="-90" max="90" placeholder="Latitude (e.g. 44.9778)" aria-label="Latitude">
+              <input type="number" id="streetLng" step="any" min="-180" max="180" placeholder="Longitude (e.g. -93.2650)" aria-label="Longitude">
+            </div>
+            <small>Street spots appear directly on the main map so locals can find, measure, and drop crowns on them.</small>
+          </div>
+        </div>
+
+        <div class="row-2">
+          <div class="field">
+            <label for="mapperInput">Mapped by (your credit)</label>
+            <input type="text" id="mapperInput" maxlength="40" autocomplete="nickname" placeholder="Your skater name" required>
+          </div>
+          <div class="field">
+            <label for="deviceInput">Device / scan app (optional)</label>
+            <input type="text" id="deviceInput" maxlength="60" placeholder="e.g. iPhone 15 Pro · Scaniverse">
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="notesInput">Spot notes (optional)</label>
+          <textarea id="notesInput" maxlength="300" placeholder="Surface quality, best time to skate, bust factor, lighting, wax…"></textarea>
+        </div>
+
+        <div class="field">
+          <span class="field-label">3D LiDAR scan file (.glb, .ply, or .obj — up to 50 MB)</span>
+          <label class="dropzone" id="modelDrop">
+            <input type="file" id="modelFile" accept=".glb,.ply,.obj,.gz,.usdz">
+            <strong id="modelDropTitle">Choose or drop a LiDAR scan file</strong>
+            <span id="modelDropSub">GLB recommended (full textures + metric scale). Large files are gzip-compressed automatically before upload.</span>
+          </label>
+        </div>
+
+        <div class="field">
+          <span class="field-label">Up-to-date spot photos (optional, up to 4)</span>
+          <input type="file" id="photoFiles" accept="image/jpeg,image/png,image/webp,image/*" multiple>
+          <small>Auto-resized cleanly before upload so riders see current ground, coping, and run-up.</small>
+          <div id="photoPreviews" class="photo-previews"></div>
+        </div>
+
+        <button type="submit" class="btn gold" id="submitScan" style="width:100%;min-height:42px;font-size:15px">Publish LiDAR scan</button>
+        <progress id="uploadProg" class="upload-prog" max="100" value="0" hidden></progress>
+        <div id="uploadStatus" class="status-bar" role="status"></div>
+      </form>
+
+      <!-- Live 3D preview & calibration studio -->
+      <div class="panel-card">
+        <h2>3D Preview, Orientation &amp; Measurements</h2>
+        <div class="preview-stage" id="previewStage">
+          <div class="preview-empty" id="previewEmpty">
+            <div>
+              <b>Select a .glb, .ply, or .obj scan on the left</b>
+              <p style="margin:6px 0 0;font-size:13px">Your scan loads locally in the browser first so you can verify orientation, check metric scale, pin key obstacle measurements, and snap a preview thumbnail before publishing.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="dim-strip" id="dimStrip" hidden>
+          <span>Footprint: <b id="dimBounds">—</b></span>
+          <span>Vertices: <b id="dimVerts">—</b></span>
+          <span>Format: <b id="dimFmt">—</b></span>
+        </div>
+
+        <div class="preview-tools" id="previewTools" hidden>
+          <button type="button" class="btn small" id="btnFlipZ" title="Swap Z-up scans to Y-up">Flip Z-up ↔ Y-up</button>
+          <button type="button" class="btn small" id="btnRotY">Rotate 90°</button>
+          <select id="unitPreset" class="btn small" aria-label="Scan unit scale">
+            <option value="1">Units: Metres (1×)</option>
+            <option value="0.01">Units: Centimetres (0.01×)</option>
+            <option value="0.3048">Units: Feet (0.3048×)</option>
+            <option value="0.0254">Units: Inches (0.0254×)</option>
+          </select>
+          <button type="button" class="btn small" id="btnPreviewMeasure" aria-pressed="false">Tape measure</button>
+          <button type="button" class="btn small" id="btnCalibrate" hidden>Calibrate scale from last measure</button>
+          <button type="button" class="btn small" id="btnSnapThumb">Snap thumbnail</button>
+        </div>
+
+        <div id="measureBox" style="margin-top:12px" hidden>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <span class="field-label">Pinned obstacle measurements (saved with scan)</span>
+            <span id="previewMeasureHint" style="font-size:12px;color:var(--muted)">Turn on Tape measure and tap two points on the 3D scan.</span>
+          </div>
+          <div id="pinMeasureForm" style="display:flex;gap:6px;margin-top:7px" hidden>
+            <input type="text" id="pinMeasureLabel" maxlength="60" placeholder="Name this measurement (e.g. Main ledge height)" style="flex:1;padding:7px 10px;border:1px solid var(--line);border-radius:7px">
+            <button type="button" class="btn teal small" id="btnSavePinMeasure">Pin measurement</button>
+          </div>
+          <div id="pinnedMeasureList" class="measure-list"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- MAPPERS CREDITS TAB -->
+  <section id="viewMappers" role="tabpanel" aria-labelledby="tabMappers" hidden>
+    <div class="section-head" style="margin-top:0">
+      <h2>Local Mapper Credits</h2>
+      <p>10 credits per LiDAR scan · +2 per up-to-date photo · +1 per verified obstacle measurement.</p>
+    </div>
+    <div id="mappersList" class="mapper-list"></div>
+  </section>
+</main>
+
+<script src="crowns-3d/config.js"></script>
+<script src="crowns-3d/data/parks.js"></script>
+<script src="crowns-3d/data/survey-parks.js"></script>
+<script src="crowns-3d/data/list-parks.js"></script>
+<script src="crowns/park-search.js"></script>
+<script src="scans/scans-api.js"></script>
+<script type="module" src="scans/scans-hub.js"></script>
+</body>
+</html>

@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f7f6f1">
+<title>3D LiDAR Scan Viewer · Make or Bail</title>
+<link rel="icon" href="crowns-3d/media/crowns/gold.png">
+<link rel="stylesheet" href="crowns/crowns.css?v=card1">
+<link rel="stylesheet" href="scans/scans.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.165.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body class="viewer-page">
+<header class="viewer-head">
+  <div class="viewer-title">
+    <div class="place">
+      <span id="scanKindTag">3D LiDAR scan</span>
+      <span id="scanTownTag"></span>
+      <span id="mappedByBadge" class="mapped-by" hidden></span>
+    </div>
+    <h1 id="scanTitle">Loading 3D scan…</h1>
+  </div>
+  <a class="btn small" href="scans.html">All scans</a>
+  <a class="btn small" href="./">‹ Map</a>
+</header>
+
+<div class="viewer-bar" role="toolbar" aria-label="3D scan tools">
+  <button type="button" class="btn gold small" id="btnAddCrown" hidden>+ Add a crown</button>
+  <button type="button" class="btn small" id="btnMeasure" aria-pressed="false">Tape measure</button>
+  <button type="button" class="btn teal small" id="btnCompare" aria-pressed="false">Side-by-side compare</button>
+  <button type="button" class="btn small" id="btnUnits">ft / in</button>
+  <button type="button" class="btn small" id="btnGrid" aria-pressed="true">Grid</button>
+  <button type="button" class="btn small" id="btnCrownsVis" aria-pressed="true" hidden>Crowns</button>
+  <button type="button" class="btn small" id="btnDetails" aria-pressed="true">Details</button>
+  <a class="btn small" href="vote.html">Vote on clips</a>
+</div>
+
+<div class="compare-bar" id="compareBar" hidden>
+  <label style="display:flex;align-items:center;gap:6px;font-weight:650">
+    Compare with:
+    <select id="compareSelect" aria-label="Choose second scan or park to compare"></select>
+  </label>
+  <label class="btn small" style="cursor:pointer">
+    Open local file
+    <input type="file" id="compareLocalFile" accept=".glb,.ply,.obj,.gz" style="display:none">
+  </label>
+  <button type="button" class="btn small" id="btnLockScale" aria-pressed="true" title="Keep both 3D views at the exact same physical metric zoom">1:1 True scale</button>
+  <button type="button" class="btn small" id="btnSyncOrbit" aria-pressed="true" title="Mirror camera rotation across both views">Sync orbit</button>
+  <button type="button" class="btn small" id="btnSwapCompare">Swap</button>
+  <button type="button" class="btn small" id="btnCopyCompare">Copy link</button>
+  <div class="compare-delta" id="compareDelta"></div>
+</div>
+
+<div class="viewer-shell" id="viewerShell">
+  <div class="stage-wrap" id="stageWrap">
+    <!-- LEFT / PRIMARY PANE -->
+    <section class="pane" id="paneA" aria-label="Primary 3D scan viewport">
+      <div class="pane-tag" id="tagA" hidden>
+        <strong id="tagATitle"></strong>
+        <span id="tagABy"></span>
+      </div>
+      <div class="pane-controls">
+        <button type="button" data-pane="A" data-view="orbit">3D</button>
+        <button type="button" data-pane="A" data-view="top">Top</button>
+        <button type="button" data-pane="A" data-view="side">Side</button>
+        <button type="button" id="paneAMeasure" aria-pressed="false" title="Measure on left scan">Measure</button>
+        <button type="button" id="paneAClear" title="Clear active measurements" hidden>Clear</button>
+      </div>
+      <div class="pane-bottom">
+        <div class="scale-bar" id="scaleBarA"><i id="scaleLineA" style="width:60px"></i><span id="scaleTextA">—</span></div>
+        <div class="pane-status" id="statusA" hidden></div>
+      </div>
+      <div class="pane-loading" id="loadingA">Loading 3D LiDAR scan…</div>
+    </section>
+
+    <!-- RIGHT / COMPARISON PANE -->
+    <section class="pane" id="paneB" aria-label="Comparison 3D scan viewport" hidden>
+      <div class="pane-tag" id="tagB">
+        <strong id="tagBTitle">Choose a scan or park</strong>
+        <span id="tagBBy"></span>
+      </div>
+      <div class="pane-controls">
+        <button type="button" data-pane="B" data-view="orbit">3D</button>
+        <button type="button" data-pane="B" data-view="top">Top</button>
+        <button type="button" data-pane="B" data-view="side">Side</button>
+        <button type="button" id="paneBMeasure" aria-pressed="false" title="Measure on right scan">Measure</button>
+        <button type="button" id="paneBClear" title="Clear active measurements" hidden>Clear</button>
+      </div>
+      <div class="pane-bottom">
+        <div class="scale-bar" id="scaleBarB"><i id="scaleLineB" style="width:60px"></i><span id="scaleTextB">—</span></div>
+        <div class="pane-status" id="statusB" hidden></div>
+      </div>
+      <div class="pane-loading" id="loadingB" hidden>Loading comparison model…</div>
+    </section>
+  </div>
+
+  <!-- RIGHT INFO & MEASUREMENTS SIDEBAR -->
+  <aside class="viewer-side" id="viewerSide" aria-label="Scan details, measurements and photos">
+    <div class="side-block" id="metaBlock">
+      <h2>Spot &amp; Mapper Credit</h2>
+      <p id="sideMapper" style="margin:0 0 6px;font-weight:650"></p>
+      <p id="sideSpecs" style="margin:0 0 6px;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums"></p>
+      <p id="sideNotes" style="margin:0 0 8px;font-size:13.5px" hidden></p>
+      <div id="sideLinks" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+    </div>
+
+    <div class="side-block">
+      <h2>Measurements</h2>
+      <p id="measureIntro" style="margin:0 0 8px;font-size:12.5px;color:var(--muted)">Turn on <b>Tape measure</b> and tap any two points on the 3D scan for distance, vertical height, horizontal run, and angle.</p>
+      <div id="saveMeasureRow" style="display:flex;gap:6px;margin-bottom:8px" hidden>
+        <input type="text" id="saveMeasureName" maxlength="60" placeholder="Save measurement label…" style="flex:1;padding:6px 9px;border:1px solid var(--line);border-radius:7px;font-size:13px">
+        <button type="button" class="btn teal small" id="btnCommitMeasure">Save</button>
+      </div>
+      <div id="measurementsList" class="measure-list"></div>
+    </div>
+
+    <div class="side-block" id="photosBlock">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+        <h2 style="margin:0">Up-to-date Spot Photos</h2>
+        <label class="btn small" id="addPhotoLabel" hidden style="cursor:pointer">
+          + Add photo
+          <input type="file" id="addPhotoInput" accept="image/jpeg,image/png,image/webp,image/*" style="display:none">
+        </label>
+      </div>
+      <div id="photosGrid" class="side-photos"></div>
+      <p id="photosEmpty" style="margin:0;font-size:12.5px;color:var(--muted)" hidden>No reference photos attached yet.</p>
+    </div>
+
+    <div class="side-block" id="crownsBlock" hidden>
+      <h2>3D Crowns on this Scan</h2>
+      <div id="crownsList" class="measure-list"></div>
+      <p id="crownsEmpty" style="margin:0;font-size:12.5px;color:var(--muted)" hidden>No crowns placed on this scan yet. Tap <b>+ Add a crown</b> to mark a ledge, rail, or stair set.</p>
+    </div>
+
+    <div class="side-block" id="ownerBlock" hidden>
+      <h2>Mapper Controls</h2>
+      <div style="display:flex;gap:6px;flex-wrap:wrap" id="ownerActions"></div>
+    </div>
+
+    <div class="side-block" id="flagBlock" hidden>
+      <h2>Community Moderation</h2>
+      <div id="flagBox"></div>
+    </div>
+  </aside>
+</div>
+
+<!-- Photo Lightbox -->
+<dialog class="mob-dialog" id="photoDialog" aria-labelledby="photoDlgTitle">
+  <header>
+    <h2 id="photoDlgTitle">Spot photo</h2>
+    <button type="button" class="btn small" id="photoDlgClose">Close</button>
+  </header>
+  <div class="dlg-body">
+    <img id="photoDlgImg" class="lightbox-img" alt="">
+    <p id="photoDlgCaption" style="margin:10px 0 0;font-size:13.5px;color:var(--muted)"></p>
+    <div id="photoDlgTools" style="margin-top:10px"></div>
+  </div>
+</dialog>
+
+<!-- Add Crown Form Dialog -->
+<dialog class="mob-dialog" id="addCrownDialog" aria-labelledby="addCrownTitle">
+  <header>
+    <h2 id="addCrownTitle">Place a 3D crown on this scan</h2>
+    <button type="button" class="btn small" id="addCrownClose">Cancel</button>
+  </header>
+  <div class="dlg-body" id="addCrownBody"></div>
+</dialog>
+
+<!-- Crown Leaderboard & Clip Upload Dialog -->
+<dialog class="crown-dialog" id="crownBoard" aria-labelledby="crownTitle">
+  <div class="crown-heading">
+    <div class="crown-tools">
+      <span class="crown-location" id="crownLoc"></span>
+      <button type="button" class="crown-close" id="crownClose" aria-label="Close">×</button>
+    </div>
+    <div class="crown-title-row">
+      <img class="crown-medal" src="crowns-3d/media/crowns/gold.png" alt="">
+      <div>
+        <p class="crown-kicker" id="crownKicker">Rider crown</p>
+        <h2 id="crownTitle"></h2>
+      </div>
+    </div>
+    <p class="crown-record" id="crownRecord" hidden>Top score <strong></strong></p>
+  </div>
+  <div class="crown-body">
+    <div id="crownUploadBox"></div>
+    <div id="crownClipsBox"></div>
+  </div>
+</dialog>
+
+<script src="crowns/crown-clips.js?v=flag1"></script>
+<script src="crowns/rider-crowns.js?v=browse2"></script>
+<script src="scans/scans-api.js"></script>
+<script type="module" src="scans/scan-viewer.js"></script>
+</body>
+</html>

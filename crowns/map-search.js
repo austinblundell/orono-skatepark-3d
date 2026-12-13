@@ -2,7 +2,7 @@
 window.MobMapSearch = (() => {
   const $ = id => document.getElementById(id);
   const input = $('q'), results = $('results'), rows = $('matches');
-  let selectPark, themeChanged;
+  let selectPark, themeChanged, extras = [];
   const system = matchMedia('(prefers-color-scheme: dark)');
   let preference;
   try { preference = localStorage.getItem('mob:map:theme'); } catch {}
@@ -27,8 +27,8 @@ window.MobMapSearch = (() => {
   }
   function find() {
     if (!input.value.trim()) return close();
-    const hits = MobParkSearch.matching(PINS, input.value);
-    $('count').textContent = hits.length ? hits.length.toLocaleString() + (hits.length === 1 ? ' park' : ' parks') : 'No parks found. Try another town, state or country.';
+    const hits = MobParkSearch.matching(extras.length ? [...extras, ...PINS] : PINS, input.value);
+    $('count').textContent = hits.length ? hits.length.toLocaleString() + (hits.length === 1 ? ' spot' : ' spots') : 'No parks or spots found. Try another town, state or country.';
     rows.replaceChildren();
     results.hidden = false;
     input.setAttribute('aria-expanded', 'true');
@@ -40,10 +40,10 @@ window.MobMapSearch = (() => {
       const page = hits.slice(offset, offset + 40);
       for (const park of page) {
         const link = document.createElement('a');
-        link.href = park.page || 'crowns-3d/?park=' + encodeURIComponent(park.p3d);
+        link.href = park.scanUrl || park.page || 'crowns-3d/?park=' + encodeURIComponent(park.p3d);
         const title = document.createElement('b'), town = document.createElement('span');
         title.textContent = park.name;
-        town.textContent = park.town;
+        town.textContent = park.street ? 'Street spot · ' + park.town + ' · Mapped by ' + park.mapper : park.town;
         link.append(title, town);
         if (park.page) {
           const warm = () => window.MobPrefetch?.preview(park.page);
@@ -100,6 +100,7 @@ window.MobMapSearch = (() => {
       themeChanged = repaint;
       if (asked && input.value === asked && !results.hidden && rows.childElementCount === 1) rows.firstElementChild.click();
     },
+    setExtras(list) { extras = Array.isArray(list) ? list : []; if (!results.hidden) find(); },
     offline() { selectPark = null; }
   };
 })();

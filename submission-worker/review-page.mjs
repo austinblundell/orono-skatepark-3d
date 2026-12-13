@@ -14,6 +14,8 @@ form{align-items:end}form label{display:grid;gap:.25rem}input{box-sizing:border-
 #status{color:#f6cd64;min-height:1.5em}summary{cursor:pointer}small{color:#cbd0c4}
 </style><main><header><h1>Crown clip review</h1><div class="tools">
 <a href="/review/voting" style="color:#f6cd64">Crown voting</a>
+<a href="/review/crowns" style="color:#f6cd64">Crowns</a>
+<a href="/review/scans" style="color:#f6cd64">LiDAR scans</a>
 <button id="refresh">Refresh</button><button id="intake" disabled></button></div></header>
 <p id="status" role="status">Loading clips…</p><section aria-label="Score pending review" id="pending"></section>
 <details><summary>Published clips</summary><section id="scored"></section></details></main>

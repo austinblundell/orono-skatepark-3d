@@ -7,12 +7,22 @@
 // model ({point, mesh}) instead of a map position. The phone that placed it keeps an edit key, so it can rename,
 // move or remove it; the Google 3D page (crowns-3d/) uses the same keys and the same "credit to" name.
 window.MobRiderCrowns = (() => {
-  const endpoint = 'https://orono-crown-submissions.submission-worker.workers.dev/crowns';
+  const endpoint = (['localhost', '127.0.0.1'].includes(location.hostname) && window.MobLidarScans?.crownsEndpoint)
+    || 'https://orono-crown-submissions.submission-worker.workers.dev/crowns';
   const byKey = 'mob:g3d:by';
   const editorKey = id => 'mob:g3d:editor:c-' + id;
   const flaggedKey = 'mob:rider-crowns:flagged';
   const inSub = /\/(third-lair|crowns-3d)\//.test(location.pathname);
-  const voteURL = new URL(inSub ? '../vote.html' : 'vote.html', location.href).href;
+  const rootPrefix = inSub ? '../' : '';
+  const voteURL = new URL(rootPrefix + 'vote.html', location.href).href;
+  const scansURL = () => {
+    const p = location.pathname;
+    if (p.endsWith('/orono.html')) return new URL('scan.html?id=builtin:orono&compare=pick', location.href).href;
+    if (p.endsWith('/st-cloud.html')) return new URL('scan.html?id=builtin:st-cloud&compare=pick', location.href).href;
+    if (p.includes('/third-lair/')) return new URL('../scan.html?id=builtin:third-lair&compare=pick', location.href).href;
+    const park = new URLSearchParams(location.search).get('park');
+    return new URL(rootPrefix + 'scans.html' + (park ? '?upload=1&park=' + encodeURIComponent(park) : ''), location.href).href;
+  };
   const FLAGS = [['not-an-obstacle', 'Not a real obstacle'], ['duplicate', 'Duplicate'], ['wrong-spot', 'Wrong spot'], ['bad-name', 'Bad name']];
   const store = {
     get(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } },
@@ -157,7 +167,10 @@ dialog.mob-clip-pick::backdrop{background:#0d0e0c99}
     const addButton = el('button', {type: 'button', class: addClass, onclick: () => add()}, '+ Add a crown');
     const upload = el('button', {type: 'button', class: buttonClass, 'aria-haspopup': 'dialog', onclick: () => pick()}, 'Upload a clip');
     const vote = el('a', {class: voteClass, href: voteURL, title: 'Compare clips from all parks'}, 'Vote on clips');
-    wrap.append(addButton, upload, vote);
+    const isBuiltInPark = /\/(orono\.html|st-cloud\.html|third-lair\/)/.test(location.pathname);
+    const scans = el('a', {class: voteClass, href: scansURL(), title: isBuiltInPark ? 'Compare this park side-by-side with LiDAR scans' : 'Upload or browse LiDAR 3D scans'},
+      isBuiltInPark ? 'Compare 3D / LiDAR' : 'LiDAR scan');
+    wrap.append(addButton, upload, vote, scans);
     container.append(wrap);
     const dialog = el('dialog', {class: 'mob-clip-pick', 'aria-labelledby': 'mob-pick-title'});
     const body = el('div', {class: 'mob-pick-body'});
@@ -191,7 +204,7 @@ dialog.mob-clip-pick::backdrop{background:#0d0e0c99}
           el('button', {type: 'button', class: 'mob-pick-add', onclick: () => { dialog.close(); add(); }}, '+ Add a crown')]));
       dialog.showModal();
     }
-    return {wrap, addButton, upload, vote, pick};
+    return {wrap, addButton, upload, vote, scans, pick};
   }
   if (document.head) styles(); else document.addEventListener('DOMContentLoaded', styles);
   return {list, place, edit, remove, canEdit, spotOf, addForm, details, actions, voteURL, credit: () => store.get(byKey, '')};

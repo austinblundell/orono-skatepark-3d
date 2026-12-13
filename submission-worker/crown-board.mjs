@@ -272,7 +272,7 @@ button{font:inherit;padding:.4rem .7rem;border:1px solid #85897b;border-radius:.
 button.keep{background:#f6cd64;color:#211c10;border-color:#f6cd64}small,.meta{color:#cbd0c4}a{color:#f6cd64}
 #status{color:#f6cd64;min-height:1.5em}.tools{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.5rem}
 </style><main><h1>Community crowns</h1><p class="meta">Flagged and hidden crowns first, then everything placed in the last 14 days.
-Three flags from different riders hide a crown. Restoring one keeps it up for good. <a href="/review">Clip review</a></p>
+Three flags from different riders hide a crown. Restoring one keeps it up for good. <a href="/review">Clip review</a> · <a href="/review/scans">LiDAR scans</a></p>
 <p id="status" role="status">Loading…</p><section id="list"></section></main>
 <script src="/review/crowns.js" defer></script></html>`;
 

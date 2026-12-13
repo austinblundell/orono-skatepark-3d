@@ -5,8 +5,8 @@ export const day = 24 * 60 * 60 * 1000;
 export const cors = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, HEAD, POST, PUT, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Range',
-  'Access-Control-Expose-Headers': 'Content-Range, Retry-After',
+  'Access-Control-Allow-Headers': 'Content-Type, Range, X-Edit-Key, X-Photo-Caption, X-Photo-Width, X-Photo-Height',
+  'Access-Control-Expose-Headers': 'Content-Range, Retry-After, X-Scan-Format, X-Scan-Encoding',
   'X-Content-Type-Options': 'nosniff',
   'Cache-Control': 'no-store'
 };
@@ -40,9 +40,9 @@ export async function readBytes(request, limit, exact = false) {
   }
 }
 
-export async function readJSON(request) {
+export async function readJSON(request, limit = 2048) {
   if (request.headers.get('Content-Type')?.split(';')[0] !== 'application/json') return null;
-  try { return JSON.parse(new TextDecoder().decode(await readBytes(request, 2048))); }
+  try { return JSON.parse(new TextDecoder().decode(await readBytes(request, limit))); }
   catch { return null; }
 }
 

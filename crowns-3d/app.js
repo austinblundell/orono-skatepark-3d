@@ -61,6 +61,7 @@
     look: store.get('mob:g3d:look', 'model'),          // 'badge' = flat crown art, 'model' = 3D crowns
     names: false, placing: false, draft: null, draftPin: null, orbit: false, problems: [],
     shared: [], sharedState: 'loading', flagged: new Set(),
+    lidarScans: [], lidarState: 'loading',
   };
   window.__g3d = { state, DATA };
 
@@ -242,6 +243,7 @@
     $('#listView').hidden = !!state.crown;
     $('#boardView').hidden = !state.crown;
     if (state.crown) renderBoard(); else renderList();
+    if (top?.scans) top.scans.href = new URL('../scans.html?upload=1&park=' + encodeURIComponent(park.id), location.href).href;
   }
 
   // ---------- the park picker ----------
@@ -355,6 +357,7 @@
     $('#addCrown').setAttribute('aria-pressed', String(state.placing));
     $('#addCrown').textContent = state.placing ? 'Done placing' : '+ Add a crown';
     $('#addCrown').hidden = !state.map;
+    renderLidarBox();
     const draftBox = $('#draftBox');
     if (state.draft) {
       state.draft.form ??= draftForm(state.draft);
@@ -470,14 +473,65 @@
     next.delete('add');
     history.replaceState(null, '', '?' + next);
   }
+  function renderLidarBox() {
+    const box = $('#lidarBox');
+    if (!box || !window.MobLidarScans) return;
+    const park = state.park, scans = state.lidarScans || [];
+    const uploadHref = '../scans.html?upload=1&park=' + encodeURIComponent(park.id);
+    if (!scans.length) {
+      box.replaceChildren(el('div', {class: 'lidar-card'},
+        el('p', {class: 'kicker'}, '3D LiDAR Scan'),
+        el('p', {}, 'Have an iPhone/iPad with LiDAR? Scan this park for measurements, side-by-side comparisons, up-to-date photos, and a “Mapped by” credit.'),
+        el('div', {class: 'actions'},
+          el('a', {class: 'btn teal', href: uploadHref}, '+ Upload LiDAR scan'),
+          el('a', {class: 'btn', href: '../scans.html'}, 'Browse all scans'))));
+      return;
+    }
+    const latest = scans[0];
+    const specs = [
+      latest.bounds ? window.MobLidarScans.fmtBounds(latest.bounds) : '',
+      latest.measurements?.length ? latest.measurements.length + ' measured' : '',
+      latest.photoCount ? plural(latest.photoCount, 'photo') : '',
+      scans.length > 1 ? scans.length + ' scans total' : '',
+    ].filter(Boolean).join(' · ');
+    box.replaceChildren(el('div', {class: 'lidar-card'},
+      el('p', {class: 'kicker'}, '3D LiDAR Scan'),
+      latest.hasThumb ? el('img', {src: window.MobLidarScans.thumbUrl(latest.id), alt: latest.name}) : null,
+      el('span', {class: 'lidar-by'}, 'Mapped by ' + latest.mapper),
+      specs ? el('p', {}, specs) : null,
+      el('div', {class: 'actions'},
+        el('a', {class: 'btn teal', href: '../scan.html?id=' + encodeURIComponent(latest.id)}, 'Open 3D & measure'),
+        el('a', {class: 'btn', href: '../scan.html?id=' + encodeURIComponent(latest.id) + '&compare=builtin:orono'}, 'Compare'),
+        el('a', {class: 'btn', href: uploadHref}, '+ Add scan'))));
+  }
+
+  let lidarRevision = 0;
+  async function loadLidarScans() {
+    if (!window.MobLidarScans) return;
+    const rev = ++lidarRevision;
+    const park = state.park;
+    state.lidarState = 'loading';
+    try {
+      const scans = await window.MobLidarScans.list({park: park.id});
+      if (rev !== lidarRevision || park !== state.park) return;
+      state.lidarScans = scans;
+      state.lidarState = 'ok';
+    } catch {
+      if (rev !== lidarRevision || park !== state.park) return;
+      state.lidarScans = [];
+      state.lidarState = 'down';
+    }
+    if (!state.crown) renderLidarBox();
+  }
+
   function showPark(id) {
     if (HAND_PAGES[id]) { location.href = HAND_PAGES[id]; return; }
     const park = DATA.parks.find(p => p.id === id);
     if (!park || park === state.park) return;
     sharedRevision++;
-    state.park = park; state.crown = null; state.shared = []; state.flagged = new Set();
+    state.park = park; state.crown = null; state.shared = []; state.flagged = new Set(); state.lidarScans = [];
     setPlacing(false);
-    setUrl(); renderAll(); loadShared();
+    setUrl(); renderAll(); loadShared(); loadLidarScans();
     $('#scroll').scrollTop = 0;
     if (!state.map) return;
     stopOrbit();
@@ -912,6 +966,7 @@
   loadClips();
   loadPickerData();
   loadShared();
+  loadLidarScans();
   const key = query.get('nokey') ? '' : store.get(KEY, '') || window.MOB_GOOGLE_KEY || '';
   if (!key) ask();
   else startMap(key).catch(e => { state.problems.push('start: ' + e.message); ask(e.message); });
