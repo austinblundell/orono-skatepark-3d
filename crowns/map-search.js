@@ -28,7 +28,7 @@ window.MobMapSearch = (() => {
   function find() {
     if (!input.value.trim()) return close();
     const hits = MobParkSearch.matching(PINS, input.value);
-    $('count').textContent = hits.length ? hits.length.toLocaleString() + (hits.length === 1 ? ' park' : ' parks') : 'No parks found. Try another town or state.';
+    $('count').textContent = hits.length ? hits.length.toLocaleString() + (hits.length === 1 ? ' park' : ' parks') : 'No parks found. Try another town, state or country.';
     rows.replaceChildren();
     results.hidden = false;
     input.setAttribute('aria-expanded', 'true');

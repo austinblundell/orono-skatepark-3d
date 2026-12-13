@@ -5,7 +5,7 @@ window.MobParkShell = (() => {
   const root = inSub ? '../' : '';
   // The US map is the site's front page; each hand-built park has its own page.
   const parks = [
-    ['map', '', 'All US skateparks · map'],
+    ['map', '', 'All skateparks · map'],
     ['orono', 'orono.html', 'Orono Park · Elk River'],
     ['st-cloud', 'st-cloud.html', 'Heritage Park · St. Cloud'],
     ['third-lair', 'third-lair/', '3rd Lair · Golden Valley'],

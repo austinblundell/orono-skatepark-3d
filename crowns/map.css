@@ -12,6 +12,11 @@ button { cursor:pointer; }
 .vote-link { display:flex; align-items:center; background:#f5d58a; border-color:#d9b35a; color:#2a2210; text-decoration:none; }
 .vote-link:hover { background:#ffe09a; }
 #theme { min-width:44px; }
+#regions { display:flex; border:1px solid var(--line); border-radius:9px; overflow:hidden; min-height:40px; }
+#regions button { border:0; padding:8px 12px; font-weight:630; color:var(--muted); }
+#regions button + button { border-left:1px solid var(--line); }
+#regions button[aria-pressed=true] { background:var(--fg); color:var(--bg); }
+#regions button:not([aria-pressed=true]):hover { background:var(--hover); }
 #theme:hover, #matches a:hover, #matches a:focus, #more:hover { background:var(--hover); }
 #search { position:relative; width:clamp(250px,31vw,440px); }
 #q { width:100%; font:400 16px Archivo,system-ui,sans-serif; }
@@ -41,4 +46,4 @@ footer a { color:inherit; }
   #search { width:100%; }
   #results { width:100%; }
 }
-@media(max-width:355px) { .vote-link, #theme { padding:6px; font-size:13px; } }
+@media(max-width:355px) { .vote-link, #theme, #regions button { padding:6px; font-size:13px; } }
